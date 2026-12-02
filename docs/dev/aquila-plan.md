@@ -114,8 +114,18 @@ profile's format (`#!` directives plus a normal `.config`):
 | Baud rate | 250000 | `assert: CONFIG_SERIAL_BAUD=250000` |
 | Screen UART (DWIN fork only, §6) | USART3 (`PB10`/`PB11`), 115200 | |
 
-Check the exact `CONFIG_MCU` string and option names against the engine's Kconfig when writing the
-profile.
+**Status (2026-12-02):** the profile is committed and builds with Kalico v2026.11.00 (16,204 B). The
+`CONFIG_MCU` string and option names are confirmed against Kalico's Kconfig. The assert lines
+in the file cover the table above.
+
+**Flash size.** Klipper assumes 64 KiB of flash for every STM32F103 (the `stm32f103x8` size,
+`FLASH_SIZE` in `src/stm32/Kconfig`). With the 28 KiB bootloader that leaves a 36,864 B application
+area, though the GD32F103RET6 has more flash. The Kconfig value has no prompt, so menuconfig can't
+change it. The first build, with every optional feature on, came out at 38,396 B and the build
+refused it. The profile turns off what this printer doesn't use: SPI, I2C, the accelerometers,
+thermocouples, load-cell ADCs, LDC1612, ST7920, HD44780, NeoPixel, the pulse counter and TMC SPI
+endstop. ADC, hard PWM (BLTouch), buttons (encoder) and TMC UART stay. Adding a feature to this MCU
+later means giving up another. The DWIN passthrough (§6) is about 250 lines and should fit easily.
 
 **Filename.** Don't set a fixed `#! flash_filename:`. Use a unique name per build, as the Marlin
 builds already do (`firmware-<timestamp>.bin`), so the SD bootloader doesn't skip a file it has
@@ -245,7 +255,8 @@ could save most of the UI work. Check their state and licences first.
 
 ## 8. Phases
 
-1. **Spike, with no code.** Build Kalico firmware with the §4 profile, flash it from SD, and prove
+1. **Spike, with no code.** *Progress: the profile exists and builds (§4). Next: flash it from SD
+   and prove it on the PC.* Build Kalico firmware with the §4 profile, flash it from SD, and prove
    it on the PC (§4 steps 1–2). Then install stock KlipPocket on the phone, load the §1.1 config,
    and run a multi-hour print, watching `srtt` and retransmits. Go or no-go.
 2. **Aquila profile.** Commit the firmware profile and `printer.cfg`. Calibrate MPC, pressure
