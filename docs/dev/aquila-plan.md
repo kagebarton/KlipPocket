@@ -32,11 +32,11 @@ Facts taken from the Marlin build (`Configuration.h`, `Configuration_adv.h`,
 | Bootloader | Creality-style, 28 KiB offset, flashes `*.bin` from the SD card |
 | Host serial | USART1 (`PA9`/`PA10`) through the board's CH340 USB chip, 250000 baud. 500000 garbles on Linux. |
 | Drivers | TMC2208 ×4 in UART mode, after a hardware mod: single-wire UART on X `PC6`, Y `PC9`, Z `PA13`, E `PA15`. StealthChop on XY and Z. |
-| Probe | BLTouch (control `PB0`, sensor `PB1`), high-speed mode, offset `{4.5, 26.5, -2.77}` |
+| Probe | KlackEnder dockable magnetic probe (Marlin `MAG_MOUNTED_PROBE`), on `Z_STOP_PIN` `PA7`. Offset `{4.5, 26.5, -2.77}` in `Configuration.h`; the live M851 value is Z −2.85. Dock at X247 Y114, on the X gantry. |
 | Bed / Z | 235 × 235, Z max 250 |
 | Screen | DWIN Ender-3 V2-class screen, driven by ProUI (`DWIN_LCD_PROUI`) on USART3 (`PB10`/`PB11`) at 115200. Uses MRiscoC's DWIN_SET (`9.ICO`). |
 | Encoder / beeper | MCU pins on the EXP3 header: ENC `PB14`, EN1 `PB15`, EN2 `PB12`, beeper `PB13` |
-| Other | Runout sensor `PA4`, part fan `PA0` (soft PWM), hotend `PA1`/`PC5`, bed `PA2`/`PC4` |
+| Other | Part fan `PA0` (soft PWM), hotend `PA1`/`PC5`, bed `PA2`/`PC4`. The filament runout sensor has been removed. |
 
 ### 1.1 printer.cfg from the Marlin config
 
@@ -49,10 +49,10 @@ values from the Marlin build where they differ. This printer isn't stock.
 | `INVERT_Z_DIR true` | `!` on the Z `dir_pin` (as the example) |
 | `TEMP_SENSOR_0 11`, `TEMP_SENSOR_BED 1` | hotend `Generic 3950`, bed `EPCOS 100K B57560G104F`. The example's hotend sensor is wrong for this printer. |
 | TMC currents 900 / 1000 / 700 / 800 mA RMS | `[tmc2208 stepper_*] uart_pin:` as in §1, `run_current` 0.9 / 1.0 / 0.7 / 0.8 |
-| BLTouch, offset `{4.5, 26.5, -2.77}` | `[bltouch]` `x_offset` 4.5, `y_offset` 26.5, `z_offset` 2.77 (the sign is the opposite). Z endstop `probe:z_virtual_endstop`. |
+| KlackEnder probe, offset `{4.5, 26.5, -2.77}`, live M851 Z −2.85 | `[dockable_probe]` (Kalico), `x_offset` 4.5, `y_offset` 26.5, `z_offset` 2.85 (the sign is the opposite). The user's live Marlin value is −2.85, and the user declined `PROBE_CALIBRATE`, so keep 2.85. Z endstop `probe:z_virtual_endstop`. Dock moves come from Marlin's `MAG_MOUNTED_*` settings (§4). |
 | `INPUT_SHAPING` X 48.4 Hz ζ 0.20, Y 44.4 Hz ζ 0.10 | `[input_shaper]` `shaper_type: zv` with the same frequencies and damping |
 | `ADVANCE_K 0.22` | `pressure_advance` starting near 0.22, then re-tune |
-| Runout on `PA4`, `M600` | `[filament_switch_sensor]` with a pause macro |
+| Runout sensor | None. The sensor is gone from the printer, so there is no `[filament_switch_sensor]`. |
 | UBL | `[bed_mesh]` |
 | `MPCTEMP` | **Kalico:** `control: mpc` (`extras/control_mpc.py`), then calibrate. Marlin's MPC values don't carry over directly. **Mainline Klipper:** `control: pid` and `PID_CALIBRATE`. |
 | `restart_method` | `command`. The CH340 doesn't reset the MCU on DTR. |
@@ -61,8 +61,13 @@ values from the Marlin build where they differ. This printer isn't stock.
 startup" firmware option (§4). Without it, the Z driver's UART won't respond.
 
 KlipPocket's Kalico notes (`docs/kalico.md`) apply. In particular, Z Calibration
-(`klipper_z_calibration`) needs a physical Z endstop, so it can't be used with the BLTouch as the
+(`klipper_z_calibration`) needs a physical Z endstop, so it can't be used with the probe as the
 Z endstop.
+
+The committed config is `firmware/printer-configs/voxelab-aquila-kalico.cfg`. Corrections found while
+checking it against the Kalico source: the fan section is `cooling_fan`, not `part_cooling_fan`;
+`sense_resistor: 0.110` on all four TMC sections; no `baud:` line (the app's `mcu.py` rejects it, and
+Kalico defaults to 250000); `z_offset` is required by `[dockable_probe]`.
 
 ## 2. What KlipPocket already covers
 
@@ -124,8 +129,86 @@ area, though the GD32F103RET6 has more flash. The Kconfig value has no prompt, s
 change it. The first build, with every optional feature on, came out at 38,396 B and the build
 refused it. The profile turns off what this printer doesn't use: SPI, I2C, the accelerometers,
 thermocouples, load-cell ADCs, LDC1612, ST7920, HD44780, NeoPixel, the pulse counter and TMC SPI
-endstop. ADC, hard PWM (BLTouch), buttons (encoder) and TMC UART stay. Adding a feature to this MCU
+endstop. ADC, hard PWM (a BLTouch needed it; the KlackEnder doesn't, so it could go if flash runs short), buttons (encoder) and TMC UART stay. Adding a feature to this MCU
 later means giving up another. The DWIN passthrough (§6) is about 250 lines and should fit easily.
+
+**Hardware results (2026-12-05).** Proving the connection on a PC (the steps below), with the
+printer on USB:
+
+- The MCU connects, the config loads and klippy reaches Ready. Firmware, bootloader offset,
+  interface and baud are right.
+- `DUMP_TMC` answers on X, Y and Z. `PA13` works, so the SWD option does its job.
+- **Open:** Klipper can't read the extruder TMC on `PA15` (`Unable to read tmc uart 'extruder'
+  register IFCNT`, later `GCONF`). The driver *does* reply, but the reply arrives garbled. Don't
+  extrude until E reads cleanly: until then its current comes from the potentiometer.
+  - *Marlin reads it.* The last Marlin build (bugfix-2.1.x, Oct 17 2026, `KT-Oct-2026` @
+    `0f887c54cc`), reflashed on the same board and wiring, passes `M122` "Testing X/Y/Z/E
+    connection... OK", and `M906` reads 900/1000/700/800 mA. That test reads `DRV_STATUS`, and
+    TMCStepper returns 0 ("Error: All LOW") after two CRC failures, so Marlin gets at least one
+    CRC-valid reply.
+  - *Firmware setup ruled out.* Kalico frees `PA15`/`PB3`/`PB4` with `SWJ_CFG_DISABLE` at startup,
+    like Marlin's `DISABLE_DEBUG`. `src/tmcuart.c` and `src/stm32/gpio.c` treat every pin the same
+    way (and the bundled Klipper v0.14.0's `tmcuart.c` is identical). The MCU config dump shows no
+    other user of `PA15`.
+  - *Idle level is normal.* Read as a plain input (`[gcode_button]`, TMC sections removed), `PA15`
+    reads high with no pull, with the internal pull-down and with the pull-up, the same as `PC9`
+    and `PA13`. The line is held high when idle, like the working ones.
+  - *Pull-up and baud don't fix it.* Earlier claims to the contrary weren't backed by the logs.
+    `TMC_BAUD_RATE` is a module constant (40000) that `RESTART` doesn't reload. This time each baud
+    got a fresh klippy process, and the log shows the `bit_time` sent. `^PA15` at 40000: no change.
+    Baud sweep, CRC-valid E replies: 19200, 25000, 30000, 35000, 40000, 45000, 50000 → 0 every time.
+    X/Y/Z read clean at every one of those rates.
+  - *What the reply looks like* (raw bytes logged per read). It is the right frame, `05 FF <reg>
+    …` with a correct CRC once realigned by hand, but the bits slip. The first 2–3 bytes read clean.
+    After that, bit 7 of each byte (a 0 before the stop bit) reads as 1, and by bytes 5–8 every
+    sample is one bit late. A sampling model fits the 25000 and 40000 replies **exactly** only with:
+    E's bits 0.5–1 % shorter than Klipper's, and **E's falling edges arriving late** (about 0.3–0.4 bit
+    at 40000) while its rising edges are on time. Without the late falls, the best fit still has 3–7
+    wrong bits. At 19200 the same effect shows as every high stretched by about a bit, and the
+    single-bit lows of the sync byte disappear.
+  - *Why Marlin copes and Klipper doesn't.* Klipper's `tmcuart.c` polls for the start bit once
+    per bit time, then samples all 80 bits on that fixed grid without resyncing. The late start-bit
+    fall puts the grid 72–90 % into each bit, and the short bits drift it over the edge within a few
+    bytes. Marlin's `SoftwareSerial` resyncs on every byte's start bit (3× oversampling), so the
+    drift never builds up. Marlin may still be marginal on E.
+  - *Suspect: the E UART line itself.* The usual cause of late falls with on-time rises is a "low"
+    that isn't pulled down hard enough: a stronger pull-up, a higher series resistance or a poor
+    joint on E's single-wire mod compared with X/Y/Z. **Next:** with a scope, compare `PA15` and
+    `PA13` during a `DUMP_TMC` read. Without one: with the power off, measure the resistance from the
+    `PA15` end of the mod to E's `PDN_UART` end, and from E's `PDN_UART` to 3.3 V and to GND. Compare
+    with Z's mod, and inspect E's joints.
+  - *Firmware fallback* if the line can't be fixed: patch `tmcuart.c` to find the start bit with
+    finer polling (e.g. ¼–⅛ bit) and resync on every byte, as Marlin does. That needs a reflash and a
+    carried patch on Kalico, so it comes after the hardware check.
+- X and Y endstops read and flip correctly.
+- Probe: docked reads TRIGGERED/DOCKED, on the carriage reads open/ATTACHED, pin pushed reads
+  TRIGGERED. So `check_open_attach: True` is correct.
+- `FORCE_MOVE` +10 mm moves X right, Y away from its switch, and Z up.
+- `G28 X Y` works. `G28 Z` with the probe works (with auto attach/detach off).
+- Pickup works step by step (`MOVE_TO_APPROACH/DOCK/EXTRACT_PROBE`). Detach works step by step:
+  `G0 Z20`, `MOVE_TO_INSERT_PROBE`, `G0 Z1`, `MOVE_TO_DETACH_PROBE`, `G0 Z20`, and the probe ends
+  DOCKED.
+- The automatic cycle works (`SET_DOCKABLE_PROBE AUTO_ATTACH_DETACH=1`, then `G28`): it picks up
+  the probe, homes Z, stows it via Z20/Z1/X200/Z20, and ends at Z10 over X113 Y91 with the probe
+  DOCKED, no errors, and the motion looked right at the printer.
+- Not yet run: `MPC_CALIBRATE`, the bed `PID_CALIBRATE`, a bed mesh and pressure advance.
+
+**Dock geometry.** The dock rides on the X gantry, so only X matters for attaching. The catch that
+strips the probe is on the right frame upright, so detaching needs Marlin's exact path: into the dock
+at Z20, drop to Z1 at X247, slide to X200. Kalico's detach has no Z hop of its own, so
+`pre_detach_gcode` and `post_detach_gcode` each do `G0 Z20`, mirroring Marlin's `MAG_MOUNTED_STOW_1`
+and `STOW_4`. Don't change `detach_position: 200,114,1`. The detach runs after `home_rails_end`, so Z
+is already in true coordinates.
+
+**Harness used for the PC checks.** A copy of `app/src/main/kalico/klippy` with three patches:
+`${DEST_LIB}` replaced by a `c_helper.so` compiled by hand with chelper's `COMPILE_ARGS`;
+`${TTY_PATH}` replaced by `/dev/serial/by-id`; and `mcu.py` forced to `self._baud = 250000`, because
+the app's `mcu.py` opens the port as a pipe with no baud set. For the extruder TMC work,
+`extras/tmc_uart.py` was also patched to log each raw reply (`DBG tmcuart read … raw=…`) and to
+take `TMC_BAUD` from the environment, which needs a fresh process, not `RESTART`. A printer power cycle needs
+`FIRMWARE_RESTART`. A config change needs `RESTART`, which turns auto attach/detach back on and
+clears homing. A config can also be checked offline, with no serial port, using `klippy.py <cfg> -i
+in.gcode -o out.bin -d firmware/output/voxelab-aquila-gd32f103-kalico.dict`.
 
 **Filename.** Don't set a fixed `#! flash_filename:`. Use a unique name per build, as the Marlin
 builds already do (`firmware-<timestamp>.bin`), so the SD bootloader doesn't skip a file it has
@@ -255,8 +338,11 @@ could save most of the UI work. Check their state and licences first.
 
 ## 8. Phases
 
-1. **Spike, with no code.** *Progress: the profile exists and builds (§4). Next: flash it from SD
-   and prove it on the PC.* Build Kalico firmware with the §4 profile, flash it from SD, and prove
+1. **Spike, with no code.** *Progress (2026-12-05): flashed and proven on the PC through
+   homing and the full automatic probe attach/home/detach cycle (§4, "Hardware results"). Open: the
+   extruder TMC's replies arrive garbled (late falling edges on `PA15`, §4). Next: `MPC_CALIBRATE`,
+   `PID_CALIBRATE` on the bed (the gains are stock placeholders), a bed mesh and pressure advance
+   (0.22 is a starting point), the last two needing a working E driver.* Build Kalico firmware with the §4 profile, flash it from SD, and prove
    it on the PC (§4 steps 1–2). Then install stock KlipPocket on the phone, load the §1.1 config,
    and run a multi-hour print, watching `srtt` and retransmits. Go or no-go.
 2. **Aquila profile.** Commit the firmware profile and `printer.cfg`. Calibrate MPC, pressure
