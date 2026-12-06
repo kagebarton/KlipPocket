@@ -245,3 +245,60 @@ printer test needed, the unit tests cover each fix.
 - The `main_menu: N bytes, built in … ms` line stays at INFO: it is the phone's build time at the GATE and
   fires once per klippy start. Step B logs its repeated redraws at debug, as the Transport section says.
 - Left for step B: a `reactor.mutex()` around `Link.flush` once the 1 s timer makes a second caller.
+
+### B. Live status (2026-12-06, Claude Sonnet 5.5)
+
+Built: `state.py` (new), `screens.py` (main menu and print screen as pages, field-level `changes`), the 1 s timer
+in `__init__.py`, `reactor.mutex()` around `Link.flush`; `addons_version` 13 → 14. Before it, `d793e2c` untracked
+the five `__pycache__` files that `f413d9e` had committed, and added `app/src/main/klipper_dwin_display/.gitignore`.
+
+Differences from the plan text:
+
+- **One timer, not two.** The startup timer and the 1 s timer are the same callback `_tick`: the first call
+  (at `STARTUP_DELAY`) does the handshake and portrait, and every call after that refreshes. So `Link.flush` still
+  has one caller until step C; the mutex is in for the knob's callbacks.
+- **Failure policy.** Any exception in a tick is logged with its traceback, the next tick redraws the whole page,
+  and five failures in a row stop the screen. No handshake reply still stops it at once, as in step A.
+  A page that stays incomplete after the resend (`overflow` again) also forces a whole redraw next tick.
+- **Pages.** `MAIN` and `PRINT`, chosen by `print_stats.state` (`printing` or `paused` → `PRINT`; anything else,
+  including `complete` and `cancelled`, → `MAIN`). No print-done screen. `screens.draw_page` is the whole-page
+  draw (clear, static frame, dashboard frame, every value, update); `screens.changes(…, prev)` draws only fields
+  whose snapshot value differs, and sends nothing when none does. A tick with no change sends no bytes and
+  makes no round trip.
+- **Status line** shows `display_status.message` (M117), so it is no longer blank; cleared when the message goes.
+- **Not done, not in the plan's list:** ProUI's hot/cold icon swap on the hotend and bed, the blinking `- ? -`
+  for unhomed axes (here a plain `- ? -`), the speed indicator, the runout blink.
+- **Print screen** follows `drawPrintProcess`: title "Printing...", file name (cut at 30) at y 60, bar and
+  percent, "Print Time" and "Remaining" labels with elapsed and remaining as `hh:mm`, Tune / Pause (Resume
+  while paused) / Stop. Tune is drawn lit like ProUI's default, but nothing responds yet. Remaining is blank
+  until progress is over 1%.
+- **Logging.** A whole page logs at INFO (`dwin_display: main: N bytes, built in … ms, sent in … ms`, and
+  `print:`); a one-second update logs the same line at DEBUG with `update` after the page name. Klippy only
+  writes DEBUG lines when started with `-v`.
+
+Unit tests (`python3 -m unittest app/src/test/python/test_dwin_display.py`): 83 tests, all pass (39 before).
+Whole directory: 301 tests, OK, 8 skipped (not these).
+
+| Group | Covers |
+|---|---|
+| State | Idle snapshot; rounding as drawn (whole degrees, fan and speed in percent, 2-decimal offset); `-0.0` shown as `0.0`; sensor noise below a degree gives equal snapshots; axes `None` unless homed; printing/paused/finished states; remaining time from elapsed and progress, blank at 1%; progress clamped to 0-100; message |
+| Pages | Page choice; every dashboard value at its ProUI coordinates; values paint their background; no change draws no bytes; one changed field draws one frame; each field draws at its own place; status message set and cleared; print screen fields, buttons follow `paused`, pause redraws only that button; bar fill at 0%, 50%, 100%; `hh:mm` format; long name cut and centered; each whole page is clean from clear to update and on the screen; size under 1500 B (main) and 2000 B (print) |
+| Timer | Handshake once; repeats every `TICK`; no change, no traffic; heating sends two string frames and the update (under 80 B); print start switches page and print end switches back; pause swaps the button; a drawing error is logged, retried, and given up on after `MAX_FAILURES`; a good tick clears the count; after an error the next tick redraws the whole page; dropped write and incomplete page redraw |
+| Mutex | Every write is made holding it; released when the ring stays full |
+
+**PC test: ready, not run.** Same kit as step A (harness copy in `klippy/extras/dwin_display/`, `run_reset.sh`
+then `run_klippy.sh`), with klippy started `-v` so the update lines are logged. Steps for Ken:
+
+1. Main menu as in step A, now with numbers: 0/0 temperatures, 100% speed and flow, 0% fan, 0.00 offset,
+   `- ? -` for X, Y and Z until homed. Hotend and bed temperatures read the real ones.
+2. Heat the bed and hotend from Mainsail: the actual and target numbers change, and nothing else flickers.
+   Home: X, Y, Z show positions. `M220 S120`, `M221 S90`, `M106 S128`, `SET_GCODE_OFFSET Z_ADJUST=0.05`: speed,
+   flow, fan (50%) and offset update. `M117 Hello`: text on the status line; `M117` alone clears it.
+3. Start a short print from Mainsail: the screen switches to "Printing..." with the file name, the bar and
+   percent advance, elapsed counts up, remaining appears after 1%. Pause from Mainsail: the middle button reads
+   Resume. Resume, then let it finish (or cancel): back to the main menu.
+4. `klippy.log`: `dwin_display: main: N bytes …` and `print: N bytes …` at INFO; `update` lines at DEBUG with
+   bytes per tick, idle and printing. No `Traceback`, `Timer too close`, `Lost communication`.
+
+Carried forward from A, now done: the catch-all in the timer, the mutex around `Link.flush`, repeated redraws
+at debug. Still open: replies after the handshake sit unread in the receive buffer (a few bytes).

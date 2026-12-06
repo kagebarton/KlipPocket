@@ -33,6 +33,9 @@ class Link:
         self.write_cmd = self.query_cmd = None
         self.free = 0
         self._overflowed = False
+        # A flush yields to the reactor while it waits on the MCU; a second
+        # caller must not slip its bytes into the middle of a frame.
+        self._mutex = self.reactor.mutex()
         # Filled on the serial thread, only while a request waits for its
         # reply, so nothing piles up between requests. Drained on the reactor.
         self._listening = False
@@ -82,16 +85,17 @@ class Link:
         whether the MCU dropped a write. Returns False if it did, in which
         case the screen is missing part of what was sent.
         """
-        self._overflowed = False
-        for i in range(0, len(data), CHUNK):
-            piece = data[i:i + CHUNK]
-            self._reserve(len(piece))
-            self.write_cmd.send([self.oid, piece])
-            self.free -= len(piece)
-        self._query()
-        if self._overflowed:
-            logging.warning("dwin_display: MCU ring overflowed, a write was dropped")
-        return not self._overflowed
+        with self._mutex:
+            self._overflowed = False
+            for i in range(0, len(data), CHUNK):
+                piece = data[i:i + CHUNK]
+                self._reserve(len(piece))
+                self.write_cmd.send([self.oid, piece])
+                self.free -= len(piece)
+            self._query()
+            if self._overflowed:
+                logging.warning("dwin_display: MCU ring overflowed, a write was dropped")
+            return not self._overflowed
 
     def _replies(self):
         """Pop complete replies from the receive buffer; keep a partial tail."""

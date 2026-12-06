@@ -29,7 +29,7 @@ def load_package():
 
 
 dwin_display = load_package()
-from dwin_display import link, screen, screens, ui  # noqa: E402
+from dwin_display import link, screen, screens, state, ui  # noqa: E402
 
 TAIL = bytes.fromhex('cc33c33c')
 
@@ -45,6 +45,20 @@ class CommandError(Exception):
     pass
 
 
+class FakeMutex:
+    def __init__(self):
+        self.locked = False
+        self.entries = 0
+
+    def __enter__(self):
+        assert not self.locked, 'mutex entered twice'
+        self.locked = True
+        self.entries += 1
+
+    def __exit__(self, *exc):
+        self.locked = False
+
+
 class FakeReactor:
     NEVER = float('inf')
 
@@ -52,6 +66,9 @@ class FakeReactor:
         self.now = 0.0
         self.on_pause = None
         self.timers = []
+
+    def mutex(self):
+        return FakeMutex()
 
     def monotonic(self):
         return self.now
@@ -81,6 +98,57 @@ class FakePrinter:
 
     def lookup_object(self, name):
         return self.objects[name]
+
+
+class FakeObject:
+    """A printer object with a status that tests can change."""
+
+    def __init__(self, **status):
+        self.status = status
+
+    def get_status(self, eventtime):
+        return self.status
+
+
+def idle_objects():
+    return {
+        'print_stats': FakeObject(state='standby', filename='', print_duration=0.0),
+        'display_status': FakeObject(progress=0.0, message=None),
+        'extruder': FakeObject(temperature=24.6, target=0.0),
+        'heater_bed': FakeObject(temperature=23.2, target=0.0),
+        'fan': FakeObject(speed=0.0),
+        'gcode_move': FakeObject(
+            speed_factor=1.0, extrude_factor=1.0,
+            homing_origin=(0.0, 0.0, 0.0, 0.0), gcode_position=(0.0, 0.0, 0.0, 0.0)),
+        'toolhead': FakeObject(homed_axes=''),
+    }
+
+
+def idle_snapshot(**changes):
+    printer = FakePrinter()
+    printer.objects.update(idle_objects())
+    snap = state.read(printer, 0.0)
+    snap.update(changes)
+    return snap
+
+
+def print_snapshot(**changes):
+    values = dict(printing=True, filename='benchy.gcode', percent=10,
+                  elapsed_min=5, remaining_min=45)
+    values.update(changes)
+    return idle_snapshot(**values)
+
+
+def strings(data):
+    """The string frames of a stream as (x, y, text)."""
+    return [(int.from_bytes(f[7:9], 'big'), int.from_bytes(f[9:11], 'big'), f[11:].decode())
+            for f in split_frames(data) if f[1] == 0x11]
+
+
+def icons(data):
+    """The icon frames of a stream as (x, y, icon id)."""
+    return [(int.from_bytes(f[2:4], 'big'), int.from_bytes(f[4:6], 'big'), f[7])
+            for f in split_frames(data) if f[1] == 0x23]
 
 
 class FakeCommand:
@@ -376,7 +444,7 @@ class ReplyTests(unittest.TestCase):
 class MainMenuTests(unittest.TestCase):
     def draw(self, selected=0):
         s = screen.Screen()
-        screens.main_menu(s, selected)
+        screens.draw_page(s, screens.MAIN, idle_snapshot(), selected)
         return s.take()
 
     def test_is_a_clean_stream_from_clear_to_update(self):
@@ -446,13 +514,225 @@ class MainMenuTests(unittest.TestCase):
         self.assertLess(len(self.draw()), 1500)
 
 
+class StateTests(unittest.TestCase):
+    def read(self, **status):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        for name, changes in status.items():
+            printer.objects[name].status.update(changes)
+        return state.read(printer, 0.0)
+
+    def test_idle_printer(self):
+        snap = self.read()
+        self.assertFalse(snap['printing'])
+        self.assertEqual((snap['hotend'], snap['hotend_target'], snap['bed'], snap['bed_target']),
+                         (25, 0, 23, 0))
+        self.assertEqual((snap['speed'], snap['flow'], snap['fan']), (100, 100, 0))
+        self.assertEqual(snap['message'], '')
+
+    def test_values_are_rounded_as_drawn(self):
+        snap = self.read(
+            extruder={'temperature': 209.6, 'target': 210.0},
+            fan={'speed': 0.5019},
+            gcode_move={'speed_factor': 1.234, 'homing_origin': (0, 0, 0.1249, 0)})
+        self.assertEqual((snap['hotend'], snap['hotend_target']), (210, 210))
+        self.assertEqual((snap['fan'], snap['speed']), (50, 123))
+        self.assertEqual(snap['z_offset'], 0.12)
+
+    def test_tiny_negative_offset_is_not_minus_zero(self):
+        snap = self.read(gcode_move={'homing_origin': (0, 0, -0.001, 0)})
+        self.assertEqual(str(snap['z_offset']), '0.0')
+
+    def test_two_reads_of_a_still_printer_are_equal(self):
+        # Sensor noise below a degree must not look like a change.
+        a = self.read(extruder={'temperature': 24.6})
+        b = self.read(extruder={'temperature': 24.7})
+        self.assertEqual(a, b)
+
+    def test_axes_show_only_when_homed(self):
+        snap = self.read(toolhead={'homed_axes': 'xz'},
+                         gcode_move={'gcode_position': (10.004, 20.0, 0.3, 0.0)})
+        self.assertEqual((snap['x'], snap['y'], snap['z']), (10.0, None, 0.3))
+
+    def test_printing_and_paused(self):
+        self.assertTrue(self.read(print_stats={'state': 'printing'})['printing'])
+        paused = self.read(print_stats={'state': 'paused'})
+        self.assertTrue(paused['printing'] and paused['paused'])
+        for finished in ('complete', 'cancelled', 'error', 'standby'):
+            self.assertFalse(self.read(print_stats={'state': finished})['printing'])
+
+    def test_remaining_time_from_elapsed_and_progress(self):
+        snap = self.read(print_stats={'print_duration': 600.0},
+                         display_status={'progress': 0.25})
+        self.assertEqual((snap['percent'], snap['elapsed_min'], snap['remaining_min']),
+                         (25, 10, 30))
+
+    def test_remaining_time_blank_until_one_percent(self):
+        snap = self.read(display_status={'progress': 0.01})
+        self.assertIsNone(snap['remaining_min'])
+
+    def test_progress_is_kept_within_zero_and_a_hundred(self):
+        self.assertEqual(self.read(display_status={'progress': 1.2})['percent'], 100)
+        self.assertEqual(self.read(display_status={'progress': -0.1})['percent'], 0)
+
+    def test_status_message(self):
+        snap = self.read(display_status={'message': 'Hello'})
+        self.assertEqual(snap['message'], 'Hello')
+
+
+class PageTests(unittest.TestCase):
+    def draw(self, page, snap, selected=0):
+        s = screen.Screen()
+        screens.draw_page(s, page, snap, selected)
+        return s.take()
+
+    def changes(self, page, snap, prev):
+        s = screen.Screen()
+        screens.changes(s, page, snap, prev)
+        return s.take()
+
+    def test_a_print_selects_the_print_page_until_it_ends(self):
+        self.assertEqual(screens.page_for(idle_snapshot()), screens.MAIN)
+        self.assertEqual(screens.page_for(print_snapshot()), screens.PRINT)
+        self.assertEqual(screens.page_for(print_snapshot(paused=True)), screens.PRINT)
+
+    def test_main_menu_shows_the_dashboard_values(self):
+        snap = idle_snapshot(hotend=210, hotend_target=215, bed=60, bed_target=60,
+                             speed=100, flow=95, fan=50, z_offset=-0.05,
+                             x=10.0, y=None, z=0.3)
+        shown = {(x, y): text for x, y, text in strings(self.draw(screens.MAIN, snap))}
+        self.assertEqual(shown[(28, 384)], '210')
+        self.assertEqual(shown[(71, 384)], '215')
+        self.assertEqual(shown[(28, 417)], ' 60')
+        self.assertEqual(shown[(136, 417)], ' 95')
+        self.assertEqual(shown[(215, 384)], ' 50')
+        self.assertEqual(shown[(204, 417)], ' -0.05')
+        self.assertEqual(shown[(27, 457)], '  10.00')
+        self.assertEqual(shown[(112, 457)], '  - ? -')
+        self.assertEqual(shown[(197, 457)], '   0.30')
+
+    def test_value_strings_paint_their_background(self):
+        # Without it a shorter number leaves the old digits behind.
+        data = self.draw(screens.MAIN, idle_snapshot(hotend=7))
+        frame = next(f for f in split_frames(data) if f[1] == 0x11 and f[11:] == b'  7')
+        self.assertTrue(frame[2] & 0x40)
+
+    def test_no_change_draws_nothing(self):
+        for page, snap in ((screens.MAIN, idle_snapshot()), (screens.PRINT, print_snapshot())):
+            self.assertEqual(self.changes(page, snap, dict(snap)), b'')
+
+    def test_only_the_changed_field_is_drawn(self):
+        prev = idle_snapshot()
+        data = self.changes(screens.MAIN, idle_snapshot(hotend=61), prev)
+        self.assertEqual(strings(data), [(28, 384, ' 61')])
+        self.assertEqual(len(split_frames(data)), 1)
+
+    def test_each_dashboard_field_is_drawn_where_it_belongs(self):
+        prev = idle_snapshot()
+        for key, value, where in (
+            ('hotend_target', 210, (71, 384)), ('bed', 55, (28, 417)),
+            ('bed_target', 60, (71, 417)), ('speed', 120, (136, 384)),
+            ('flow', 90, (136, 417)), ('fan', 100, (215, 384)),
+            ('z_offset', 0.1, (204, 417)), ('x', 1.0, (27, 457)),
+            ('y', 2.0, (112, 457)), ('z', 3.0, (197, 457)),
+        ):
+            data = self.changes(screens.MAIN, idle_snapshot(**{key: value}), prev)
+            self.assertEqual([(x, y) for x, y, _ in strings(data)], [where], key)
+
+    def test_status_message_goes_on_the_status_line(self):
+        data = self.changes(screens.MAIN, idle_snapshot(message='Heating'), idle_snapshot())
+        self.assertEqual([t for _, y, t in strings(data)], ['Heating'])
+        self.assertEqual(strings(data)[0][1], ui.STATUS_Y + 2)
+
+    def test_message_clears_when_it_goes_away(self):
+        data = self.changes(screens.MAIN, idle_snapshot(), idle_snapshot(message='Heating'))
+        self.assertEqual(strings(data), [])
+        self.assertEqual(split_frames(data)[0][1], 0x05)
+
+    def test_print_page_shows_its_fields(self):
+        data = self.draw(screens.PRINT, print_snapshot(percent=42, elapsed_min=75, remaining_min=None))
+        shown = {(x, y): text for x, y, text in strings(data)}
+        self.assertEqual(shown[(117, 133)], ' 42')
+        self.assertEqual(shown[(47, 192)], '01:15 ')
+        self.assertEqual(shown[(181, 192)], '      ')
+        names = [t for _, y, t in strings(data) if y == 60]
+        self.assertEqual(names, ['benchy.gcode'])
+        for text in ('Printing...', 'Print Time', 'Remaining', 'Tune', 'Pause', 'Stop'):
+            self.assertIn(text.encode(), data)
+
+    def test_print_page_does_not_draw_the_main_menu(self):
+        data = self.draw(screens.PRINT, print_snapshot())
+        for caption in (b'Prepare', b'Control', b'Level'):
+            self.assertNotIn(caption, data)
+
+    def test_print_page_buttons_follow_paused(self):
+        running = icons(self.draw(screens.PRINT, print_snapshot()))
+        paused = icons(self.draw(screens.PRINT, print_snapshot(paused=True)))
+        self.assertIn((96, 232, ui.ICON_PAUSE), running)
+        self.assertIn((96, 232, ui.ICON_RESUME), paused)
+        self.assertIn((8, 232, ui.ICON_TUNE + 1), running)
+
+    def test_pausing_redraws_only_that_button(self):
+        data = self.changes(screens.PRINT, print_snapshot(paused=True), print_snapshot())
+        self.assertEqual(icons(data), [(96, 232, ui.ICON_RESUME)])
+        self.assertIn(b'Resume', data)
+
+    def test_progress_redraws_the_bar_and_the_percent(self):
+        data = self.changes(screens.PRINT, print_snapshot(percent=50), print_snapshot())
+        self.assertEqual(icons(data), [(15, 93, ui.ICON_BAR)])
+        self.assertEqual(strings(data), [(117, 133, ' 50')])
+        fill = [f for f in split_frames(data) if f[1] == 0x05][0]
+        # ProUI: the unfinished part starts at 16 + percent * 240 / 100.
+        self.assertEqual(int.from_bytes(fill[5:7], 'big'), 16 + 120)
+        self.assertEqual(int.from_bytes(fill[9:11], 'big'), 256)
+
+    def test_bar_at_the_ends(self):
+        for percent in (0, 100):
+            data = self.draw(screens.PRINT, print_snapshot(percent=percent))
+            fill = [f for f in split_frames(data) if f[1] == 0x05 and f[2] == 1
+                    and int.from_bytes(f[7:9], 'big') == 93][0]
+            self.assertLessEqual(int.from_bytes(fill[5:7], 'big'), 256)
+
+    def test_elapsed_and_remaining_are_hours_and_minutes(self):
+        data = self.changes(screens.PRINT, print_snapshot(elapsed_min=61, remaining_min=125),
+                            print_snapshot())
+        self.assertEqual(strings(data), [(47, 192, '01:01 '), (181, 192, '02:05 ')])
+
+    def test_long_file_name_is_cut_and_centered(self):
+        name = 'a' * 40
+        data = self.changes(screens.PRINT, print_snapshot(filename=name), print_snapshot())
+        (x, y, text), = strings(data)
+        self.assertEqual(text, 'a' * 30)
+        self.assertEqual(x, (272 - 30 * 8) // 2 - 1)
+
+    def test_every_page_is_clean_and_on_the_screen(self):
+        for page, snap in ((screens.MAIN, idle_snapshot(x=100.0, y=100.0, z=100.0)),
+                           (screens.PRINT, print_snapshot(percent=100, paused=True))):
+            data = self.draw(page, snap)
+            frames = split_frames(data)
+            self.assertEqual(frames[0], bytes.fromhex('aa010841'))
+            self.assertEqual(frames[-1], bytes.fromhex('aa3d'))
+            for f in frames:
+                if f[1] == 0x11:
+                    x = int.from_bytes(f[7:9], 'big')
+                    self.assertLessEqual(x + 8 * len(f[11:]), screen.WIDTH + 2, f)
+                elif f[1] == 0x05:
+                    self.assertLessEqual(int.from_bytes(f[9:11], 'big'), screen.WIDTH)
+                    self.assertLessEqual(int.from_bytes(f[11:13], 'big'), screen.HEIGHT - 1)
+
+    def test_a_whole_page_fits_the_budget(self):
+        self.assertLess(len(self.draw(screens.MAIN, idle_snapshot())), 1500)
+        self.assertLess(len(self.draw(screens.PRINT, print_snapshot())), 2000)
+
+
 class DisplayTests(unittest.TestCase):
-    """Startup order against a fake screen on the passthrough."""
+    """The timer against a fake screen on the passthrough."""
 
     def setUp(self):
         self.printer = FakePrinter()
         self.mcu = FakeMcu(self.printer.reactor)
         self.printer.objects['mcu'] = self.mcu
+        self.printer.objects.update(idle_objects())
 
         class Config:
             def get_printer(inner):
@@ -466,64 +746,197 @@ class DisplayTests(unittest.TestCase):
 
         self.display = dwin_display.load_config(Config())
         self.mcu.configure()
+        self.callback = None
 
-    def start(self, reply):
+    def set_status(self, name, **changes):
+        self.printer.objects[name].status.update(changes)
+
+    def start(self, reply=True):
+        """Run the first timer call: handshake and the first page."""
         self.assertIn('klippy:ready', self.printer.handlers)
         self.printer.handlers['klippy:ready']()
-        callback, waketime = self.printer.reactor.timers[0]
+        self.callback, waketime = self.printer.reactor.timers[0]
         self.assertAlmostEqual(waketime, dwin_display.STARTUP_DELAY)
+        self.now = waketime
         if reply:
             self.printer.reactor.on_pause = lambda: self.mcu.receive(
                 bytes.fromhex('aa004f4b') + TAIL)
-        return callback(waketime)
+        return self.callback(waketime)
+
+    def tick(self):
+        """Run one more timer call, returning what it sent."""
+        self.now += dwin_display.TICK
+        before = len(self.mcu.screen_bytes)
+        self.callback(self.now)
+        return self.mcu.screen_bytes[before:]
 
     def test_a_drawing_bug_is_logged_not_raised(self):
         # Anything escaping the timer would make the reactor shut klippy down.
-        def broken(s):
+        def broken(*args):
             raise OverflowError("can't convert negative int to unsigned")
 
-        with mock.patch.object(screens, 'main_menu', broken), \
+        with mock.patch.object(screens, 'draw_page', broken), \
                 self.assertLogs(level=logging.ERROR):
-            self.assertEqual(self.start(reply=True), FakeReactor.NEVER)
+            self.start()
+
+    def test_a_failed_draw_is_retried_then_given_up(self):
+        def broken(*args):
+            raise OverflowError('boom')
+
+        with mock.patch.object(screens, 'draw_page', broken), \
+                self.assertLogs(level=logging.ERROR):
+            results = [self.start()]
+            for _ in range(dwin_display.MAX_FAILURES - 1):
+                self.now += dwin_display.TICK
+                results.append(self.callback(self.now))
+        self.assertEqual(results[:-1], [dwin_display.STARTUP_DELAY + dwin_display.TICK * (i + 1)
+                                        for i in range(len(results) - 1)])
+        self.assertEqual(results[-1], FakeReactor.NEVER)
+
+    def test_a_good_draw_clears_the_failure_count(self):
+        with mock.patch.object(screens, 'draw_page', side_effect=ValueError), \
+                self.assertLogs(level=logging.ERROR):
+            self.start()
+        self.assertEqual(self.display._failures, 1)
+        self.tick()
+        self.assertEqual(self.display._failures, 0)
+
+    def test_after_a_failure_the_whole_page_is_drawn_again(self):
+        self.start()
+        self.set_status('extruder', temperature=60.0)
+        with mock.patch.object(screens, 'changes', side_effect=ValueError), \
+                self.assertLogs(level=logging.ERROR):
+            self.tick()
+        self.assertEqual(self.mcu.screen_bytes.count(bytes.fromhex('aa010841')), 1)
+        sent = self.tick()
+        self.assertIn(bytes.fromhex('aa010841'), sent)
 
     def test_handshake_then_portrait_then_menu(self):
-        self.start(reply=True)
+        self.start()
         frames = split_frames(self.mcu.screen_bytes)
         self.assertEqual(frames[0], b'\xaa\x00')
         self.assertEqual(frames[1], bytes.fromhex('aa345aa501'))
         self.assertEqual(frames[2][:2], b'\xaa\x01')
         self.assertEqual(frames[-1], b'\xaa\x3d')
+        self.assertIn(b'Aquila', self.mcu.screen_bytes)
 
     def test_no_reply_stops_after_the_handshake(self):
         with self.assertLogs(level=logging.WARNING):
-            self.start(reply=False)
+            result = self.start(reply=False)
+        self.assertEqual(result, FakeReactor.NEVER)
         self.assertEqual(split_frames(self.mcu.screen_bytes), [b'\xaa\x00'])
 
-    def test_timer_does_not_repeat(self):
-        self.assertEqual(self.start(reply=True), FakeReactor.NEVER)
+    def test_timer_repeats_every_tick(self):
+        result = self.start()
+        self.assertAlmostEqual(result, dwin_display.STARTUP_DELAY + dwin_display.TICK)
+
+    def test_handshake_happens_once(self):
+        self.start()
+        self.set_status('extruder', temperature=60.0)
+        self.assertNotIn(b'\xaa\x00' + TAIL, self.tick())
+
+    def test_a_still_printer_costs_no_traffic(self):
+        self.start()
+        queries = self.mcu.queries
+        self.assertEqual(self.tick(), b'')
+        self.assertEqual(self.mcu.queries, queries)
+
+    def test_heating_sends_just_the_number(self):
+        self.start()
+        self.set_status('extruder', temperature=61.2, target=210.0)
+        sent = self.tick()
+        self.assertEqual(strings(sent), [(28, 384, ' 61'), (71, 384, '210')])
+        self.assertEqual(split_frames(sent)[-1], b'\xaa\x3d')
+        self.assertLess(len(sent), 80)
+
+    def test_a_print_switches_the_page_and_back(self):
+        self.start()
+        self.set_status('print_stats', state='printing', filename='cube.gcode')
+        sent = self.tick()
+        self.assertEqual(split_frames(sent)[0], bytes.fromhex('aa010841'))
+        self.assertIn(b'Printing...', sent)
+        self.assertIn(b'cube.gcode', sent)
+        self.set_status('display_status', progress=0.5)
+        self.set_status('print_stats', print_duration=600.0)
+        sent = self.tick()
+        self.assertIn((117, 133, ' 50'), strings(sent))
+        self.assertNotIn(b'Printing...', sent)
+        self.set_status('print_stats', state='complete')
+        sent = self.tick()
+        self.assertEqual(split_frames(sent)[0], bytes.fromhex('aa010841'))
+        self.assertIn(b'Aquila', sent)
+
+    def test_pause_swaps_the_button(self):
+        self.start()
+        self.set_status('print_stats', state='printing', filename='cube.gcode')
+        self.tick()
+        self.set_status('print_stats', state='paused')
+        sent = self.tick()
+        self.assertEqual(icons(sent), [(96, 232, ui.ICON_RESUME)])
 
     def test_dropped_write_redraws_the_screen(self):
-        # The ring reports an overflow at the menu's closing query (the third:
-        # the handshake takes two).
+        # The ring reports an overflow at the third query (the handshake
+        # takes two).
         real_query = self.display.link.query_cmd.handler
         calls = []
 
         def query(params):
-            state = real_query(params)
-            calls.append(state)
+            result = real_query(params)
+            calls.append(result)
             if len(calls) == 3:
-                state['overflow'] = 1
-            return state
+                result['overflow'] = 1
+            return result
 
         self.display.link.query_cmd.handler = query
         with self.assertLogs(level=logging.WARNING):
-            self.start(reply=True)
+            self.start()
         # The redraw closes any frame the drop cut short, then repeats the
         # whole draw, portrait included.
         resend = bytes.fromhex('aa3d') + TAIL + TAIL + bytes.fromhex('aa345aa501') + TAIL
         self.assertIn(resend, self.mcu.screen_bytes)
         menus = [f for f in split_frames(self.mcu.screen_bytes) if f == bytes.fromhex('aa010841')]
         self.assertEqual(len(menus), 2)
+
+    def test_a_page_that_stays_incomplete_is_redrawn_next_tick(self):
+        real_query = self.display.link.query_cmd.handler
+
+        def always_overflow(params):
+            result = real_query(params)
+            result['overflow'] = 1
+            return result
+
+        self.start()
+        self.display.link.query_cmd.handler = always_overflow
+        self.set_status('extruder', temperature=61.2)
+        with self.assertLogs(level=logging.WARNING):
+            self.tick()
+        self.display.link.query_cmd.handler = real_query
+        self.assertIn(bytes.fromhex('aa010841'), self.tick())
+
+
+class MutexTests(unittest.TestCase):
+    def test_every_write_is_made_holding_the_mutex(self):
+        printer, mcu, lnk = make_link()
+        held = []
+        real_write = lnk.write_cmd.handler
+
+        def write(params):
+            held.append(lnk._mutex.locked)
+            return real_write(params)
+
+        lnk.write_cmd.handler = write
+        lnk.flush(b'x' * 100)
+        self.assertEqual(held, [True] * 3)
+        self.assertFalse(lnk._mutex.locked)
+        self.assertEqual(lnk._mutex.entries, 1)
+
+    def test_the_mutex_is_released_when_the_ring_stays_full(self):
+        printer, mcu, lnk = make_link()
+        mcu.used = 10_000.0
+        mcu.DRAIN_PER_SEC = 0
+        with self.assertRaises(CommandError):
+            lnk.flush(b'x')
+        self.assertFalse(lnk._mutex.locked)
 
 
 if __name__ == '__main__':

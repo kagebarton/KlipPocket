@@ -44,6 +44,11 @@ class Screen:
     def __init__(self):
         self._buf = bytearray()
 
+    @property
+    def pending(self):
+        """Whether any frame is waiting to be taken."""
+        return bool(self._buf)
+
     def take(self):
         data = bytes(self._buf)
         self._buf.clear()
