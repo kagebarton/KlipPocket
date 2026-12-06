@@ -1,10 +1,15 @@
 name: Build Aquila APK
 
-# Manual only: builds the arm64 debug APK and re-signs it with Ken's own key,
+# Runs when this file changes on aquila, or by hand once GitHub knows the file
+# (a manual run needs it on main, which must stay equal to upstream). Builds the arm64 debug APK and re-signs it with Ken's own key,
 # so it installs over the previous build of this fork. Secrets (same names as
 # in kagebarton/octo4a): SIGNING_KEY (base64 keystore), ALIAS,
 # KEY_STORE_PASSWORD, KEY_PASSWORD.
-on: workflow_dispatch
+on:
+  push:
+    branches: [aquila]
+    paths: ['.github/workflows/build-aquila-apk.yml']
+  workflow_dispatch:
 
 jobs:
   build:
