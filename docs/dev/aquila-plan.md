@@ -607,7 +607,7 @@ runs inside klippy or through the MCU. Sizes and licences read from shallow clon
 
 - **Next.** The minimal host module, as planned above. The UI's drawing layer can then start from
   `DWIN_Screen.py` with `Send()` replaced by credit-gated `dwin_write`. The UI is specced for
-  another model or session.
+  another model or session. (2026-12-06: specced in `dwin-ui-plan.md`.)
 
 ## 7. Risks
 
