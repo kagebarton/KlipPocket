@@ -174,7 +174,46 @@ printer on USB:
 - The automatic cycle works (`SET_DOCKABLE_PROBE AUTO_ATTACH_DETACH=1`, then `G28`): it picks up
   the probe, homes Z, stows it via Z20/Z1/X200/Z20, and ends at Z10 over X113 Y91 with the probe
   DOCKED, no errors, and the motion looked right at the printer.
+- *Tweak later (seen 2026-12-06 on the phone run):* the probe cycle wastes time. Around the dock the
+  head drops from about Z20 to Z10 and climbs back to Z20. Likely cause: two Z heights fighting.
+  `[safe_z_home] z_hop: 10` versus `[dockable_probe] z_hop: 20` and the `G0 Z20` in
+  `pre/post_detach_gcode`, with `restore_toolhead: True` putting the head back to Z10 between them.
+  Things to try, one at a time and watched at the printer: `[safe_z_home] z_hop: 20`, or
+  `restore_toolhead: False`. Don't touch the Z1 detach path; the catch needs it exactly.
 - Not yet run: `MPC_CALIBRATE`, the bed `PID_CALIBRATE`, a bed mesh and pressure advance.
+  Deferred on purpose (2026-12-06): the printer is indoors, so the timing tests use cold "air
+  prints" and heating waits until it is back in the garage.
+
+**Cold air-print run on the PC (2026-12-06).** With the DWIN passthrough firmware flashed (§6.6),
+the board connects, all four TMC drivers read IFCNT clean, and `G28` does the full probe
+pickup/home/stow and ends DOCKED at X113 Y91 Z10. Then `GXP chainring spacer v1` as a Klipper cold
+run (below) printed to completion: 574 s, 1.72 MB sent to the MCU, `srtt` 2-3 ms, no retransmits
+during the print (9 bytes at connect only), nothing in the error log.
+
+- *Cold-run files.* `~/Downloads/klipper_coldrun.py IN OUT [--repeat N] [--z-lift MM]` converts a
+  Marlin-flavoured Orca file. It drops Marlin-only and heater commands (`G29`, `G12`, `M92`,
+  `M302`, `M900`, `M306`, `M201/203/205`, `M104/109/140/190`, `M75`, `@Object` markers), keeps every
+  move and extruder step at full 702 steps/mm, adds `SET_GCODE_OFFSET Z=10` after `G28`, and wraps
+  the run in Kalico's `COLD_EXTRUDE HEATER=extruder ENABLE=1/0` (session-only, no config change; a
+  cancelled run leaves it on until restart). Unload the filament first and back off the Sherpa
+  tension. Made so far: `GXP chainring spacer v1_KLIPPER-COLD.gcode` (~10 min) and `…-x9.gcode`
+  (9 passes, each with its own `G28`, ~1.5 h).
+- *Offline checks.* Batch mode (`klippy.py cfg -i x.gcode -o out.bin -d dict`) can't do `G28` with
+  `[dockable_probe]` ("Probe detach failed!": there is no pin to read), so swap `G28` for
+  `SET_KINEMATIC_POSITION X=113 Y=91 Z=10` in a copy. Batch mode also always allows cold extrusion
+  (`heaters.py` `is_fileoutput`), so it can't prove `COLD_EXTRUDE` works.
+- *Louder than Marlin.* The StealthChop thresholds match (100/100/3, E SpreadCycle). Two real
+  differences: the Marlin cold run used `M92 E40`, so its extruder barely moved; and the SpreadCycle
+  chopper differs. Marlin `CHOPPER_DEFAULT_24V` writes TBL 1, TOFF 4, HEND 5, HSTRT 0; Kalico
+  defaults to TBL 2, TOFF 3, HEND 0, HSTRT 5. To match Marlin, add `driver_TBL: 1`, `driver_TOFF: 4`,
+  `driver_HEND: 5`, `driver_HSTRT: 0` to each `[tmc2208 …]` section. Not done yet: one change at a
+  time, after the phone run.
+- *PC harness, rebuilt 2026-12-06.* As above, plus: a venv with `pyserial cffi greenlet jinja2
+  markupsafe numpy` (system python has no pyserial); compile `c_helper.so` by hand from
+  `SOURCE_FILES` with `COMPILE_ARGS`; set `self._baud = 250000` where `mcu.py` sets 0; wrap the
+  config in a `printer.cfg` that includes it and adds `[virtual_sdcard]`; drive it through the API
+  socket (`-a`). Today the PC saw the onboard CH340G (`1a86:7523`, `usb-1a86_USB_Serial-if00-port0`),
+  not the CH9341 module.
 
 **Dock geometry.** The dock rides on the X gantry, so only X matters for attaching. The catch that
 strips the probe is on the right frame upright, so detaching needs Marlin's exact path: into the dock
@@ -359,7 +398,9 @@ flashed on the printer but not yet exercised. Nothing on the host side yet.
    homing and the full automatic probe attach/home/detach cycle (§4, "Hardware results"). The
    extruder TMC reads clean since its UART moved to `PA14` (§4). Next: `MPC_CALIBRATE`,
    `PID_CALIBRATE` on the bed (the gains are stock placeholders), a bed mesh and pressure advance
-   (0.22 is a starting point).* Build Kalico firmware with the §4 profile, flash it from SD, and prove
+   (0.22 is a starting point). (2026-12-06: the 10-minute cold run passed on the PC (§4). The 1.5 h
+   cold run from the phone passed the same day: go. Heating is deferred. See "Phone bring-up"
+   below.)* Build Kalico firmware with the §4 profile, flash it from SD, and prove
    it on the PC (§4 steps 1–2). Then install stock KlipPocket on the phone, load the §1.1 config,
    and run a multi-hour print, watching `srtt` and retransmits. Go or no-go.
 2. **Aquila profile.** Commit the firmware profile and `printer.cfg`. Calibrate MPC, pressure
@@ -367,3 +408,41 @@ flashed on the printer but not yet exercised. Nothing on the host side yet.
 3. **WebRTC camera** (§5). Offer it upstream.
 4. **DWIN screen** (§6). The MCU passthrough proof first, then the UI.
 5. **Later.** A USB accelerometer board through multi-MCU, to re-measure input shaping.
+
+### Phone bring-up (2026-12-06): go
+
+- The phone runs KlipPocket **0.0.12** (Redmi Note 4, LineageOS, Magisk 29; adb over Wi-Fi works,
+  and root for the shell is now allowed in Magisk → Superuser).
+- **App bug, worth an upstream issue.** The app unpacks the engines into `files/` only when a printer
+  profile first starts (`bundleInstallJob` in `KlipperApp.kt`). Before that, Settings → Firmware
+  engine silently stays on Klipper, because `Engines.isInstalled` checks for
+  `files/kalico/klippy/klippy.py` (`SettingsRules.kt`). Workaround: start any profile once (it fails
+  with "MCU error during connect", which is fine), stop it, then switch.
+- Done: the bundle is unpacked; the profile's `printer.cfg` is replaced with
+  `voxelab-aquila-kalico.cfg` through Moonraker (`POST /server/files/upload`, root `config`; the
+  app re-inserts `[virtual_sdcard]` on every start; the default config is saved in the session
+  scratchpad only); `gxp_cold_x9.gcode` is uploaded to the gcodes root. Moonraker is at
+  `192.168.1.3:7125`, the dashboard at `:4400`.
+- **USB root cause:** a faulty phone-to-printer cable, not the PSU. With a new cable the CH340
+  (`1a86:7523`) attached straight away.
+- **Replugging at the phone end reset the phone, and every file the app had just written came back
+  0 bytes** (the Chaquopy runtime, `printer.cfg`, `moonraker.conf`, the gcode). Klippy and Moonraker
+  then exited with code 1 about 200 ms after start and logged nothing. Fix: clear the app's storage,
+  run a generic profile once, switch the engine to Kalico, re-upload. **Run `sync` over adb after any
+  setup.**
+- **App bug, worth an upstream issue.** Stopping a profile leaves the `:klippy_0` process alive, so
+  stop and start keeps the old config. Workaround: kill that process as root (the watchdog restarts it
+  with the new config), then `FIRMWARE_RESTART`, because the CH340 doesn't reset the MCU on DTR
+  ("oids already allocated").
+- Bring-up checks all passed: Kalico Ready; all 4 TMC2208s clean over UART (GSTAT 0, IFCNT 20,
+  version 0x20); the probe reads TRIGGERED while docked (correct); `G28` takes 37 s.
+- **Soak run: go.** `gxp_cold_x9.gcode` (9 passes, cold, each with its own `G28`) ran from 12:47:54
+  to 14:15:30, 88 min, phone screen off, and finished `complete`. No "Timer too close", no "Lost
+  communication", no shutdown. `srtt` 7–13 ms (`rto` at most 27 ms). `bytes_invalid` stayed at the
+  483-byte baseline left by the reconnect. `bytes_retransmit` totalled 595 of 15.3 MB written
+  (0.004%): mostly 33-byte bursts during the probe dock at the start of a pass, plus two mid-print
+  bursts (183 and 140 bytes) in passes 3 and 5. None caused a stall. The `mcu_awake` peak was 0.024.
+  One pass takes about 9.5 minutes; the probe dock's homing pause (see the z_hop note above) shows
+  up as a 40 s stop at each pass start.
+- Slicer fix for later: Kalico rejects the separate `M204 P500` and `M204 T500` lines ("Invalid M204
+  command"), so those acceleration changes are skipped. Emit `M204 S…`, or P and T on one line.
