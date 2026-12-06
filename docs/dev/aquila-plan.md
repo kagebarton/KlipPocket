@@ -520,6 +520,66 @@ that skips its config callbacks and TMC fails at connect with `'NoneType' object
 2. Add `[dwin_display]` to `printer.cfg` through Moonraker and restart; printer USB back on the phone.
 3. Pass: the same three checks as on the PC, read from the app's Logs tab and Moonraker.
 
+**Phone test result (2026-12-06): pass, all three checks.** Redmi Note 4, KlipPocket 0.0.12 built from
+`951e46b` (aquila), Kalico engine, `[dwin_display]` empty, same printer and firmware as the PC run
+(`v2026.11.00-0-g488b45d-dirty-20261206_194249-f7d0281e70af`).
+
+1. Step 0 failed as feared. Installed app: signed `CN=KlipPocket, O=Brozinga` (SHA-256
+   `2d3a56d1b3f7311ede9ffdcb9057a133bd363710daa63d09d1eee23a954165b7`). No local key matches it. The
+   debug build has no `signingConfig`, so it uses `~/.android/debug.keystore`, which didn't exist;
+   `app/debug.keystore` is a tracked symlink to `/home/tovi/.android/debug.keystore` (dangling).
+   Ken's own key, `~/Downloads/debug.keystore` (`CN=Android Debug`, SHA-256
+   `43dca23b8d16850fd3f77f597e45d0f2496699dfb95685287510437377ac9ae2`), is what octo4a on the phone is
+   signed with, and is now what KlipPocket on the phone is signed with.
+2. The APK was built by `.github/workflows/build-aquila-apk.yml` (run 47696512932, 4 min): `assembleArm64Debug`,
+   then `apksigner` with Ken's key from repo secrets (`SIGNING_KEY`, `ALIAS`, `KEY_STORE_PASSWORD`,
+   `KEY_PASSWORD`; same names as octo4a). A `workflow_dispatch`-only trigger is not usable: GitHub 404s
+   a manual run of a file that isn't on the default branch (`main`, kept equal to upstream). The workflow
+   therefore runs on a push to `aquila` that touches the workflow file itself.
+3. Swap: root `tar` of `/data/data/com.brozinga.klippocket` (2,422 entries, 3 sockets skipped, 41 zero-byte
+   files all `__init__.py` or locks) to the PC; uninstall; install; restored only `databases`,
+   `shared_prefs` (minus `chaquopy.xml`, which records an extraction that no longer existed), `files/instance`,
+   `files/serial`, `files/web_port`; `chown` to the new uid 10235, `restorecon`, `sync`. `printer.cfg` 11,052 B
+   and the gcode 4,951,327 B came back intact.
+4. The bundle re-unpacked on first profile start: `.bundle_installed_version` went from `…_addons-11_…_beam-0.0.12`
+   to `…951e46b0bc…_addons-12_…`, and `files/kalico/klippy/extras/dwin_display.py` is present. The bump works.
+5. Two things not in the plan:
+   - The fresh install has no USB grant, and the permission prompt is raised only on attach. The CH340 had attached
+     before the profile started, so klippy found no device (`failed to configure <auto>, no devices found`).
+     Toggling `authorized` over sysfs does not re-enumerate. Replugging at the printer end of the cable
+     (not the phone end) raised the prompt; granted.
+   - After the grant, `FIRMWARE_RESTART` failed once with `Failed automated reset of MCU 'mcu'`. The board had stayed
+     powered and configured from the earlier session, and the config checksum changed with `[dwin_display]`. That
+     first restart had no serial link to send the reset through, and klippy refuses to reconfigure a configured MCU
+     after a `firmware_restart`. A second `FIRMWARE_RESTART`, with a live link, reset the board and klippy reached ready.
+
+**Check 1:** `klippy.log`, same six frames as the PC run byte for byte:
+
+```
+dwin_display: send aa 00 cc 33 c3 3c
+dwin_display: handshake ok
+dwin_display: send aa 34 5a a5 01 cc 33 c3 3c
+dwin_display: send aa 01 00 00 cc 33 c3 3c
+dwin_display: send aa 11 43 ff ff 00 00 00 28 01 2c 4b 6c 69 70 50 6f 63 6b 65 74 cc 33 c3 3c
+dwin_display: send aa 23 00 47 00 34 29 00 cc 33 c3 3c
+dwin_display: send aa 3d cc 33 c3 3c
+```
+
+**Check 2 (Ken):** white "KlipPocket" and the small logo on the screen.
+
+**Check 3:** `G28` (full probe cycle) homed X, Y and Z; then 5 min idle. Over 155 `Stats` lines (from the first
+line after connect, through the `G28` and the idle):
+
+| Metric | Phone | PC run (above) |
+|---|---|---|
+| `srtt` | 0.007-0.009 (83 at 0.008, 71 at 0.007, 1 at 0.009) | 0.002-0.003 |
+| `bytes_retransmit` | 0 on all 155 | 0 |
+| `bytes_invalid` | 483 on all 155, constant from the first line | 0 |
+| `bytes_write` / `bytes_read` at last line | 22122 / 44439 | 25078 / 55882 |
+| `Traceback`, `Timer too close`, shutdown, lost comms | none; state `ready` | none |
+
+`bytes_invalid=483` appears at connect, after the reset, and never grows. Not investigated.
+
 Then the UI work moves to the PC.
 
 #### Community E3V2-on-Klipper ports (checked 2026-12-06)
