@@ -100,6 +100,14 @@ class FakePrinter:
         return self.objects[name]
 
 
+class FakeProbe:
+    def __init__(self, z_offset):
+        self.z_offset = z_offset
+
+    def get_offsets(self):
+        return 4.5, 26.5, self.z_offset
+
+
 class FakeObject:
     """A printer object with a status that tests can change."""
 
@@ -121,6 +129,8 @@ def idle_objects():
             speed_factor=1.0, extrude_factor=1.0,
             homing_origin=(0.0, 0.0, 0.0, 0.0), gcode_position=(0.0, 0.0, 0.0, 0.0)),
         'toolhead': FakeObject(homed_axes=''),
+        'motion_report': FakeObject(live_position=(0.0, 0.0, 0.0, 0.0)),
+        'probe': FakeProbe(2.85),
     }
 
 
@@ -515,9 +525,10 @@ class MainMenuTests(unittest.TestCase):
 
 
 class StateTests(unittest.TestCase):
-    def read(self, **status):
+    def read(self, probe_z=2.85, **status):
         printer = FakePrinter()
         printer.objects.update(idle_objects())
+        printer.objects['probe'] = FakeProbe(probe_z)
         for name, changes in status.items():
             printer.objects[name].status.update(changes)
         return state.read(printer, 0.0)
@@ -537,10 +548,10 @@ class StateTests(unittest.TestCase):
             gcode_move={'speed_factor': 1.234, 'homing_origin': (0, 0, 0.1249, 0)})
         self.assertEqual((snap['hotend'], snap['hotend_target']), (210, 210))
         self.assertEqual((snap['fan'], snap['speed']), (50, 123))
-        self.assertEqual(snap['z_offset'], 0.12)
+        self.assertEqual(snap['z_offset'], -2.73)
 
     def test_tiny_negative_offset_is_not_minus_zero(self):
-        snap = self.read(gcode_move={'homing_origin': (0, 0, -0.001, 0)})
+        snap = self.read(probe_z=0.0, gcode_move={'homing_origin': (0, 0, -0.001, 0)})
         self.assertEqual(str(snap['z_offset']), '0.0')
 
     def test_two_reads_of_a_still_printer_are_equal(self):
@@ -551,8 +562,24 @@ class StateTests(unittest.TestCase):
 
     def test_axes_show_only_when_homed(self):
         snap = self.read(toolhead={'homed_axes': 'xz'},
-                         gcode_move={'gcode_position': (10.004, 20.0, 0.3, 0.0)})
+                         motion_report={'live_position': (10.004, 20.0, 0.3, 0.0)})
         self.assertEqual((snap['x'], snap['y'], snap['z']), (10.0, None, 0.3))
+
+    def test_position_is_the_toolhead_not_the_gcode_position(self):
+        # Marlin's SHOW_REAL_POS: with SET_GCODE_OFFSET Z=10 the nozzle is at
+        # 10.44 while the gcode thinks it is at 0.44.
+        snap = self.read(
+            toolhead={'homed_axes': 'xyz'},
+            motion_report={'live_position': (50.0, 60.0, 10.44, 0.0)},
+            gcode_move={'gcode_position': (50.0, 60.0, 0.44, 0.0),
+                        'homing_origin': (0.0, 0.0, 10.0, 0.0)})
+        self.assertEqual(snap['z'], 10.44)
+
+    def test_z_offset_is_marlins_probe_offset_moved_by_the_babystep(self):
+        # Klipper's z_offset is 2.85 where Marlin's M851 Z is -2.85.
+        self.assertEqual(self.read()['z_offset'], -2.85)
+        babystepped = self.read(gcode_move={'homing_origin': (0.0, 0.0, 0.05, 0.0)})
+        self.assertEqual(babystepped['z_offset'], -2.80)
 
     def test_printing_and_paused(self):
         self.assertTrue(self.read(print_stats={'state': 'printing'})['printing'])

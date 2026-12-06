@@ -23,6 +23,11 @@ def read(printer, eventtime):
     bed = status("heater_bed")
     gcode = status("gcode_move")
     homed = status("toolhead")["homed_axes"]
+    # Where the toolhead is, not where the gcode thinks it is: Marlin's
+    # SHOW_REAL_POS. Differs from gcode_move's position by any gcode offset.
+    position = status("motion_report")["live_position"]
+    # Klipper's z_offset is Marlin's probe offset with the opposite sign.
+    probe_z = printer.lookup_object("probe").get_offsets()[2]
 
     progress = min(1.0, max(0.0, display["progress"]))
     elapsed = stats["print_duration"]
@@ -45,10 +50,11 @@ def read(printer, eventtime):
         "speed": round(gcode["speed_factor"] * 100),
         "flow": round(gcode["extrude_factor"] * 100),
         "fan": round(status("fan")["speed"] * 100),
-        # The babystep: Klipper keeps it as the Z homing origin.
-        "z_offset": _rounded(gcode["homing_origin"][2]),
+        # Marlin's "Z offset": the probe offset, moved by the babystep, which
+        # Klipper keeps as the gcode Z offset (the Z homing origin).
+        "z_offset": _rounded(gcode["homing_origin"][2] - probe_z),
     }
     # An axis that is not homed has no position worth showing.
     for i, axis in enumerate("xyz"):
-        snap[axis] = _rounded(gcode["gcode_position"][i]) if axis in homed else None
+        snap[axis] = _rounded(position[i]) if axis in homed else None
     return snap

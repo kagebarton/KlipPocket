@@ -68,7 +68,8 @@ passthrough and draws. This plan turns it into a usable UI. Fork-only work: noth
 
 All from `get_status(eventtime)` of `print_stats` (state, filename, print_duration), `display_status` (progress,
 message), `extruder` and `heater_bed` (temperature, target), `fan` (speed), `gcode_move` (speed_factor,
-extrude_factor, homing_origin Z = babystep, gcode_position), `toolhead` (homed_axes), and `virtual_sdcard`
+extrude_factor, homing_origin Z = babystep), `motion_report` (live_position, for X/Y/Z), `probe`
+(`get_offsets()` Z), `toolhead` (homed_axes), and `virtual_sdcard`
 (file list via `get_file_list()`). A snapshot is a dict of display fields, rounded as drawn (whole degrees,
 2-decimal Z offset), so the dirty check compares what the screen would show, not raw floats.
 
@@ -290,10 +291,10 @@ Whole directory: 301 tests, OK, 8 skipped (not these).
 then `run_klippy.sh`), with klippy started `-v` so the update lines are logged. Steps for Ken:
 
 1. Main menu as in step A, now with numbers: 0/0 temperatures, 100% speed and flow, 0% fan, 0.00 offset,
-   `- ? -` for X, Y and Z until homed. Hotend and bed temperatures read the real ones.
+   `- ? -` for X, Y and Z until homed, and the Z offset reads -2.85 (the probe offset, Marlin's sign). Hotend and bed temperatures read the real ones.
 2. Heat the bed and hotend from Mainsail: the actual and target numbers change, and nothing else flickers.
    Home: X, Y, Z show positions. `M220 S120`, `M221 S90`, `M106 S128`, `SET_GCODE_OFFSET Z_ADJUST=0.05`: speed,
-   flow, fan (50%) and offset update. `M117 Hello`: text on the status line; `M117` alone clears it.
+   flow, fan (50%) update, and the offset goes from -2.85 to -2.80. `M117 Hello`: text on the status line; `M117` alone clears it.
 3. Start a short print from Mainsail: the screen switches to "Printing..." with the file name, the bar and
    percent advance, elapsed counts up, remaining appears after 1%. Pause from Mainsail: the middle button reads
    Resume. Resume, then let it finish (or cancel): back to the main menu.
@@ -302,3 +303,38 @@ then `run_klippy.sh`), with klippy started `-v` so the update lines are logged. 
 
 Carried forward from A, now done: the catch-all in the timer, the mutex around `Link.flush`, repeated redraws
 at debug. Still open: replies after the handshake sit unread in the receive buffer (a few bytes).
+
+### B2. Z shown as Marlin shows it (2026-12-06, Claude Sonnet 5.5)
+
+Ken asked whether the Z height matches Marlin's. It did not, so `state.py` changed:
+
+- **Position.** Marlin's build has `SHOW_REAL_POS` (`Configuration.h` L3664): the dashboard shows
+  `planner.get_axis_position_mm`, the stepper position in machine coordinates, so no workspace offset is in it.
+  Step B showed `gcode_move.gcode_position`, which has `SET_GCODE_OFFSET` applied. Now X/Y/Z come from
+  `motion_report.live_position` (loaded by `stepper.py` in both engines).
+  Seen in the step B PC run (cold file, `SET_GCODE_OFFSET Z=10`), on the live klippy:
+
+  | Object | Z |
+  |---|---|
+  | `toolhead.position` | 10.44 |
+  | `gcode_move.gcode_position` | 0.44 |
+  | `gcode_move.homing_origin` | 10.0 |
+
+- **Probe offset in the position.** Already there in both: Marlin sets Z to the trigger height on homing
+  (`set_axis_is_at_home`), and `dockable_probe` sets the Z endstop position to `z_offset` (2.85), so Z0 is the
+  nozzle on the bed. Nothing is added on the screen.
+- **"Z offset" field.** Marlin's is `probe.offset.z` (`BABY_Z_VAR`, `dwin.cpp` L171), -2.85 here, and it moves
+  with the babystep. Now `homing_origin.z - probe z_offset`, with `probe.get_offsets()[2]` (both engines;
+  `dockable_probe` registers a `PrinterProbe` as `probe`). Klipper's `z_offset` is Marlin's with the opposite
+  sign. **Not confirmed:** that a babystep up moves this number the same way as Marlin's. Check in step C1/C
+  with a real babystep.
+- Unit tests: 85 (was 83): position taken from the toolhead and not the gcode position; offset is the probe
+  offset with Marlin's sign and moves with the babystep.
+
+## Later (Ken, 2026-12-06)
+
+- **Faster refresh, if the bandwidth is there.** The status tick is 1 s (`TICK`) and the screen link runs at
+  115200 baud (`baud:` option, about 11.5 KB/s). Once step B's bytes per tick are measured idle and while
+  printing, test higher screen baud rates (the DWIN firmware's supported rates, the MCU's USART3, and a shorter
+  `TICK`) and keep the fastest that draws cleanly. The measured update sizes (28 to 71 B) say a faster tick fits
+  easily at today's rate; the open question is whether a menu redraw feels better at a higher baud rate.
