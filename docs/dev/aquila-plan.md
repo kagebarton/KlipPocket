@@ -31,7 +31,7 @@ Facts taken from the Marlin build (`Configuration.h`, `Configuration_adv.h`,
 | MCU | GD32F103RET6. Marlin's `STM32F103RE_creality` env builds and runs on it. |
 | Bootloader | Creality-style, 28 KiB offset, flashes `*.bin` from the SD card |
 | Host serial | USART1 (`PA9`/`PA10`) through the board's CH340 USB chip, 250000 baud. 500000 garbles on Linux. |
-| Drivers | TMC2208 ×4 in UART mode, after a hardware mod: single-wire UART on X `PC6`, Y `PC9`, Z `PA13`, E `PA15`. StealthChop on XY and Z. |
+| Drivers | TMC2208 ×4 in UART mode, after a hardware mod: single-wire UART on X `PC6`, Y `PC9`, Z `PA13`, E `PA14`. StealthChop on XY and Z. |
 | Probe | KlackEnder dockable magnetic probe (Marlin `MAG_MOUNTED_PROBE`), on `Z_STOP_PIN` `PA7`. Offset `{4.5, 26.5, -2.77}` in `Configuration.h`; the live M851 value is Z −2.85. Dock at X247 Y114, on the X gantry. |
 | Bed / Z | 235 × 235, Z max 250 |
 | Screen | DWIN Ender-3 V2-class screen, driven by ProUI (`DWIN_LCD_PROUI`) on USART3 (`PB10`/`PB11`) at 115200. Uses MRiscoC's DWIN_SET (`9.ICO`). |
@@ -138,48 +138,31 @@ printer on USB:
 - The MCU connects, the config loads and klippy reaches Ready. Firmware, bootloader offset,
   interface and baud are right.
 - `DUMP_TMC` answers on X, Y and Z. `PA13` works, so the SWD option does its job.
-- **Open:** Klipper can't read the extruder TMC on `PA15` (`Unable to read tmc uart 'extruder'
-  register IFCNT`, later `GCONF`). The driver *does* reply, but the reply arrives garbled. Don't
-  extrude until E reads cleanly: until then its current comes from the potentiometer.
-  - *Marlin reads it.* The last Marlin build (bugfix-2.1.x, Oct 17 2026, `KT-Oct-2026` @
-    `0f887c54cc`), reflashed on the same board and wiring, passes `M122` "Testing X/Y/Z/E
-    connection... OK", and `M906` reads 900/1000/700/800 mA. That test reads `DRV_STATUS`, and
-    TMCStepper returns 0 ("Error: All LOW") after two CRC failures, so Marlin gets at least one
-    CRC-valid reply.
-  - *Firmware setup ruled out.* Kalico frees `PA15`/`PB3`/`PB4` with `SWJ_CFG_DISABLE` at startup,
-    like Marlin's `DISABLE_DEBUG`. `src/tmcuart.c` and `src/stm32/gpio.c` treat every pin the same
-    way (and the bundled Klipper v0.14.0's `tmcuart.c` is identical). The MCU config dump shows no
-    other user of `PA15`.
-  - *Idle level is normal.* Read as a plain input (`[gcode_button]`, TMC sections removed), `PA15`
-    reads high with no pull, with the internal pull-down and with the pull-up, the same as `PC9`
-    and `PA13`. The line is held high when idle, like the working ones.
-  - *Pull-up and baud don't fix it.* Earlier claims to the contrary weren't backed by the logs.
-    `TMC_BAUD_RATE` is a module constant (40000) that `RESTART` doesn't reload. This time each baud
-    got a fresh klippy process, and the log shows the `bit_time` sent. `^PA15` at 40000: no change.
-    Baud sweep, CRC-valid E replies: 19200, 25000, 30000, 35000, 40000, 45000, 50000 → 0 every time.
-    X/Y/Z read clean at every one of those rates.
-  - *What the reply looks like* (raw bytes logged per read). It is the right frame, `05 FF <reg>
-    …` with a correct CRC once realigned by hand, but the bits slip. The first 2–3 bytes read clean.
-    After that, bit 7 of each byte (a 0 before the stop bit) reads as 1, and by bytes 5–8 every
-    sample is one bit late. A sampling model fits the 25000 and 40000 replies **exactly** only with:
-    E's bits 0.5–1 % shorter than Klipper's, and **E's falling edges arriving late** (about 0.3–0.4 bit
-    at 40000) while its rising edges are on time. Without the late falls, the best fit still has 3–7
-    wrong bits. At 19200 the same effect shows as every high stretched by about a bit, and the
-    single-bit lows of the sync byte disappear.
-  - *Why Marlin copes and Klipper doesn't.* Klipper's `tmcuart.c` polls for the start bit once
-    per bit time, then samples all 80 bits on that fixed grid without resyncing. The late start-bit
-    fall puts the grid 72–90 % into each bit, and the short bits drift it over the edge within a few
-    bytes. Marlin's `SoftwareSerial` resyncs on every byte's start bit (3× oversampling), so the
-    drift never builds up. Marlin may still be marginal on E.
-  - *Suspect: the E UART line itself.* The usual cause of late falls with on-time rises is a "low"
-    that isn't pulled down hard enough: a stronger pull-up, a higher series resistance or a poor
-    joint on E's single-wire mod compared with X/Y/Z. **Next:** with a scope, compare `PA15` and
-    `PA13` during a `DUMP_TMC` read. Without one: with the power off, measure the resistance from the
-    `PA15` end of the mod to E's `PDN_UART` end, and from E's `PDN_UART` to 3.3 V and to GND. Compare
-    with Z's mod, and inspect E's joints.
-  - *Firmware fallback* if the line can't be fixed: patch `tmcuart.c` to find the start bit with
-    finer polling (e.g. ¼–⅛ bit) and resync on every byte, as Marlin does. That needs a reflash and a
-    carried patch on Kalico, so it comes after the hardware check.
+- **Fixed: the extruder TMC moved from `PA15` to `PA14`.** On `PA15`, Klipper couldn't read E
+  (`Unable to read tmc uart 'extruder' register IFCNT`, later `GCONF`). The driver did reply, but
+  the reply arrived garbled, so the fix was to rewire E's single-wire UART to `PA14`. `PA14` is the
+  SWD clock pin, which the firmware frees with `SWJ_CFG_DISABLE` along with `PA13` and `PA15`.
+  Verified on 2026-12-05 with the PSU on: all four drivers initialise with no TMC errors, and 5
+  `DUMP_TMC REGISTER=IFCNT` reads each on X, Y, Z and E all return clean replies (E: 25 of 25
+  earlier). The last Marlin build (bugfix-2.1.x, `KT-Oct-2026`, with `TMC_UART_PIN_E` set to
+  `PA14` and rebuilt) passes `M122` "Testing X/Y/Z/E connection... OK" 11 times in a row, and
+  `M906` reads 900/1000/700/800 mA. Reflashed Kalico afterwards reads all four clean again.
+  - *What `PA15` looked like, for the record.* Marlin passed on it (`M122` OK, so it got at least
+    one CRC-valid reply). The wiring and firmware setup were ruled out: the idle level was normal,
+    a pull-up and bauds from 19200 to 50000 didn't help (0 CRC-valid replies at every rate), and
+    X/Y/Z read clean at every one of those rates. The raw bytes were the right frame (`05 FF <reg>
+    ...`, correct CRC once realigned by hand), but the bits slipped: the first 2-3 bytes read clean,
+    then every sample was a bit late. A sampling model fit only with E's falling edges arriving
+    late, about 0.3-0.4 bit at 40000, and its bits 0.5-1 % short. Klipper's `tmcuart.c` polls for
+    the start bit once per bit time and samples all 80 bits on that fixed grid, so it drifts over
+    the edge within a few bytes. Marlin's `SoftwareSerial` resyncs on every byte's start bit, so it
+    copes. The likely cause was a poor joint or too weak a pull-down on E's single-wire mod at
+    `PA15`, never confirmed with a scope. If another driver ever shows this, the firmware fallback
+    is to patch `tmcuart.c` to poll the start bit more finely and resync on every byte.
+  - *Also on 2026-12-05.* The thermistors read right once nothing else was in their headers: hotend
+    21 °C and bed 21 °C at room temperature (ADC 0.9615). An earlier bed reading of 106.8 °C was the
+    hotend fan plugged into a thermistor header, about 5 kOhm. Hot-plugging a connector on the
+    powered board dropped the MCU's USB link twice, so connect things with the PSU and USB off.
 - X and Y endstops read and flip correctly.
 - Probe: docked reads TRIGGERED/DOCKED, on the carriage reads open/ATTACHED, pin pushed reads
   TRIGGERED. So `check_open_attach: True` is correct.
@@ -339,10 +322,10 @@ could save most of the UI work. Check their state and licences first.
 ## 8. Phases
 
 1. **Spike, with no code.** *Progress (2026-12-05): flashed and proven on the PC through
-   homing and the full automatic probe attach/home/detach cycle (§4, "Hardware results"). Open: the
-   extruder TMC's replies arrive garbled (late falling edges on `PA15`, §4). Next: `MPC_CALIBRATE`,
+   homing and the full automatic probe attach/home/detach cycle (§4, "Hardware results"). The
+   extruder TMC reads clean since its UART moved to `PA14` (§4). Next: `MPC_CALIBRATE`,
    `PID_CALIBRATE` on the bed (the gains are stock placeholders), a bed mesh and pressure advance
-   (0.22 is a starting point), the last two needing a working E driver.* Build Kalico firmware with the §4 profile, flash it from SD, and prove
+   (0.22 is a starting point).* Build Kalico firmware with the §4 profile, flash it from SD, and prove
    it on the PC (§4 steps 1–2). Then install stock KlipPocket on the phone, load the §1.1 config,
    and run a multi-hour print, watching `srtt` and retransmits. Go or no-go.
 2. **Aquila profile.** Commit the firmware profile and `printer.cfg`. Calibrate MPC, pressure
