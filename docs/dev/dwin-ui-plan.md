@@ -207,7 +207,20 @@ config, serial `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`) plus an empty
 3. `klippy.log` has `dwin_display: handshake ok` and `dwin_display: main_menu: N bytes, built in … ms, sent in … ms`.
 4. Nothing in the log at error level.
 
-PC result: pending (Ken).
+**PC result (2026-12-06): pass.** Firmware `voxelab-aquila-gd32f103-dwin-kalico.bin` as built in
+`firmware/output/`, config `main.cfg` plus an empty `[dwin_display]`, `55792f4`'s package in the Kalico harness.
+`run_reset.sh` first (the MCU was still configured from the phone: `is_config=1`).
+
+```
+dwin_display: handshake ok
+dwin_display: main_menu: 453 bytes, built in 0 ms, sent in 25 ms
+```
+
+- **On the screen (Ken):** correct: the main menu as listed in step 2 above, including the dashboard icons.
+  No icon ID needed fixing.
+- **Log:** 56 `Stats` lines, last `bytes_write=2694 bytes_read=11013 bytes_retransmit=0 bytes_invalid=0
+  send_seq=225 receive_seq=225 retransmit_seq=0 srtt=0.003`. No `Traceback`, `Timer too close`,
+  `Lost communication` or `Shutdown`. Idle run of about a minute, no gcode sent.
 
 Carried forward:
 
