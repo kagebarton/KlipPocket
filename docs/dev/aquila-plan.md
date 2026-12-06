@@ -342,7 +342,8 @@ could save most of the UI work. Check their state and licences first.
 ### 6.6 Progress (2026-12-06)
 
 The MCU passthrough is written from scratch (not rebased from Desuuuu's code) and builds; it is
-flashed on the printer but not yet exercised. Nothing on the host side yet.
+flashed on the printer. A throwaway host proof drew on the screen through it (below); no host
+module yet.
 
 - **Files.** `firmware/kalico-dwin/src/stm32/dwin_uart.c` (new file) and
   `firmware/kalico-dwin/kalico-dwin.patch` (adds `WANT_DWIN_UART` to `src/stm32/Kconfig`, under
@@ -368,10 +369,82 @@ flashed on the printer but not yet exercised. Nothing on the host side yet.
   mode color x1 y1 x2 y2`; area move `09`; string `11 (bShow<<6)|size color bcolor x y text`; icon `23
   x y (IBD<<7|BIR<<6|BFI<<5|lib) id`, where ProUI's `drawIcon` uses BFI=1 and lib 9 (`ICON 9`,
   `ICON_LOGO` 0); area copy `27`; brightness `30 level`; update `3D`. Fonts 0-9 = 6x12 … 32x64.
-- **Next (needs the printer).** A throwaway host test: `config_dwin` at 115200, then handshake, set
-  direction, clear, one string and `ICON_LOGO`. Then the real host module, as a directory added to
-  the module list in `app/build.gradle`. Spec the UI (for another model or session) only after the
-  phone go/no-go and this proof, and after checking the community E3V2-on-Klipper ports (§6.4).
+- **Screen assets.** The screen runs the MRiscoCProUI `DWIN_SET (Voxelab Red)` set,
+  `classicrocker883/MRiscoCProUI` @ `c2836e9`, `display assets/Aquila Display Firmware/Firmware
+  Sets/`: `0_start.jpg` (10,255 B), `1_English.jpg` (32,403), `2_Chinese.jpg` (32,048), `9.ICO`
+  (193,867), `T5UIC1.CFG` (16), `T5UIC1_V20_4页面_191022.BIN` (17,937). Fonts are built into the
+  screen's kernel; icons come from `9.ICO`.
+
+#### Host proof (2026-12-06): pass, with one firmware bug
+
+PC harness (§4), printer USB moved from the phone to the PC (`/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`,
+250000). Firmware: the DWIN build above, version `v2026.11.00-0-g488b45d-dirty-20261206_162949-a0c6eb7d73d0`.
+Throwaway script (session scratchpad, not kept): klippy `serialhdl` + reactor, raw commands only.
+The MCU was configured with `allocate_oids count=1`, `config_dwin oid=0 baud=115200`,
+`finalize_config crc=0` and nothing else (no steppers, heaters or fans). Writes ≤48 B, each gated
+by `dwin_query` free space. Run log (run 3; runs 1-2 found a harness bug and the MCU still
+configured, then `reset`):
+
+```
+   0.548 free/overflow at idle: (511, 0)
+   1.305 dwin_received aa / 00 / 4f / 4b / cc / c3   (one message per byte)
+   1.323 HANDSHAKE PASS
+   1.329 dwin_received aa / 34 / 4f / 4b / cc / c3   (reply to 34 5A A5 01)
+   1.343 drawn: title + ICON_LOGO; update sent
+   1.453 CREDIT write 48 B: free right after (467, 0), 100 ms later (511, 0)
+  16.566 OVERFLOW burst 40 writes x 48 B: query1 free=35 overflow=1, query2 free=71 overflow=0
+  16.616 rows updated
+  16.617 stats bytes_write=3118 bytes_read=3729 bytes_retransmit=9 bytes_invalid=0 srtt=0.003 rto=0.025
+```
+
+Frames sent: handshake `AA 00`; direction `AA 34 5A A5 01`; clear `AA 01 0000`; string `AA 11 43
+FFFF 0000 0028 012C "KlipPocket DWIN"` (font 3 at 40,300); icon `AA 23 0047 0034 29 00`
+(`ICON_LOGO`, lib 9, BFI=1, at 71,52 as ProUI); update `AA 3D`; each followed by `CC 33 C3 3C`.
+Overflow burst: clear, then 40 string frames `"%02d:" + "ABCDEFGHIJ"*3`, font 0, at y = 12·n,
+sent with no query between, then update.
+
+- **On the screen (Ken):** the title and logo appeared. After the burst the screen showed numbered
+  rows with gaps, and from row 18 on only even rows. Rows drawn were whole, none garbled.
+- **Handshake and commands:** the screen answers the handshake and the direction command with
+  `AA <cmd> 'O' 'K' CC 33 C3 3C`; clear, string, icon and update get no reply.
+- **Credit flow:** works as designed (511 idle; 467 right after a 48 B write; 511 again by 100 ms).
+- **Overflow:** a write that doesn't fit is dropped whole and flagged once; the flag clears on the
+  next query.
+- **Bug: screen-to-host bytes are lost.** Both 8-byte replies arrived without bytes 5 and 7 (`33`,
+  `3C`). `dwin_task` sends one `dwin_received` per byte (the IRQ wakes the task per byte), so about
+  9 wire bytes go to the host per screen byte, more than the 250000 link carries at the screen's
+  115200 rate; the MCU's transmit buffer fills and `sendf` drops whole messages, unretransmitted.
+  The handshake still works (the host only needs `OK`), but a burst can also crowd out other
+  MCU-to-host messages. Fix: batch RX, sending once `RX_SIZE/2` bytes are waiting or the line has
+  been quiet for a few byte times (a timer). Needs a rebuild and reflash.
+
+#### Community E3V2-on-Klipper ports (checked 2026-12-06)
+
+All drive the screen from a Raspberry Pi GPIO UART (`/dev/ttyAMA0`) with their own `pyserial`
+port, read the encoder with `gpiozero`, and get state from Moonraker or the klippy API socket. None
+runs inside klippy or through the MCU. Sizes and licences read from shallow clones:
+
+| Repo | Licence | Last commit | Files (lines) |
+|---|---|---|---|
+| `odwdinc/DWIN_T5UIC1_LCD` (origin) | GPL-3.0 | 2021-03-31 | `DWIN_Screen.py` 513, `dwinlcd.py` 2,336, `printerInterface.py` 501, `encoder.py` 67 |
+| `bustedlogic/DWIN_T5UIC1_LCD` (fork, Moonraker) | GPL-3.0 | 2021-10-11 | same layout |
+| `RobRobM/DWIN_T5UIC1_LCD_E3S1` (fork, archived 2025-03-20) | GPL-3.0 | 2025-03-20 | `DWIN_Screen.py` 515, `dwinlcd.py` 2,369, `printerInterface.py` 522 |
+| `Biorn1950/DWIN_T5UIC1_LCD` (fork) | GPL-3.0 | 2021-09-04 | same layout |
+| `jpcurti/ender3-v3-se-klipper-with-display` | not confirmed | 2026-11-26 | Klipper fork, in klippy, MCU USART bridge; Ender 3 V3 SE screen (TJC, different protocol) |
+
+- `DWIN_Screen.py` is a straight Python port of Marlin's DWIN drawing API (handshake, direction,
+  clear, point, line, rectangle, area move, circle, string, int/float, JPG, icon, area copy,
+  animation, QR). Its only I/O is `Send()`/`Read()` on its own serial port with `time.sleep`.
+- `dwinlcd.py` is a port of Creality's 2020 stock E3V2 UI, not ProUI. It uses icon library
+  `0x09` and draws `ICON_LOGO` at 71,52, as the proof did. It runs in threads with blocking sleeps
+  and HTTP calls, which can't run inside klippy's reactor as is.
+- Licences match: GPL-3.0, as KlipPocket and Kalico.
+- Not checked: whether MRiscoC's `9.ICO` keeps Creality's icon IDs beyond `ICON_LOGO`.
+
+- **Next.** Fix the RX batching, reflash, rerun the proof. Then the host module (a directory added
+  to the module list in `app/build.gradle`), whose drawing layer can start from `DWIN_Screen.py`
+  with `Send()` replaced by credit-gated `dwin_write`. The UI is then specced for another model or
+  session.
 
 ## 7. Risks
 
