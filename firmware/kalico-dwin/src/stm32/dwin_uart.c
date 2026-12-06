@@ -4,7 +4,9 @@
 // sends them in pieces with dwin_write. This code only queues the bytes and
 // clocks them out at the screen's baud, so a frame longer than one Klipper
 // message is reassembled simply by arriving in order. Bytes from the screen
-// (the handshake reply) are forwarded with dwin_received.
+// (command replies) are forwarded with dwin_received, batched until the line
+// goes idle or a message's worth is waiting: one message per byte would need
+// more bandwidth than the host link has, and the MCU drops what doesn't fit.
 //
 // Flow control is by credit: dwin_query reports the free space in the
 // transmit queue, and the host never sends more than that. A write that
@@ -32,11 +34,12 @@ DECL_CONSTANT_STR("RESERVE_PINS_dwin", "PB11,PB10");
 
 #define TX_SIZE 512 // power of two
 #define RX_SIZE 32  // power of two
+#define RX_BATCH 16 // bytes per dwin_received
 #define FALLBACK_MAX 48
 #define CHECK_TICKS (CONFIG_CLOCK_FREQ / 10)
 
 #define CR1_FLAGS (USART_CR1_UE | USART_CR1_RE | USART_CR1_TE   \
-                   | USART_CR1_RXNEIE)
+                   | USART_CR1_RXNEIE | USART_CR1_IDLEIE)
 
 struct dwin_uart {
     struct timer timer;
@@ -73,8 +76,14 @@ DWIN_USART_IRQHandler(void)
             rx_buf[rx_head] = data;
             rx_head = next;
         }
-        sched_wake_task(&dwin_wake);
+        if (((rx_head - rx_tail) & (RX_SIZE - 1)) >= RX_BATCH)
+            sched_wake_task(&dwin_wake);
+    } else if (sr & USART_SR_IDLE) {
+        // Reading DR after SR clears IDLE
+        (void)USART3->DR;
     }
+    if (sr & USART_SR_IDLE)
+        sched_wake_task(&dwin_wake);
     if (sr & USART_SR_TXE && USART3->CR1 & USART_CR1_TXEIE) {
         uint16_t tail = tx_tail;
         if (tail == tx_head) {
@@ -219,7 +228,7 @@ dwin_task(void)
         d->flags |= DF_FALLBACK_SENT;
     }
 
-    uint8_t data[16], count = 0, tail = rx_tail;
+    uint8_t data[RX_BATCH], count = 0, tail = rx_tail;
     while (tail != rx_head && count < sizeof(data)) {
         data[count++] = rx_buf[tail];
         tail = (tail + 1) & (RX_SIZE - 1);

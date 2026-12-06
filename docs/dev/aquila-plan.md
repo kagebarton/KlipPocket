@@ -353,7 +353,8 @@ module yet.
   `CONFIG_WANT_DWIN_UART=y`, asserted, so a build against stock Kalico stops.
   `scripts/build_aquila_dwin_firmware.sh` copies the image's `/opt/kalico`, overlays and patches it,
   and runs `build_firmware.sh` with `FW_KLIPPER_SRC`. Output
-  `firmware/output/voxelab-aquila-gd32f103-dwin-kalico.bin`: 17,552 B (stock 16,204), no warnings.
+  `firmware/output/voxelab-aquila-gd32f103-dwin-kalico.bin`: 17,552 B (stock 16,204), no warnings
+  (17,600 B with the RX batching fix below).
 - **Protocol.** `config_dwin oid baud` (one instance; sets up USART3 `PB10`/`PB11`, IRQ priority 1,
   reserves the pins), `dwin_write oid data` (raw bytes into a 512 B ring; a write that doesn't fit
   is dropped whole and flagged, so a frame is never cut; frames longer than one message arrive in
@@ -418,6 +419,30 @@ sent with no query between, then update.
   MCU-to-host messages. Fix: batch RX, sending once `RX_SIZE/2` bytes are waiting or the line has
   been quiet for a few byte times (a timer). Needs a rebuild and reflash.
 
+#### RX batching fix (2026-12-06): pass
+
+`dwin_uart.c` now wakes the task only once `RX_BATCH` (16) bytes are waiting or the USART reports
+an idle line (`IDLEIE`), so a screen reply goes up as one `dwin_received`. No timer needed: the
+idle-line interrupt is the "quiet for a byte time" signal. Output 17,600 B (sha256 `9f7f7d7b…`),
+version `v2026.11.00-0-g488b45d-dirty-20261206_194249-f7d0281e70af`, flashed. Same PC harness and
+script; run log:
+
+```
+   0.571 free/overflow at idle: (511, 0)
+   1.330 dwin_received aa 00 4f 4b cc 33 c3 3c
+   1.345 HANDSHAKE PASS
+   1.356 dwin_received aa 34 4f 4b cc 33 c3 3c
+   1.366 drawn: title + ICON_LOGO; update sent
+   1.476 CREDIT write 48 B: free right after (467, 0), 100 ms later (511, 0)
+  16.590 OVERFLOW burst 40 writes x 48 B: query1 free=35 overflow=1, query2 free=71 overflow=0
+  16.641 rows updated
+  16.641 stats bytes_write=3131 bytes_read=3658 bytes_retransmit=9 bytes_invalid=0 send_seq=145 receive_seq=144 retransmit_seq=2 srtt=0.003 rttvar=0.000 rto=0.025
+```
+
+- Both replies arrive as one message each, all 8 bytes.
+- Handshake, credit and overflow results are the same as the first run.
+- **On the screen (Ken):** title, logo and whole, ungarbled rows, as before.
+
 #### Community E3V2-on-Klipper ports (checked 2026-12-06)
 
 All drive the screen from a Raspberry Pi GPIO UART (`/dev/ttyAMA0`) with their own `pyserial`
@@ -441,10 +466,9 @@ runs inside klippy or through the MCU. Sizes and licences read from shallow clon
 - Licences match: GPL-3.0, as KlipPocket and Kalico.
 - Not checked: whether MRiscoC's `9.ICO` keeps Creality's icon IDs beyond `ICON_LOGO`.
 
-- **Next.** Fix the RX batching, reflash, rerun the proof. Then the host module (a directory added
-  to the module list in `app/build.gradle`), whose drawing layer can start from `DWIN_Screen.py`
-  with `Send()` replaced by credit-gated `dwin_write`. The UI is then specced for another model or
-  session.
+- **Next.** The host module (a directory added to the module list in `app/build.gradle`), whose
+  drawing layer can start from `DWIN_Screen.py` with `Send()` replaced by credit-gated
+  `dwin_write`. The UI is then specced for another model or session.
 
 ## 7. Risks
 
