@@ -151,3 +151,67 @@ growth stay as in the soak run (memory `aquila-phone-soak-test`; `aquila-plan.md
   flush; keep any single callback well under 100 ms. Step A logs the build time.
 - **Bandwidth while printing.** One-second changed-field ticks are a few hundred bytes. A full-screen menu redraw
   during a print is a few KB in a burst; the GATE measures it.
+
+## Results
+
+### A. Transport and drawing layer (2026-12-06, Claude Sonnet 5.5)
+
+Built: `dwin_display/` package (`__init__.py`, `link.py`, `screen.py`, `ui.py`, `screens.py`), replacing
+`dwin_display.py`; `addons_version` 12 → 13. Unit tests: `app/src/test/python/test_dwin_display.py`.
+
+Differences from the plan text:
+
+- `screens.py` exists already, with only `main_menu` (the plan lists it for later). The main menu is a screen,
+  not a drawing helper, so it doesn't belong in `ui.py`.
+- The main menu includes the dashboard frame: icons, the two rules, the `/` and `%` marks, no values. That
+  puts the dashboard icon IDs on screen in step A, where the plan's icon-ID risk says they should show.
+  Values arrive in step B. The status line is blanked, with no text.
+- `Link.flush` ends with one `dwin_query`, so a dropped write (`overflow=1`) is seen at the end of the draw it
+  belongs to. Cost: one round trip per flush. It also leaves a fresh credit for the next flush.
+  `__init__._draw` redraws the whole screen once if the flush reports a drop.
+- The language JPG (`25 01 01`) and the boot-screen JPG are not sent: nothing in the English text path uses them.
+- Colors are the Aquila theme from `dwin_defines.h`/`dwin_color.h`: background `0x0841` (not `0x0000`),
+  title bar `0xA804`. The Marlin build has `PROUI_TOOLBAR` on; the main menu here uses the no-toolbar button
+  positions (y 110 and 226).
+- `screen.py` follows Marlin's `dwin_api.cpp`, not `DWIN_Screen.py`, where they differ. `DWIN_Screen.py`
+  sets IBD on every icon and never BFI; ProUI uses IBD=1/BFI=0 for buttons and IBD=0/BFI=1 for
+  everything else. The phone run's icon frame (`29`) is the second form.
+
+Unit tests (`python3 -m unittest app/src/test/python/test_dwin_display.py`): 39 tests, all pass.
+Whole directory (`python3 -m unittest discover -s app/src/test/python`): 257 tests, OK, 8 skipped (not these).
+
+| Group | Covers |
+|---|---|
+| Frames | The six frames of the phone run, byte for byte (handshake, direction, clear, string with background, icon, update); string without background; icon with background; rectangle and box corners; non-ASCII text; `take()` empties the buffer |
+| Link | Config commands; small frames share one write; writes are 48 B, in order, frames may span writes; 5000 B through a draining 511 B ring with no drop; one query per refill (300 B through a 100 B ring = 5 queries); credit carried between flushes; waits for a full ring; gives up after `WRITE_TIMEOUT`; overflow returns `False`, logs, and clears |
+| Replies | Reply whole, tail split across messages, one byte per message, arriving during the wait, partial kept for the next wait, other command's reply ignored, OK after another reply, timeout |
+| Main menu | Stream is clean frames from clear to update; title and four captions; only the selected button is lit and framed; every rectangle and icon is on the screen; status text centered; size under 1500 B |
+| Startup | Handshake, then portrait, then menu; no reply stops after the handshake; the timer fires once at 750 ms; a dropped write redraws once |
+
+Main menu draw: 453 bytes, 0.07 ms to build on the PC (the phone will be slower; the real number is in the
+`klippy.log` line below). At the MCU's 11.5 KB/s drain that is about 40 ms of ring time.
+
+Offline check (no printer): `klippy.py -i x.gcode -o out.bin -d voxelab-aquila-gd32f103-dwin-kalico.dict`
+with `[dwin_display]` in a harness copy of the Kalico tree, package in `klippy/extras/dwin_display/`. Exit 0,
+no error in the log; the real loader found the package and resolved `dwin_write`, `dwin_query` and
+`dwin_state` against the firmware's dictionary.
+
+**PC test: ready, not run.** Kit in the session scratchpad (not kept): a copy of the harness from the minimal-module
+PC test, with the package in `klippy/extras/dwin_display/`, `pcrun/printer.cfg` = `main.cfg` (the Aquila
+config, serial `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`) plus an empty `[dwin_display]`, and
+`run_reset.sh` / `run_klippy.sh`. Steps for Ken:
+
+1. Printer USB on the PC. `run_reset.sh` (the MCU may still be configured from the phone), then `run_klippy.sh`.
+2. On the screen: ProUI main menu: red title bar "Aquila", logo, Print lit with a white frame, Prepare, Control and
+   Level unlit, status line blank, the dashboard icons at the bottom with no numbers.
+3. `klippy.log` has `dwin_display: handshake ok` and `dwin_display: main_menu: N bytes, built in … ms, sent in … ms`.
+4. Nothing in the log at error level.
+
+PC result: pending (Ken).
+
+Carried forward:
+
+- A drawing bug that raises anything but `command_error` inside the timer shuts klippy down. Harmless at
+  startup; step B's 1 s timer runs during prints and should catch and log.
+- Replies after the handshake (the direction `OK`) sit unread in the receive buffer. A few bytes; revisit if
+  the screen ever sends more.
