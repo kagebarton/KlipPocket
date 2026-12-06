@@ -30,7 +30,7 @@ Facts taken from the Marlin build (`Configuration.h`, `Configuration_adv.h`,
 | Board | Voxelab Aquila (`BOARD_VOXELAB_AQUILA`, FFP0173 1.0.1 pinout) |
 | MCU | GD32F103RET6. Marlin's `STM32F103RE_creality` env builds and runs on it. |
 | Bootloader | Creality-style, 28 KiB offset, flashes `*.bin` from the SD card |
-| Host serial | USART1 (`PA9`/`PA10`) through the board's CH340 USB chip, 250000 baud. 500000 garbles on Linux. |
+| Host serial | USART1 (`PA9`/`PA10`) through the board's CH340 USB chip, 250000 baud. Under Marlin, through the CH9340C module to octo4a on the phone, 500000 dropped 0.5–1% of printer-to-host bytes (clean gaps, no garbage) and 1M "had trouble on big dumps" (MriscocProUI `boot-hang/notes/`, 2026-09). Never tested on a PC, through the onboard CH340G, or with Kalico. |
 | Drivers | TMC2208 ×4 in UART mode, after a hardware mod: single-wire UART on X `PC6`, Y `PC9`, Z `PA13`, E `PA14`. StealthChop on XY and Z. |
 | Probe | KlackEnder dockable magnetic probe (Marlin `MAG_MOUNTED_PROBE`), on `Z_STOP_PIN` `PA7`. Offset `{4.5, 26.5, -2.77}` in `Configuration.h`; the live M851 value is Z −2.85. Dock at X247 Y114, on the X gantry. |
 | Bed / Z | 235 × 235, Z max 250 |
