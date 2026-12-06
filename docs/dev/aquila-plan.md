@@ -300,6 +300,40 @@ could save most of the UI work. Check their state and licences first.
    updates are small, but a full menu redraw is a few KB. Rate-limit redraws, and watch `srtt` and
    `bytes_retransmit` during a print with the screen active.
 
+### 6.6 Progress (2026-12-06)
+
+The MCU passthrough is written from scratch (not rebased from Desuuuu's code) and builds; it is
+flashed on the printer but not yet exercised. Nothing on the host side yet.
+
+- **Files.** `firmware/kalico-dwin/src/stm32/dwin_uart.c` (new file) and
+  `firmware/kalico-dwin/kalico-dwin.patch` (adds `WANT_DWIN_UART` to `src/stm32/Kconfig`, under
+  `LOW_LEVEL_OPTIONS`, F1 only, not with USART3 as host serial, and one line to
+  `src/stm32/Makefile`). The vendored Kalico in `app/src/main/kalico` stays stock. Profile
+  `firmware/configs/voxelab-aquila-gd32f103-dwin.config` = the §4 profile plus
+  `CONFIG_WANT_DWIN_UART=y`, asserted, so a build against stock Kalico stops.
+  `scripts/build_aquila_dwin_firmware.sh` copies the image's `/opt/kalico`, overlays and patches it,
+  and runs `build_firmware.sh` with `FW_KLIPPER_SRC`. Output
+  `firmware/output/voxelab-aquila-gd32f103-dwin-kalico.bin`: 17,552 B (stock 16,204), no warnings.
+- **Protocol.** `config_dwin oid baud` (one instance; sets up USART3 `PB10`/`PB11`, IRQ priority 1,
+  reserves the pins), `dwin_write oid data` (raw bytes into a 512 B ring; a write that doesn't fit
+  is dropped whole and flagged, so a frame is never cut; frames longer than one message arrive in
+  order and need no reassembly), `dwin_query oid` → `dwin_state oid free overflow` (credit flow
+  control: never send more than `free`), `dwin_set_fallback oid timeout_ticks data` (≤48 B sent once
+  if no write/query arrives for the timeout; 0 disarms), `dwin_received oid data` (screen → host,
+  ≤16 B per message). Write and query are `HF_IN_SHUTDOWN`, so the host can still draw the shutdown
+  reason.
+- **Screen protocol facts, from Marlin `lcd/dwin/common/dwin_api.cpp` and `proui/dwin_lcd.cpp`
+  (`kagebarton/Marlin` `KT-Oct-2026`).** Frame `AA <cmd> <args> CC 33 C3 3C`, words big-endian.
+  Handshake `00` → reply `AA 00 'O' 'K' …`. ProUI init: wait 750 ms, handshake, `34 5A A5 01`
+  (portrait, 272×480), `25 01 01` (JPG 1 into cache 1). Clear `01 color`; line `03`; rectangle `05
+  mode color x1 y1 x2 y2`; area move `09`; string `11 (bShow<<6)|size color bcolor x y text`; icon `23
+  x y (IBD<<7|BIR<<6|BFI<<5|lib) id`, where ProUI's `drawIcon` uses BFI=1 and lib 9 (`ICON 9`,
+  `ICON_LOGO` 0); area copy `27`; brightness `30 level`; update `3D`. Fonts 0-9 = 6x12 … 32x64.
+- **Next (needs the printer).** A throwaway host test: `config_dwin` at 115200, then handshake, set
+  direction, clear, one string and `ICON_LOGO`. Then the real host module, as a directory added to
+  the module list in `app/build.gradle`. Spec the UI (for another model or session) only after the
+  phone go/no-go and this proof, and after checking the community E3V2-on-Klipper ports (§6.4).
+
 ## 7. Risks
 
 1. **A timing-sensitive host on Android.** klippy shuts down ("Timer too close", "Lost
