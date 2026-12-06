@@ -443,6 +443,67 @@ script; run log:
 - Handshake, credit and overflow results are the same as the first run.
 - **On the screen (Ken):** title, logo and whole, ungarbled rows, as before.
 
+#### Minimal host module (planned 2026-12-06)
+
+Model: Claude Opus 5.5 (plan); Claude Sonnet 5.5 (execution).
+
+Goal: prove the host path once on the phone. KlipPocket bundles a klippy extra, klippy configures
+the passthrough, handshakes and draws one screen, and the printer stays healthy. No UI: the UI is
+built afterwards on the PC and specced separately.
+
+Decided (Ken, 2026-12-06): deliver it through the app build (module list plus an `addons_version`
+bump), not by adb push; add it to both engine lists; write a few frame helpers now and leave
+`DWIN_Screen.py` for the UI; test on the PC first, then on the phone.
+
+- **Files (one fork-only commit).**
+  - `app/src/main/klipper_dwin_display/dwin_display.py` (new), the `[dwin_display]` extra.
+  - `app/build.gradle`: `'klipper_dwin_display'` appended to both add-on module lists (Klipper and
+    Kalico, the two lists that start with `'klipper_tmc_autotune'`).
+  - `app/src/main/assets/klipper/addons_version`: 11 → 12. The app re-unpacks its Python only when
+    `bundle_version` changes, and that string carries no hash of the module folders. Without
+    the bump, a new APK installs but the phone keeps the old files.
+- **Config.** `[dwin_display]` with `mcu` (default `mcu`) and `baud` (default 115200). No pins:
+  the firmware fixes USART3 on `PB10`/`PB11`.
+- **MCU commands** (formats from `dwin_uart.c`). At config time: `create_oid()`,
+  `add_config_cmd("config_dwin oid=%d baud=%d")`, `register_response(..., "dwin_received", oid)`.
+  In the config callback: `lookup_command("dwin_write oid=%c data=%*s", cq=...)` and
+  `lookup_query_command("dwin_query oid=%c", "dwin_state oid=%c free=%hu overflow=%c", oid=...,
+  cq=...)`, sharing one command queue so writes and queries stay in order.
+- **Behaviour.** On `klippy:ready`, a reactor timer fires once after 750 ms (ProUI's wait), so
+  nothing blocks klippy startup. The timer does the handshake (`AA 00`), waits up to 1 s for
+  `AA 00 'O' 'K'` and logs pass or fail. On pass it sends direction (`34 5A A5 01`), clear, one
+  string (`"KlipPocket"`, font 3 at 40,300), `ICON_LOGO` (lib 9, BFI=1, at 71,52) and update
+  (`3D`). Frames are the proof's, byte for byte. Each write is ≤48 B and is sent only after a
+  `dwin_query` shows that much free; the query waits on the reactor, which is fine inside a timer.
+  Received bytes go into a buffer and are split on the `CC 33 C3 3C` tail.
+- **Frame helpers.** One function per frame (handshake, direction, clear, string, icon, update),
+  each returning `bytes` with the tail appended, about 40 lines. `DWIN_Screen.py` is vendored
+  later, for the UI.
+- **Out of scope.** Fallback (`dwin_set_fallback`), drawing on shutdown, gcode commands, periodic
+  updates, the encoder, any state from klippy objects.
+
+**PC test (gates the phone test).** The PC harness (§4) with the Aquila config plus
+`[dwin_display]`, the module copied into the harness's `klippy/extras/`, the printer on the PC's
+USB. Pass:
+
+1. klippy reaches ready, and `klippy.log` shows the handshake pass and the frame bytes as sent.
+2. Ken sees the title and logo on the screen.
+3. A `G28` with the probe cycle completes, and 5 min idle afterwards shows `srtt` and retransmits
+   like the cold run (§4), with nothing in the error log.
+
+**Phone test (once).**
+
+0. Before installing: check that the installed 0.0.12 shares the debug build's signing key. If
+   it doesn't, the install is refused, and uninstalling first wipes the app's files (profile,
+   `printer.cfg`, gcodes). That is Ken's call before going on; `printer.cfg` is backed up through
+   Moonraker either way.
+1. `./gradlew :app:assembleArm64Debug`, install over adb, start the profile; the bundle re-unpacks
+   (the new `bundle_version` shows in the app log).
+2. Add `[dwin_display]` to `printer.cfg` through Moonraker and restart; printer USB back on the phone.
+3. Pass: the same three checks as on the PC, read from the app's Logs tab and Moonraker.
+
+Then the UI work moves to the PC.
+
 #### Community E3V2-on-Klipper ports (checked 2026-12-06)
 
 All drive the screen from a Raspberry Pi GPIO UART (`/dev/ttyAMA0`) with their own `pyserial`
@@ -466,9 +527,9 @@ runs inside klippy or through the MCU. Sizes and licences read from shallow clon
 - Licences match: GPL-3.0, as KlipPocket and Kalico.
 - Not checked: whether MRiscoC's `9.ICO` keeps Creality's icon IDs beyond `ICON_LOGO`.
 
-- **Next.** The host module (a directory added to the module list in `app/build.gradle`), whose
-  drawing layer can start from `DWIN_Screen.py` with `Send()` replaced by credit-gated
-  `dwin_write`. The UI is then specced for another model or session.
+- **Next.** The minimal host module, as planned above. The UI's drawing layer can then start from
+  `DWIN_Screen.py` with `Send()` replaced by credit-gated `dwin_write`. The UI is specced for
+  another model or session.
 
 ## 7. Risks
 
