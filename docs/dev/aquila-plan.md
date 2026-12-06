@@ -491,6 +491,32 @@ USB. Pass:
 3. A `G28` with the probe cycle completes, and 5 min idle afterwards shows `srtt` and retransmits
    like the cold run (§4), with nothing in the error log.
 
+**PC test result (2026-12-06): pass, all three checks.** Module as written (not yet committed),
+copied into the harness (`klippy/extras/`); firmware `v2026.11.00-0-g488b45d-dirty-20261206_194249-f7d0281e70af`;
+config = `voxelab-aquila-kalico.cfg` with the PC serial path, plus an empty `[dwin_display]`.
+
+```
+dwin_display: send aa 00 cc 33 c3 3c
+dwin_display: handshake ok
+dwin_display: send aa 34 5a a5 01 cc 33 c3 3c
+dwin_display: send aa 01 00 00 cc 33 c3 3c
+dwin_display: send aa 11 43 ff ff 00 00 00 28 01 2c 4b 6c 69 70 50 6f 63 6b 65 74 cc 33 c3 3c
+dwin_display: send aa 23 00 47 00 34 29 00 cc 33 c3 3c
+dwin_display: send aa 3d cc 33 c3 3c
+```
+
+1. klippy reached `ready`; the handshake passed and the six frames are the host proof's, byte for
+   byte (only the string text differs: `"KlipPocket"`).
+2. **On the screen (Ken):** white "KlipPocket" and the small logo near the top.
+3. `G28` (full probe cycle) completed with X, Y and Z homed. Then 5 min idle. Over the whole run
+   (158 `Stats` lines): `srtt` 0.002-0.003, `bytes_retransmit=0`, `bytes_invalid=0`
+   (`bytes_write=25078 bytes_read=55882` at the last line). Nothing in the error log: no
+   `Traceback`, `error`, `Timer too close` or shutdown.
+
+Harness gotcha: the proof script leaves the MCU configured (`crc=0`). A klippy started on top of
+that skips its config callbacks and TMC fails at connect with `'NoneType' object has no attribute
+'send'`, with or without `[dwin_display]`. Send `reset` first (scratchpad `mcu_reset.py`, not kept).
+
 **Phone test (once).**
 
 0. Before installing: check that the installed 0.0.12 shares the debug build's signing key. If
