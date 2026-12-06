@@ -1,0 +1,63 @@
+name: Build Aquila APK
+
+# Manual only: builds the arm64 debug APK and re-signs it with Ken's own key,
+# so it installs over the previous build of this fork. Secrets (same names as
+# in kagebarton/octo4a): SIGNING_KEY (base64 keystore), ALIAS,
+# KEY_STORE_PASSWORD, KEY_PASSWORD.
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.10'
+
+      - name: Install SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;23.2.8568313" "cmake;3.22.1"
+
+      - name: Write local.properties
+        run: |
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
+          } > local.properties
+
+      - name: Build
+        run: ./gradlew :app:assembleArm64Debug --no-daemon
+
+      - name: Re-sign with the release key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_ALIAS: ${{ secrets.ALIAS }}
+          KS_PASS: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          APK=$(ls app/build/outputs/apk/arm64/debug/*.apk)
+          KS="$RUNNER_TEMP/signing.keystore"
+          echo "$SIGNING_KEY" | base64 -d > "$KS"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --out "$RUNNER_TEMP/KlipPocket-aquila.apk" "$APK"
+          rm -f "$KS"
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/KlipPocket-aquila.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KlipPocket-aquila
+          path: ${{ runner.temp }}/KlipPocket-aquila.apk
+          if-no-files-found: error
