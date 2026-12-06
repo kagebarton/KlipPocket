@@ -45,20 +45,6 @@ class CommandError(Exception):
     pass
 
 
-class FakeMutex:
-    def __init__(self):
-        self.locked = False
-        self.entries = 0
-
-    def __enter__(self):
-        assert not self.locked, 'mutex entered twice'
-        self.locked = True
-        self.entries += 1
-
-    def __exit__(self, *exc):
-        self.locked = False
-
-
 class FakeReactor:
     NEVER = float('inf')
 
@@ -66,9 +52,6 @@ class FakeReactor:
         self.now = 0.0
         self.on_pause = None
         self.timers = []
-
-    def mutex(self):
-        return FakeMutex()
 
     def monotonic(self):
         return self.now
@@ -89,6 +72,7 @@ class FakePrinter:
         self.reactor = FakeReactor()
         self.handlers = {}
         self.objects = {}
+        self.shutdown = False
 
     def get_reactor(self):
         return self.reactor
@@ -98,6 +82,9 @@ class FakePrinter:
 
     def lookup_object(self, name):
         return self.objects[name]
+
+    def is_shutdown(self):
+        return self.shutdown
 
 
 class FakeProbe:
@@ -120,14 +107,15 @@ class FakeObject:
 
 def idle_objects():
     return {
-        'print_stats': FakeObject(state='standby', filename='', print_duration=0.0),
+        'print_stats': FakeObject(
+            state='standby', filename='', print_duration=0.0, total_duration=0.0),
         'display_status': FakeObject(progress=0.0, message=None),
         'extruder': FakeObject(temperature=24.6, target=0.0),
         'heater_bed': FakeObject(temperature=23.2, target=0.0),
         'fan': FakeObject(speed=0.0),
         'gcode_move': FakeObject(
             speed_factor=1.0, extrude_factor=1.0,
-            homing_origin=(0.0, 0.0, 0.0, 0.0), gcode_position=(0.0, 0.0, 0.0, 0.0)),
+            homing_origin=(0.0, 0.0, 0.0, 0.0)),
         'toolhead': FakeObject(homed_axes=''),
         'motion_report': FakeObject(live_position=(0.0, 0.0, 0.0, 0.0)),
         'probe': FakeProbe(2.85),
@@ -525,8 +513,9 @@ class MainMenuTests(unittest.TestCase):
 
 
 class StateTests(unittest.TestCase):
-    def read(self, probe_z=2.85, **status):
+    def read(self, probe_z=2.85, shutdown=False, **status):
         printer = FakePrinter()
+        printer.shutdown = shutdown
         printer.objects.update(idle_objects())
         printer.objects['probe'] = FakeProbe(probe_z)
         for name, changes in status.items():
@@ -544,9 +533,12 @@ class StateTests(unittest.TestCase):
     def test_values_are_rounded_as_drawn(self):
         snap = self.read(
             extruder={'temperature': 209.6, 'target': 210.0},
+            heater_bed={'temperature': 60.5, 'target': 59.5},
             fan={'speed': 0.5019},
             gcode_move={'speed_factor': 1.234, 'homing_origin': (0, 0, 0.1249, 0)})
         self.assertEqual((snap['hotend'], snap['hotend_target']), (210, 210))
+        # Half a degree rounds up, as in ProUI, not to even.
+        self.assertEqual((snap['bed'], snap['bed_target']), (61, 60))
         self.assertEqual((snap['fan'], snap['speed']), (50, 123))
         self.assertEqual(snap['z_offset'], -2.73)
 
@@ -565,15 +557,15 @@ class StateTests(unittest.TestCase):
                          motion_report={'live_position': (10.004, 20.0, 0.3, 0.0)})
         self.assertEqual((snap['x'], snap['y'], snap['z']), (10.0, None, 0.3))
 
-    def test_position_is_the_toolhead_not_the_gcode_position(self):
-        # Marlin's SHOW_REAL_POS: with SET_GCODE_OFFSET Z=10 the nozzle is at
-        # 10.44 while the gcode thinks it is at 0.44.
+    def test_position_leaves_out_the_babystep(self):
+        # Marlin's babystep is not in its displayed position. Klipper's is the
+        # gcode offset, which the toolhead's position holds: 0.25 here is 0.20
+        # plus a 0.05 babystep. Mesh compensation (the 0.01) stays.
         snap = self.read(
             toolhead={'homed_axes': 'xyz'},
-            motion_report={'live_position': (50.0, 60.0, 10.44, 0.0)},
-            gcode_move={'gcode_position': (50.0, 60.0, 0.44, 0.0),
-                        'homing_origin': (0.0, 0.0, 10.0, 0.0)})
-        self.assertEqual(snap['z'], 10.44)
+            motion_report={'live_position': (51.0, 60.0, 0.26, 0.0)},
+            gcode_move={'homing_origin': (1.0, 0.0, 0.05, 0.0)})
+        self.assertEqual((snap['x'], snap['y'], snap['z']), (50.0, 60.0, 0.21))
 
     def test_z_offset_is_marlins_probe_offset_moved_by_the_babystep(self):
         # Klipper's z_offset is 2.85 where Marlin's M851 Z is -2.85.
@@ -589,10 +581,12 @@ class StateTests(unittest.TestCase):
             self.assertFalse(self.read(print_stats={'state': finished})['printing'])
 
     def test_remaining_time_from_elapsed_and_progress(self):
-        snap = self.read(print_stats={'print_duration': 600.0},
+        # Print Time counts the 5 minutes of heat-up; the estimate does not,
+        # since heat-up makes no progress.
+        snap = self.read(print_stats={'print_duration': 600.0, 'total_duration': 900.0},
                          display_status={'progress': 0.25})
         self.assertEqual((snap['percent'], snap['elapsed_min'], snap['remaining_min']),
-                         (25, 10, 30))
+                         (25, 15, 30))
 
     def test_remaining_time_blank_until_one_percent(self):
         snap = self.read(display_status={'progress': 0.01})
@@ -605,6 +599,13 @@ class StateTests(unittest.TestCase):
     def test_status_message(self):
         snap = self.read(display_status={'message': 'Hello'})
         self.assertEqual(snap['message'], 'Hello')
+
+    def test_shutdown_leaves_the_print_screen_and_says_so(self):
+        # A shutdown mid-print leaves print_stats paused.
+        snap = self.read(shutdown=True, print_stats={'state': 'paused'},
+                         display_status={'message': 'Hello'})
+        self.assertFalse(snap['printing'])
+        self.assertEqual(snap['message'], state.SHUTDOWN_MESSAGE)
 
 
 class PageTests(unittest.TestCase):
@@ -847,11 +848,25 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(frames[-1], b'\xaa\x3d')
         self.assertIn(b'Aquila', self.mcu.screen_bytes)
 
-    def test_no_reply_stops_after_the_handshake(self):
-        with self.assertLogs(level=logging.WARNING):
-            result = self.start(reply=False)
-        self.assertEqual(result, FakeReactor.NEVER)
-        self.assertEqual(split_frames(self.mcu.screen_bytes), [b'\xaa\x00'])
+    def test_no_reply_is_retried_then_given_up(self):
+        with self.assertLogs(level=logging.ERROR):
+            results = [self.start(reply=False)]
+            for _ in range(dwin_display.MAX_FAILURES - 1):
+                self.now += dwin_display.TICK
+                results.append(self.callback(self.now))
+        self.assertEqual(results[0], dwin_display.STARTUP_DELAY + dwin_display.TICK)
+        self.assertEqual(results[-1], FakeReactor.NEVER)
+        frames = split_frames(self.mcu.screen_bytes)
+        self.assertEqual(frames, [b'\xaa\x00'] * dwin_display.MAX_FAILURES)
+
+    def test_a_late_reply_brings_the_screen_up(self):
+        with self.assertLogs(level=logging.ERROR):
+            self.start(reply=False)
+        self.printer.reactor.on_pause = lambda: self.mcu.receive(
+            bytes.fromhex('aa004f4b') + TAIL)
+        sent = self.tick()
+        self.assertIn(b'Aquila', sent)
+        self.assertEqual(self.display._failures, 0)
 
     def test_timer_repeats_every_tick(self):
         result = self.start()
@@ -880,7 +895,9 @@ class DisplayTests(unittest.TestCase):
         self.start()
         self.set_status('print_stats', state='printing', filename='cube.gcode')
         sent = self.tick()
-        self.assertEqual(split_frames(sent)[0], bytes.fromhex('aa010841'))
+        # Every whole page sets portrait again, then clears.
+        self.assertEqual(split_frames(sent)[:2],
+                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa010841')])
         self.assertIn(b'Printing...', sent)
         self.assertIn(b'cube.gcode', sent)
         self.set_status('display_status', progress=0.5)
@@ -890,7 +907,7 @@ class DisplayTests(unittest.TestCase):
         self.assertNotIn(b'Printing...', sent)
         self.set_status('print_stats', state='complete')
         sent = self.tick()
-        self.assertEqual(split_frames(sent)[0], bytes.fromhex('aa010841'))
+        self.assertEqual(split_frames(sent)[1], bytes.fromhex('aa010841'))
         self.assertIn(b'Aquila', sent)
 
     def test_pause_swaps_the_button(self):
@@ -924,6 +941,31 @@ class DisplayTests(unittest.TestCase):
         menus = [f for f in split_frames(self.mcu.screen_bytes) if f == bytes.fromhex('aa010841')]
         self.assertEqual(len(menus), 2)
 
+    def test_a_dropped_update_redraws_the_whole_page(self):
+        # A cut frame can make the screen draw anywhere, so repainting only
+        # the changed fields would leave the damage.
+        real_query = self.display.link.query_cmd.handler
+        calls = []
+
+        def overflow_once(params):
+            result = real_query(params)
+            calls.append(result)
+            if len(calls) == 1:
+                result['overflow'] = 1
+            return result
+
+        self.start()
+        self.display.link.query_cmd.handler = overflow_once
+        self.set_status('extruder', temperature=61.2)
+        with self.assertLogs(level=logging.WARNING):
+            sent = self.tick()
+        update, redraw = sent.split(bytes.fromhex('aa3d') + TAIL + TAIL, 1)
+        self.assertEqual(split_frames(redraw)[:2],
+                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa010841')])
+        self.assertIn(b'Aquila', redraw)
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertEqual(self.tick(), b'')
+
     def test_a_page_that_stays_incomplete_is_redrawn_next_tick(self):
         real_query = self.display.link.query_cmd.handler
 
@@ -939,31 +981,6 @@ class DisplayTests(unittest.TestCase):
             self.tick()
         self.display.link.query_cmd.handler = real_query
         self.assertIn(bytes.fromhex('aa010841'), self.tick())
-
-
-class MutexTests(unittest.TestCase):
-    def test_every_write_is_made_holding_the_mutex(self):
-        printer, mcu, lnk = make_link()
-        held = []
-        real_write = lnk.write_cmd.handler
-
-        def write(params):
-            held.append(lnk._mutex.locked)
-            return real_write(params)
-
-        lnk.write_cmd.handler = write
-        lnk.flush(b'x' * 100)
-        self.assertEqual(held, [True] * 3)
-        self.assertFalse(lnk._mutex.locked)
-        self.assertEqual(lnk._mutex.entries, 1)
-
-    def test_the_mutex_is_released_when_the_ring_stays_full(self):
-        printer, mcu, lnk = make_link()
-        mcu.used = 10_000.0
-        mcu.DRAIN_PER_SEC = 0
-        with self.assertRaises(CommandError):
-            lnk.flush(b'x')
-        self.assertFalse(lnk._mutex.locked)
 
 
 if __name__ == '__main__':

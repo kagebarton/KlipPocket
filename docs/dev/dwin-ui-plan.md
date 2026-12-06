@@ -134,6 +134,8 @@ menu (static, no state).
 
 **C. Knob, beeper and menus.** `menu.py`, input wiring, all screens above, actions.
 - C1 first, on the printer: pull-ups, click polarity, steps per detent, active or passive buzzer. Record them.
+- With the knob's callbacks, `Link.flush` gets its second caller: put a `reactor.mutex()` around it then
+  (it was in from step B to B3, ahead of any second caller).
 - Unit tests: menu navigation (cursor, scroll, edit, apply, back) with fake input; action → gcode string.
 - PC: Ken walks every menu item; a print started from the screen; pause, resume, stop with confirm; babystep
   shown on the dashboard and in `gcode_move`.
@@ -330,6 +332,59 @@ Ken asked whether the Z height matches Marlin's. It did not, so `state.py` chang
   with a real babystep.
 - Unit tests: 85 (was 83): position taken from the toolhead and not the gcode position; offset is the probe
   offset with Marlin's sign and moves with the babystep.
+
+### B3. Review fixes (2026-12-06, Claude Opus 5.5)
+
+`/code-review high d793e2c..b1aa349`, four finder angles (correctness, simplicity, robustness, Marlin parity
+against `proui/dwin.cpp`). Ten findings; Ken's calls on the four that were choices, the rest fixed as found.
+
+- **Position (reverses B2).** B2's reasoning was backwards: its own table shows `toolhead.position` (10.44)
+  includes `homing_origin` (10.0), and Marlin's `SHOW_REAL_POS` (`planner.get_axis_position_mm`, the stepper
+  count) leaves the babystep out, since `Stepper::do_babystep` does not change `count_position`. Marlin's
+  `Configuration_adv.h` describes babystepping as moving the axes "without changing the current position
+  values" (quoted from memory, not checked in the source), so this is design, not a Marlin bug. Ken
+  (2026-12-06): leave the babystep out, as Marlin does. Now X/Y/Z are `motion_report.live_position` minus
+  `gcode_move.homing_origin` per axis; mesh compensation stays in, as in Marlin's stepper position. Klipper
+  itself is split: its `display.cfg` status screen draws `toolhead.position`, its `menu.cfg` uses
+  `gcode_position`.
+- **Print Time includes heat-up** (Ken). `elapsed_min` is now `print_stats.total_duration`, which Marlin's
+  `print_job_timer` matches from print start. Unlike Marlin it also counts time paused: `print_stats` does not
+  report pause time on its own (only inside `print_duration`, together with `init_duration`). Remaining time
+  still extrapolates from `print_duration`, since heat-up makes no progress.
+- **Fan stays 0-100** (Ken), where ProUI draws `fans[0].speed` 0-255 with no unit. A comment in `state.py`
+  marks it as a choice.
+- **Mutex removed** (Ken): one caller until step C, so it is a speculative abstraction. Step C adds it back.
+  `MutexTests` (2 tests) and the fake mutex went with it.
+- **Temperatures round half up**, as ProUI's `wholeDegHotend` (`+ 0.5`, truncate); Python's `round()` rounded
+  half to even (200.5 showed 200).
+- **A dropped write in an update redraws the whole page**, led by the bare TAIL, instead of resending the
+  delta. Until that TAIL the screen reads the next frames' bytes as the cut frame's parameters, which can draw
+  anywhere; the delta only repaints its own fields, so the damage stayed until a page change.
+- **Portrait goes with every whole page** (`DwinDisplay._draw_whole`), not just the first flush. Before, a first
+  page lost twice in a row left the screen in its default orientation until klippy restarted. About 9 bytes
+  per whole page.
+- **No handshake reply is retried** under the same `MAX_FAILURES` count as drawing errors (raised as
+  `command_error` from `_greet`), instead of stopping the screen at once. Log lines now read
+  `dwin_display: failed, will try again` / `failed N times, screen stopped`.
+- **Klippy shutdown** (`printer.is_shutdown()`, both engines): the snapshot is not `printing`, so the screen
+  leaves the print page (a shutdown leaves `print_stats` paused, which drew Resume), and the status line reads
+  `Shut down - FIRMWARE_RESTART`. Temperatures stay at their last reading: heaters stop reporting in shutdown.
+  `dwin_write` and `dwin_query` are `HF_IN_SHUTDOWN` in `firmware/kalico-dwin/src/stm32/dwin_uart.c`, so the
+  draw should still reach the screen. **Not confirmed on the printer.**
+- The `state.py` comment that named `gcode_move.position` as offset-free is gone with the position rewrite.
+
+Unit tests: 86 (was 85; +5 new, -2 mutex, the rest changed): position leaves out the babystep (X and Z, mesh
+kept); half degrees round up; Print Time counts heat-up and remaining does not; shutdown leaves the print screen
+and shows the message; no reply retried then given up; a late reply brings the screen up; a dropped update
+redraws the whole page with portrait; page switches start with portrait. Whole directory: 304 tests, OK,
+8 skipped.
+
+PC test, in addition to step B's:
+
+1. Home, then `SET_GCODE_OFFSET Z_ADJUST=0.05`: Z does not move; the Z offset field goes from -2.85 to -2.80.
+2. Start a print with a heat-up: Print Time counts from the start, not from the first extrusion.
+3. During a print, `M112`: the screen goes to the main menu with `Shut down - FIRMWARE_RESTART` on the status
+   line. `FIRMWARE_RESTART`: the handshake and the main menu come back.
 
 ## Later (Ken, 2026-12-06)
 

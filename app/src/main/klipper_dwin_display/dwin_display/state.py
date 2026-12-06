@@ -6,11 +6,18 @@
 PRINTING_STATES = ("printing", "paused")
 # Remaining time is extrapolated from progress, which means nothing at first.
 MIN_PROGRESS = 0.01
+# On the status line after a klippy shutdown, which stops every reading.
+SHUTDOWN_MESSAGE = "Shut down - FIRMWARE_RESTART"
 
 
 def _rounded(value):
     # "+ 0.0" turns -0.0 into 0.0, which would otherwise draw as "-0.00".
     return round(value, 2) + 0.0
+
+
+def _whole_degrees(t):
+    # ProUI's wholeDegHotend: half a degree rounds up, not to even.
+    return int(t + 0.5)
 
 
 def read(printer, eventtime):
@@ -23,38 +30,47 @@ def read(printer, eventtime):
     bed = status("heater_bed")
     gcode = status("gcode_move")
     homed = status("toolhead")["homed_axes"]
-    # Where the toolhead is, not where the gcode thinks it is: Marlin's
-    # SHOW_REAL_POS. Differs from gcode_move's position by any gcode offset.
+    # Marlin's SHOW_REAL_POS is the stepper position, which its babystep
+    # leaves alone: the babystep shows in the Z offset field instead. The
+    # toolhead's live position holds Klipper's babystep (the gcode offset,
+    # homing_origin), so it is taken out; mesh compensation stays, as in Marlin.
     position = status("motion_report")["live_position"]
+    origin = gcode["homing_origin"]
     # Klipper's z_offset is Marlin's probe offset with the opposite sign.
     probe_z = printer.lookup_object("probe").get_offsets()[2]
 
+    shutdown = printer.is_shutdown()
+
     progress = min(1.0, max(0.0, display["progress"]))
-    elapsed = stats["print_duration"]
+    # Extrapolated from the time spent extruding, since heat-up makes no progress.
     remaining = None
     if progress > MIN_PROGRESS:
-        remaining = int(elapsed * (1 - progress) / progress // 60)
+        remaining = int(stats["print_duration"] * (1 - progress) / progress // 60)
 
     snap = {
-        "printing": stats["state"] in PRINTING_STATES,
+        # A shutdown leaves print_stats paused: no print screen with a Resume.
+        "printing": stats["state"] in PRINTING_STATES and not shutdown,
         "paused": stats["state"] == "paused",
         "filename": stats["filename"] or "",
         "percent": int(progress * 100),
-        "elapsed_min": int(elapsed // 60),
+        # Heat-up included, like Marlin's Print Time. Unlike it, so is time
+        # paused: print_stats does not report that separately.
+        "elapsed_min": int(stats["total_duration"] // 60),
         "remaining_min": remaining,
-        "message": display["message"] or "",
-        "hotend": round(extruder["temperature"]),
-        "hotend_target": round(extruder["target"]),
-        "bed": round(bed["temperature"]),
-        "bed_target": round(bed["target"]),
+        "message": SHUTDOWN_MESSAGE if shutdown else display["message"] or "",
+        "hotend": _whole_degrees(extruder["temperature"]),
+        "hotend_target": _whole_degrees(extruder["target"]),
+        "bed": _whole_degrees(bed["temperature"]),
+        "bed_target": _whole_degrees(bed["target"]),
         "speed": round(gcode["speed_factor"] * 100),
         "flow": round(gcode["extrude_factor"] * 100),
+        # Percent, where ProUI draws 0-255: kept by choice.
         "fan": round(status("fan")["speed"] * 100),
         # Marlin's "Z offset": the probe offset, moved by the babystep, which
         # Klipper keeps as the gcode Z offset (the Z homing origin).
-        "z_offset": _rounded(gcode["homing_origin"][2] - probe_z),
+        "z_offset": _rounded(origin[2] - probe_z),
     }
     # An axis that is not homed has no position worth showing.
     for i, axis in enumerate("xyz"):
-        snap[axis] = _rounded(position[i]) if axis in homed else None
+        snap[axis] = _rounded(position[i] - origin[i]) if axis in homed else None
     return snap

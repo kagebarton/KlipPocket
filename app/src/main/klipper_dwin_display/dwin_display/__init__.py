@@ -14,7 +14,8 @@ from .screen import TAIL, Screen
 STARTUP_DELAY = 0.75
 # Status fields are refreshed this often (seconds).
 TICK = 1.0
-# Drawing errors in a row before the screen is given up on.
+# Failures in a row (no handshake reply, or a drawing error) before the
+# screen is given up on.
 MAX_FAILURES = 5
 
 
@@ -47,12 +48,9 @@ class DwinDisplay:
         # Any exception, not just command_error: one that reaches the reactor
         # shuts the printer down, and a screen is not worth a failed print.
         try:
-            screen = Screen()
             if not self._greeted:
-                if not self._greet(screen):
-                    return self.reactor.NEVER
-            self._refresh(screen, eventtime)
-            self._greeted = True
+                self._greet()
+            self._refresh(Screen(), eventtime)
             self._failures = 0
         except Exception:
             self._failures += 1
@@ -60,36 +58,36 @@ class DwinDisplay:
             self._page = None
             if self._failures >= MAX_FAILURES:
                 logging.exception(
-                    "dwin_display: drawing failed %d times, screen stopped", self._failures
+                    "dwin_display: failed %d times, screen stopped", self._failures
                 )
                 return self.reactor.NEVER
-            logging.exception("dwin_display: drawing failed, will redraw")
+            logging.exception("dwin_display: failed, will try again")
         return eventtime + TICK
 
-    def _greet(self, screen):
-        """Handshake; queue the portrait frame so it shares the first flush."""
+    def _greet(self):
+        # The screen may still be booting: raised, so the next tick retries.
+        screen = Screen()
         screen.handshake()
         if not self.link.request(screen.take(), 0x00):
-            logging.warning("dwin_display: no handshake reply from screen")
-            return False
+            raise self.printer.command_error("dwin_display: no handshake reply from screen")
         logging.info("dwin_display: handshake ok")
-        screen.set_portrait()
-        return True
+        self._greeted = True
 
     def _refresh(self, screen, eventtime):
         """Bring the screen up to date: a whole page, or just what changed.
 
-        If the MCU dropped a write, all of it is sent once more, led by a
+        If the MCU dropped a write, the whole page is sent again, led by a
         bare TAIL: the drop may have cut a frame short, and the screen would
-        read the redraw's first frame as that frame's end. A delta is safe to
-        repeat, since every field is drawn absolutely.
+        read the redraw's first frame as that frame's end. Not just the delta:
+        until that TAIL, the screen read the next frames' bytes as the cut
+        frame's parameters, which can draw anywhere.
         """
         t0 = time.monotonic()
         snap = state.read(self.printer, eventtime)
         page = screens.page_for(snap)
         whole = page != self._page
         if whole:
-            screens.draw_page(screen, page, snap)
+            self._draw_whole(screen, page, snap)
         else:
             screens.changes(screen, page, snap, self._snap)
             if screen.pending:
@@ -105,11 +103,22 @@ class DwinDisplay:
                 page, "" if whole else " update", len(data),
                 (t1 - t0) * 1000, (time.monotonic() - t1) * 1000,
             )
-            if not ok and not self.link.flush(TAIL + data):
-                logging.error("dwin_display: %s still incomplete after a redraw", page)
-                self._page = None
-                return
+            if not ok:
+                if not whole:
+                    self._draw_whole(screen, page, snap)
+                    data = screen.take()
+                if not self.link.flush(TAIL + data):
+                    logging.error("dwin_display: %s still incomplete after a redraw", page)
+                    self._page = None
+                    return
         self._page, self._snap = page, snap
+
+    @staticmethod
+    def _draw_whole(screen, page, snap):
+        # Portrait goes with every whole page, not just the first: if the
+        # first one is lost, a later one still sets it.
+        screen.set_portrait()
+        screens.draw_page(screen, page, snap)
 
 
 def load_config(config):
