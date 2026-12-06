@@ -8,12 +8,10 @@ import time
 
 from . import screens
 from .link import Link
-from .screen import Screen
+from .screen import TAIL, Screen
 
 # ProUI waits this long after power-up before it talks to the screen.
 STARTUP_DELAY = 0.75
-# One redraw is allowed if the MCU reports it dropped part of a draw.
-REDRAW_TRIES = 2
 
 
 class DwinDisplay:
@@ -36,37 +34,40 @@ class DwinDisplay:
         )
 
     def _start(self, eventtime):
+        # Any exception, not just command_error: one that reaches the reactor
+        # shuts the printer down, and a screen is not worth a failed print.
         try:
             screen = Screen()
             screen.handshake()
-            self.link.flush(screen.take())
-            if not self.link.wait_for_ok(0x00):
+            if not self.link.request(screen.take(), 0x00):
                 logging.warning("dwin_display: no handshake reply from screen")
                 return self.reactor.NEVER
             logging.info("dwin_display: handshake ok")
             screen.set_portrait()
-            self.link.flush(screen.take())
             self._draw(screen, screens.main_menu)
-        except self.printer.command_error:
-            logging.exception("dwin_display: drawing failed")
+        except Exception:
+            logging.exception("dwin_display: drawing failed, screen stopped")
         return self.reactor.NEVER
 
     def _draw(self, screen, draw_screen):
-        """Build and send one full screen, redrawing if the MCU dropped bytes."""
-        for _ in range(REDRAW_TRIES):
-            t0 = time.monotonic()
-            draw_screen(screen)
-            data = screen.take()
-            t1 = time.monotonic()
-            ok = self.link.flush(data)
-            t2 = time.monotonic()
-            logging.info(
-                "dwin_display: %s: %d bytes, built in %.0f ms, sent in %.0f ms",
-                draw_screen.__name__, len(data), (t1 - t0) * 1000, (t2 - t1) * 1000,
-            )
-            if ok:
-                return
-        logging.error("dwin_display: %s still incomplete after a redraw", draw_screen.__name__)
+        """Send one full screen, after any frames already queued on screen.
+
+        If the MCU dropped a write, all of it is sent once more, led by a
+        bare TAIL: the drop may have cut a frame short, and the screen would
+        read the redraw's first frame as that frame's end.
+        """
+        t0 = time.monotonic()
+        draw_screen(screen)
+        data = screen.take()
+        t1 = time.monotonic()
+        ok = self.link.flush(data)
+        logging.info(
+            "dwin_display: %s: %d bytes, built in %.0f ms, sent in %.0f ms",
+            draw_screen.__name__, len(data),
+            (t1 - t0) * 1000, (time.monotonic() - t1) * 1000,
+        )
+        if not ok and not self.link.flush(TAIL + data):
+            logging.error("dwin_display: %s still incomplete after a redraw", draw_screen.__name__)
 
 
 def load_config(config):

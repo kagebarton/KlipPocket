@@ -33,7 +33,9 @@ class Link:
         self.write_cmd = self.query_cmd = None
         self.free = 0
         self._overflowed = False
-        # Filled on the serial thread, drained on the reactor.
+        # Filled on the serial thread, only while a request waits for its
+        # reply, so nothing piles up between requests. Drained on the reactor.
+        self._listening = False
         self._rx_chunks = collections.deque()
         self._rx = b""
 
@@ -51,7 +53,8 @@ class Link:
         )
 
     def _on_received(self, params):
-        self._rx_chunks.append(bytes(params["data"]))
+        if self._listening:
+            self._rx_chunks.append(bytes(params["data"]))
 
     def _query(self):
         state = self.query_cmd.send([self.oid])
@@ -100,13 +103,27 @@ class Link:
             replies.append(reply)
         return replies
 
-    def wait_for_ok(self, cmd):
-        """Wait for the screen's AA <cmd> 'O' 'K' reply."""
-        deadline = self.reactor.monotonic() + REPLY_TIMEOUT
-        while True:
-            for reply in self._replies():
-                if reply[:4] == bytes([0xAA, cmd]) + b"OK":
+    def request(self, data, cmd):
+        """Send data and wait for the screen's AA <cmd> 'O' 'K' reply.
+
+        Listening starts before the send, since the reply can arrive while
+        the flush is still querying; bytes from before the request are
+        dropped.
+        """
+        self._rx_chunks.clear()
+        self._rx = b""
+        self._listening = True
+        try:
+            self.flush(data)
+            ok = bytes([0xAA, cmd]) + b"OK"
+            deadline = self.reactor.monotonic() + REPLY_TIMEOUT
+            while True:
+                # Searched for, not matched at the start: like Marlin, skip
+                # noise before the reply.
+                if any(ok in reply for reply in self._replies()):
                     return True
-            if self.reactor.monotonic() > deadline:
-                return False
-            self.reactor.pause(self.reactor.monotonic() + 0.02)
+                if self.reactor.monotonic() > deadline:
+                    return False
+                self.reactor.pause(self.reactor.monotonic() + 0.02)
+        finally:
+            self._listening = False

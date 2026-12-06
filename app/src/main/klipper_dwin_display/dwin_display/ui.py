@@ -3,7 +3,7 @@
 # Values are those of the Aquila's Marlin build (kagebarton/Marlin KT-Oct-2026,
 # Marlin/src/lcd/dwin/proui/: dwin_defines.h, dwinui.h, dwin.cpp). Written
 # fresh in Python, not ported from dwin.cpp.
-from .screen import FONT_10X20, FONT_8X16, FONT_SIZE, RECT_FILL, WIDTH
+from .screen import FONT_10X20, FONT_8X16, FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH
 
 # Colors, RGB565 (Voxelab theme).
 BACKGROUND = 0x0841
@@ -27,7 +27,8 @@ ICON_X, ICON_Y, ICON_Z = 59, 60, 61
 
 
 def centered_x(text, font):
-    return max(0, WIDTH - len(text) * FONT_SIZE[font][0]) // 2 - 1
+    """Left edge that centers text; 0 if it is wider than the screen."""
+    return max(0, (WIDTH - len(text) * FONT_SIZE[font][0]) // 2 - 1)
 
 
 def title_bar(screen, caption):
@@ -35,10 +36,6 @@ def title_bar(screen, caption):
     screen.rectangle(RECT_FILL, TITLE_BG, 0, 0, WIDTH - 1, TITLE_HEIGHT - 1)
     y = (TITLE_HEIGHT - FONT_SIZE[HEAD_FONT][1]) // 2 - 1
     screen.string(HEAD_FONT, WHITE, TITLE_BG, 14, y, caption)
-
-
-def clear_main_area(screen):
-    screen.rectangle(RECT_FILL, BACKGROUND, 0, TITLE_HEIGHT, WIDTH - 1, STATUS_Y - 1)
 
 
 def status_line(screen, text=None):
@@ -55,7 +52,7 @@ def icon_button(screen, icon_id, x, y, w, h, caption, selected):
     """One main menu button: icon (the lit one when selected), frame, caption."""
     screen.icon(icon_id + selected, x, y, with_background=True)
     if selected:
-        screen.box(0, BUTTON_FRAME, x, y, w, h)
-    cx = x + (w - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2
+        screen.box(RECT_FRAME, BUTTON_FRAME, x, y, w, h)
+    cx = max(0, x + (w - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2)
     cy = y + h - 20 - FONT_SIZE[MENU_FONT][1] // 2
     screen.string(MENU_FONT, TEXT, BACKGROUND, cx, cy, caption)

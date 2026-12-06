@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 import unittest
+from unittest import mock
 
 PACKAGE = os.path.join(
     os.path.dirname(__file__), '..', '..', 'main', 'klipper_dwin_display', 'dwin_display')
@@ -219,6 +220,13 @@ class FrameTests(unittest.TestCase):
         box = self.frames(lambda s: s.box(0, 0xFFFF, 17, 110, 110, 100))
         self.assertEqual(box, bytes.fromhex('aa0500ffff0011006e007e00d1') + TAIL)
 
+    def test_text_past_the_right_edge_is_cut(self):
+        # 72 px left at x = 200: nine 8x16 glyphs, three 20x40 ones.
+        data = self.frames(lambda s: s.string(1, 0, 0, 200, 0, 'abcdefghijkl'))
+        self.assertEqual(data[11:-4], b'abcdefghi')
+        data = self.frames(lambda s: s.string(6, 0, 0, 200, 0, 'abcdefghijkl'))
+        self.assertEqual(data[11:-4], b'abc')
+
     def test_non_ascii_text_does_not_raise(self):
         data = self.frames(lambda s: s.string(1, 0, 0, 0, 0, 'café'))
         self.assertIn(b'caf?', data)
@@ -314,49 +322,54 @@ class LinkTests(unittest.TestCase):
 
 class ReplyTests(unittest.TestCase):
     OK = bytes.fromhex('aa004f4b')
+    HANDSHAKE = bytes.fromhex('aa00') + TAIL
+
+    def request(self, *chunks):
+        """Send a handshake; the screen answers with chunks once it is sent."""
+        printer, mcu, lnk = make_link()
+        printer.reactor.on_pause = lambda: [mcu.receive(c) for c in chunks]
+        return lnk.request(self.HANDSHAKE, 0x00)
 
     def test_reply_in_one_piece(self):
-        _, mcu, lnk = make_link()
-        mcu.receive(self.OK + TAIL)
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        self.assertTrue(self.request(self.OK + TAIL))
 
     def test_tail_split_across_messages(self):
-        _, mcu, lnk = make_link()
-        mcu.receive(self.OK + TAIL[:2])
-        mcu.receive(TAIL[2:])
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        self.assertTrue(self.request(self.OK + TAIL[:2], TAIL[2:]))
 
     def test_one_byte_per_message(self):
-        _, mcu, lnk = make_link()
-        for b in self.OK + TAIL:
-            mcu.receive(bytes([b]))
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        self.assertTrue(self.request(*(bytes([b]) for b in self.OK + TAIL)))
 
-    def test_reply_arriving_while_waiting(self):
+    def test_reply_arriving_during_the_send(self):
+        # The flush's own query can be slower than the screen.
         printer, mcu, lnk = make_link()
-        printer.reactor.on_pause = lambda: mcu.receive(self.OK + TAIL)
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        real_query = lnk.query_cmd.handler
 
-    def test_partial_reply_is_kept_for_the_next_wait(self):
-        printer, mcu, lnk = make_link()
-        mcu.receive(self.OK)
-        self.assertFalse(lnk.wait_for_ok(0x00))
-        mcu.receive(TAIL)
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        def query(params):
+            mcu.receive(self.OK + TAIL)
+            return real_query(params)
+
+        lnk.query_cmd.handler = query
+        self.assertTrue(lnk.request(self.HANDSHAKE, 0x00))
+
+    def test_noise_before_the_reply(self):
+        self.assertTrue(self.request(b'\x00\xff' + self.OK + TAIL))
 
     def test_other_commands_replies_do_not_count(self):
-        _, mcu, lnk = make_link()
-        mcu.receive(bytes.fromhex('aa344f4b') + TAIL)
-        self.assertFalse(lnk.wait_for_ok(0x00))
+        self.assertFalse(self.request(bytes.fromhex('aa344f4b') + TAIL))
 
     def test_ok_after_another_reply(self):
-        _, mcu, lnk = make_link()
-        mcu.receive(bytes.fromhex('aa344f4b') + TAIL + self.OK + TAIL)
-        self.assertTrue(lnk.wait_for_ok(0x00))
+        self.assertTrue(self.request(bytes.fromhex('aa344f4b') + TAIL + self.OK + TAIL))
+
+    def test_bytes_from_before_the_request_are_dropped(self):
+        # A stale OK, whole or split across the request, never counts.
+        printer, mcu, lnk = make_link()
+        mcu.receive(self.OK + TAIL + self.OK)
+        printer.reactor.on_pause = lambda: mcu.receive(TAIL)
+        self.assertFalse(lnk.request(self.HANDSHAKE, 0x00))
 
     def test_times_out(self):
         printer, _, lnk = make_link()
-        self.assertFalse(lnk.wait_for_ok(0x00))
+        self.assertFalse(lnk.request(self.HANDSHAKE, 0x00))
         self.assertGreaterEqual(printer.reactor.now, link.REPLY_TIMEOUT)
 
 
@@ -415,6 +428,19 @@ class MainMenuTests(unittest.TestCase):
         x = int.from_bytes(text[7:9], 'big')
         self.assertEqual(x, (272 - 17 * 8) // 2 - 1)
 
+    def test_long_status_text_starts_at_the_left_edge_and_is_cut(self):
+        s = screen.Screen()
+        ui.status_line(s, 'x' * 40)
+        text = split_frames(s.take())[1]
+        self.assertEqual(int.from_bytes(text[7:9], 'big'), 0)
+        self.assertEqual(text[11:], b'x' * (screen.WIDTH // 8))
+
+    def test_long_caption_stays_on_the_screen(self):
+        s = screen.Screen()
+        ui.icon_button(s, ui.ICON_PRINT, 0, 0, 20, 100, 'Much too long', False)
+        text = split_frames(s.take())[-1]
+        self.assertEqual(int.from_bytes(text[7:9], 'big'), 0)
+
     def test_a_full_draw_fits_the_budget(self):
         # The plan budgets "a few KB" for a menu redraw; keep this one well under.
         self.assertLess(len(self.draw()), 1500)
@@ -451,6 +477,15 @@ class DisplayTests(unittest.TestCase):
                 bytes.fromhex('aa004f4b') + TAIL)
         return callback(waketime)
 
+    def test_a_drawing_bug_is_logged_not_raised(self):
+        # Anything escaping the timer would make the reactor shut klippy down.
+        def broken(s):
+            raise OverflowError("can't convert negative int to unsigned")
+
+        with mock.patch.object(screens, 'main_menu', broken), \
+                self.assertLogs(level=logging.ERROR):
+            self.assertEqual(self.start(reply=True), FakeReactor.NEVER)
+
     def test_handshake_then_portrait_then_menu(self):
         self.start(reply=True)
         frames = split_frames(self.mcu.screen_bytes)
@@ -468,20 +503,25 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(self.start(reply=True), FakeReactor.NEVER)
 
     def test_dropped_write_redraws_the_screen(self):
-        # The ring reports one overflow during the first draw of the menu.
+        # The ring reports an overflow at the menu's closing query (the third:
+        # the handshake takes two).
         real_query = self.display.link.query_cmd.handler
         calls = []
 
         def query(params):
             state = real_query(params)
             calls.append(state)
-            if len(calls) == 4:
+            if len(calls) == 3:
                 state['overflow'] = 1
             return state
 
         self.display.link.query_cmd.handler = query
         with self.assertLogs(level=logging.WARNING):
             self.start(reply=True)
+        # The redraw closes any frame the drop cut short, then repeats the
+        # whole draw, portrait included.
+        resend = bytes.fromhex('aa3d') + TAIL + TAIL + bytes.fromhex('aa345aa501') + TAIL
+        self.assertIn(resend, self.mcu.screen_bytes)
         menus = [f for f in split_frames(self.mcu.screen_bytes) if f == bytes.fromhex('aa010841')]
         self.assertEqual(len(menus), 2)
 

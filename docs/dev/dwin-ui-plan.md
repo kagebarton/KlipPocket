@@ -228,3 +228,20 @@ Carried forward:
   startup; step B's 1 s timer runs during prints and should catch and log.
 - Replies after the handshake (the direction `OK`) sit unread in the receive buffer. A few bytes; revisit if
   the screen ever sends more.
+
+**Review of `55792f4` (2026-12-06), fixed in the next commit.** `/code-review high 50c5c95..55792f4`; no
+printer test needed, the unit tests cover each fix.
+
+- Status text wider than the screen got a negative x, and `_word` raised `OverflowError`, which shut klippy
+  down. `centered_x` and the button caption now stop at 0, and `Screen.string` cuts text at the right edge
+  (it needed all ten font widths, so `FONT_SIZE` now lists them).
+- The startup timer catches any exception, logs it and stops drawing. Step B's timer needs the same.
+- A dropped write can cut a frame short, now that frames span writes. The redraw is led by a bare TAIL
+  that closes the cut frame, and repeats the whole draw, portrait frame included (portrait now shares the
+  menu's flush, so a dropped portrait frame is redrawn too).
+- `Link.wait_for_ok` became `Link.request(data, cmd)`: it listens only while it waits, so bytes between
+  requests are dropped instead of kept, and it searches for the reply, skipping noise as Marlin does.
+- Removed `ui.clear_main_area` (unused).
+- The `main_menu: N bytes, built in … ms` line stays at INFO: it is the phone's build time at the GATE and
+  fires once per klippy start. Step B logs its repeated redraws at debug, as the Transport section says.
+- Left for step B: a `reactor.mutex()` around `Link.flush` once the 1 s timer makes a second caller.

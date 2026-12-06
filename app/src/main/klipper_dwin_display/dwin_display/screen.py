@@ -16,7 +16,9 @@ WIDTH, HEIGHT = 272, 480
 
 # Fonts 0-9 are 6x12 ... 32x64; only the ones ProUI uses are named.
 FONT_8X16, FONT_10X20 = 1, 2
-FONT_SIZE = {FONT_8X16: (8, 16), FONT_10X20: (10, 20)}
+FONT_SIZE = {
+    font: (w, 2 * w) for font, w in enumerate((6, 8, 10, 12, 14, 16, 20, 24, 28, 32))
+}
 
 # ProUI draws every icon from this library (MRiscoC's 9.ICO on the screen).
 ICON_LIB = 9
@@ -80,7 +82,12 @@ class Screen:
         self.rectangle(mode, color, x, y, x + w - 1, y + h - 1)
 
     def string(self, font, color, bg, x, y, text, show_bg=False):
-        """show_bg paints the glyph cells in bg; otherwise bg is ignored."""
+        """show_bg paints the glyph cells in bg; otherwise bg is ignored.
+
+        Text past the right edge is cut off here, so no frame is longer than
+        the screen can show.
+        """
+        text = text[:max(0, (WIDTH - x) // FONT_SIZE[font][0])]
         self._frame(
             CMD_STRING,
             bytes([(0x40 if show_bg else 0) | font]),
