@@ -7,6 +7,7 @@ import logging
 import time
 
 from . import menu, screens, state
+from .actions import Actions
 from .link import Link
 from .screen import TAIL, Screen
 
@@ -17,6 +18,11 @@ TICK = 1.0
 # Failures in a row (no handshake reply, or a drawing error) before the
 # screen is given up on.
 MAX_FAILURES = 5
+# A click beeps this long, starting this far ahead of the MCU's clock (Klipper's
+# PIN_MIN_TIME). ProUI clicks for 10 ms; an active buzzer is a guess, tuned on
+# the PC.
+BEEP_TIME = 0.02
+BEEP_LEAD = 0.1
 
 
 class DwinDisplay:
@@ -30,8 +36,13 @@ class DwinDisplay:
             "mcu" if mcu_name == "mcu" else "mcu " + mcu_name
         )
         baud = config.getint("baud", 115200, minval=9600)
+        self.mcu = mcu
         self.link = Link(self.printer, mcu, baud)
         self._greeted = False
+        self._stopped = False
+        # Held while anything is drawn: the knob and the timer both draw, and
+        # a flush waits on the MCU.
+        self._mutex = self.reactor.mutex()
         # What the screen shows: the page, the view its fields came from and
         # the snapshot behind that. No page means the next tick draws
         # everything.
@@ -41,8 +52,40 @@ class DwinDisplay:
         # Read at the first tick; the menus clamp to them.
         self._limits = None
         self._ui = menu.Ui(self._build_menu)
+        self._actions = Actions(self.printer, self._notify)
+        self._beeper = None
+        self._beep_end = 0.0
+        self._setup_knob(config)
         self._failures = 0
         self.printer.register_event_handler("klippy:ready", self._on_ready)
+
+    def _setup_knob(self, config):
+        """Register the knob and the beeper. All optional: without the knob
+        pins the screen is status only."""
+        encoder_pins = config.get("encoder_pins", None)
+        click_pin = config.get("click_pin", None)
+        if encoder_pins or click_pin:
+            buttons = self.printer.load_object(config, "buttons")
+        if encoder_pins:
+            pins = [pin.strip() for pin in encoder_pins.split(",")]
+            if len(pins) != 2:
+                raise config.error("dwin_display: encoder_pins needs two pins")
+            # EN2 first: see docs/dev/dwin-ui-plan.md, "Knob and beeper wiring".
+            buttons.register_rotary_encoder(
+                pins[0], pins[1],
+                lambda eventtime: self._on_turn(eventtime, 1),
+                lambda eventtime: self._on_turn(eventtime, -1),
+                config.getint("encoder_steps_per_detent", 4),
+            )
+        if click_pin:
+            buttons.register_button_push(click_pin, self._on_click)
+        beeper_pin = config.get("beeper_pin", None)
+        if beeper_pin:
+            # The default max_duration stays: a stuck buzzer shuts down
+            # instead of sounding for ever.
+            self._beeper = self.printer.lookup_object("pins").setup_pin(
+                "digital_out", beeper_pin
+            )
 
     def _build_menu(self, name):
         sdcard = self.printer.lookup_object("virtual_sdcard")
@@ -56,24 +99,82 @@ class DwinDisplay:
         )
 
     def _tick(self, eventtime):
-        # Any exception, not just command_error: one that reaches the reactor
-        # shuts the printer down, and a screen is not worth a failed print.
-        try:
-            if not self._greeted:
-                self._greet()
-            self._refresh(Screen(), eventtime)
-            self._failures = 0
-        except Exception:
-            self._failures += 1
-            # The screen may hold half a draw: start the next one from scratch.
-            self._page = None
-            if self._failures >= MAX_FAILURES:
-                logging.exception(
-                    "dwin_display: failed %d times, screen stopped", self._failures
-                )
-                return self.reactor.NEVER
+        self._redraw(eventtime)
+        return self.reactor.NEVER if self._stopped else eventtime + TICK
+
+    def _redraw(self, eventtime):
+        """Bring the screen up to date. Called by the timer and by the knob,
+        so what the knob did is drawn at once."""
+        with self._mutex:
+            # Any exception, not just command_error: one that reaches the
+            # reactor shuts the printer down, and a screen is not worth a
+            # failed print.
+            try:
+                if not self._greeted:
+                    self._greet()
+                self._refresh(Screen(), eventtime)
+                self._failures = 0
+            except Exception:
+                self._failed()
+
+    def _failed(self):
+        """Count a failure, from inside an except block."""
+        self._failures += 1
+        # The screen may hold half a draw: start the next one from scratch.
+        self._page = None
+        if self._failures >= MAX_FAILURES:
+            logging.exception(
+                "dwin_display: failed %d times, screen stopped", self._failures
+            )
+            self._stopped = True
+        else:
             logging.exception("dwin_display: failed, will try again")
-        return eventtime + TICK
+
+    def _accepts_input(self):
+        # Nothing to act on before a page is up; no action can work in
+        # shutdown, and the status line must keep its FIRMWARE_RESTART text.
+        return (
+            self._greeted and not self._stopped and self._snap is not None
+            and not self.printer.is_shutdown()
+        )
+
+    def _on_turn(self, eventtime, direction):
+        self._on_input(eventtime, lambda: self._ui.turn(direction, eventtime))
+
+    def _on_click(self, eventtime):
+        self._on_input(eventtime, lambda: self._ui.click(self._snap), beep=True)
+
+    def _on_input(self, eventtime, act, beep=False):
+        if not self._accepts_input():
+            return
+        # An exception in a reactor callback would shut klippy down.
+        try:
+            if beep:
+                self._beep()
+            effect = act()
+            if effect:
+                self._actions.run(effect)
+        except Exception:
+            self._failed()
+            return
+        self._redraw(eventtime)
+
+    def _beep(self):
+        if self._beeper is None:
+            return
+        # On the MCU's clock, not the toolhead's: during a print the
+        # toolhead's lookahead can be seconds ahead.
+        start = max(
+            self.mcu.estimated_print_time(self.reactor.monotonic()) + BEEP_LEAD,
+            self._beep_end,
+        )
+        self._beep_end = start + BEEP_TIME
+        self._beeper.set_digital(start, 1)
+        self._beeper.set_digital(self._beep_end, 0)
+
+    def _notify(self, text):
+        """Show text on the status line until input or a new message."""
+        self._ui.set_notice(text, under=self._snap["message"])
 
     def _greet(self):
         # The screen may still be booting: raised, so the next tick retries.
@@ -99,7 +200,10 @@ class DwinDisplay:
             self._limits = state.limits(self.printer, eventtime)
         base = screens.base_page(snap)
         if base != self._ui.base:
+            # What was open, or queued, must not outlive the print starting
+            # or ending: a G28 or a move one click away mid-print.
             self._ui.reset(base)
+            self._actions.clear()
         page = screens.page_for(self._ui)
         view = screens.view(page, snap, self._ui)
         whole = page != self._page

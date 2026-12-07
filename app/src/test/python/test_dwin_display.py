@@ -29,7 +29,7 @@ def load_package():
 
 
 dwin_display = load_package()
-from dwin_display import link, menu, screen, screens, state, ui  # noqa: E402
+from dwin_display import actions, link, menu, screen, screens, state, ui  # noqa: E402
 
 TAIL = bytes.fromhex('cc33c33c')
 
@@ -45,6 +45,25 @@ class CommandError(Exception):
     pass
 
 
+class WouldBlock(Exception):
+    """Raised where the real mutex would make the caller wait."""
+
+
+class FakeMutex:
+    """Records whether it is held, so a test can see who draws under it."""
+
+    def __init__(self):
+        self.held = False
+
+    def __enter__(self):
+        if self.held:
+            raise WouldBlock
+        self.held = True
+
+    def __exit__(self, *exc):
+        self.held = False
+
+
 class FakeReactor:
     NEVER = float('inf')
 
@@ -52,6 +71,19 @@ class FakeReactor:
         self.now = 0.0
         self.on_pause = None
         self.timers = []
+        self.callbacks = []
+        self.draw_mutex = FakeMutex()
+
+    def mutex(self):
+        return self.draw_mutex
+
+    def register_callback(self, callback, waketime=0.0):
+        self.callbacks.append(callback)
+
+    def run_callbacks(self):
+        """Run what was registered, as the reactor would between events."""
+        while self.callbacks:
+            self.callbacks.pop(0)(self.now)
 
     def monotonic(self):
         return self.now
@@ -73,6 +105,9 @@ class FakePrinter:
         self.handlers = {}
         self.objects = {}
         self.shutdown = False
+
+    def load_object(self, config, name):
+        return self.objects[name]
 
     def get_reactor(self):
         return self.reactor
@@ -211,6 +246,7 @@ class FakeMcu:
         self.dropped = []
         self.queries = 0
         self.screen_bytes = b''
+        self.held_at_write = []     # whether the draw mutex was held, per write
 
     def create_oid(self):
         return 0
@@ -233,6 +269,9 @@ class FakeMcu:
     def lookup_query_command(self, fmt, resp_fmt, oid, cq):
         return FakeCommand(self._query)
 
+    def estimated_print_time(self, eventtime):
+        return eventtime
+
     def configure(self):
         for callback in self.config_callbacks:
             callback()
@@ -254,6 +293,7 @@ class FakeMcu:
             self.dropped.append(data)
             return
         self.used += len(data)
+        self.held_at_write.append(self.reactor.draw_mutex.held)
         self.writes.append((self.reactor.now, data))
         self.screen_bytes += data
 
@@ -1972,24 +2012,106 @@ class PopupTests(unittest.TestCase):
         self.assertIn('M117 text', [s[2] for s in string_frames(data)])
 
 
-class TickMenuTests(unittest.TestCase):
-    """The timer draws whatever the menu model holds."""
+BUTTONS_PY = {
+    engine: os.path.join(os.path.dirname(__file__), '..', '..', 'main', engine,
+                         'klippy', 'extras', 'buttons.py')
+    for engine in ('kalico', 'klipper')}
+
+
+def load_buttons(engine):
+    """klippy/extras/buttons.py of an engine, for its real encoder state machine."""
+    spec = importlib.util.spec_from_file_location('buttons_' + engine, BUTTONS_PY[engine])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeButtons:
+    """klippy's `buttons` object, with its real FullStepRotaryEncoder."""
+
+    def __init__(self, engine='kalico'):
+        self.module = load_buttons(engine)
+        self.encoders = []      # (pin1, pin2, steps, encoder_callback)
+        self.pushes = []        # (pin, callback)
+
+    def register_rotary_encoder(self, pin1, pin2, cw_callback, ccw_callback, steps_per_detent):
+        encoder = self.module.FullStepRotaryEncoder(cw_callback, ccw_callback)
+        self.encoders.append((pin1, pin2, steps_per_detent, encoder.encoder_callback))
+
+    def register_button_push(self, pin, callback):
+        self.pushes.append((pin, callback))
+
+
+class FakePin:
+    def __init__(self):
+        self.calls = []
+
+    def set_digital(self, print_time, value):
+        self.calls.append((print_time, value))
+
+
+class FakePins:
+    def __init__(self):
+        self.pin = FakePin()
+        self.requested = []
+
+    def setup_pin(self, kind, name):
+        self.requested.append((kind, name))
+        return self.pin
+
+
+class FakeGcode:
+    def __init__(self):
+        self.scripts = []
+        self.on_run = None
+        self.fail = {}
+
+    def run_script(self, text):
+        self.scripts.append(text)
+        if self.on_run:
+            self.on_run(text)
+        if text in self.fail:
+            raise self.fail[text]
+
+
+class ConfigError(Exception):
+    pass
+
+
+KNOB = dict(encoder_pins='^PB12, ^PB15', click_pin='^!PB14', beeper_pin='PB13')
+# One detent clockwise: EN1 (pin2) falls first, then EN2; both pins at rest
+# read 1, so bit 0 is EN2 (pin1) and bit 1 is EN1 (pin2).
+CLOCKWISE = (1, 0, 2, 3)
+COUNTER_CLOCKWISE = (2, 0, 1, 3)
+
+
+class KnobCase(unittest.TestCase):
+    """A display with a fake screen, MCU, knob and beeper; up after one tick."""
+
+    options = KNOB
+    started = True
 
     def setUp(self):
         self.printer = FakePrinter()
         self.mcu = FakeMcu(self.printer.reactor)
         self.printer.objects['mcu'] = self.mcu
         self.printer.objects.update(idle_objects())
+        self.printer.objects['buttons'] = self.buttons = FakeButtons()
+        self.printer.objects['pins'] = self.pins = FakePins()
+        self.printer.objects['gcode'] = self.gcode = FakeGcode()
+        options = self.options
 
         class Config:
+            error = ConfigError
+
             def get_printer(inner):
                 return self.printer
 
             def get(inner, name, default):
-                return default
+                return options.get(name, default)
 
             def getint(inner, name, default, minval=None):
-                return default
+                return options.get(name, default)
 
         self.display = dwin_display.load_config(Config())
         self.mcu.configure()
@@ -1998,12 +2120,34 @@ class TickMenuTests(unittest.TestCase):
         self.now = waketime
         self.printer.reactor.on_pause = lambda: self.mcu.receive(
             bytes.fromhex('aa004f4b') + TAIL)
-        self.tick()
+        if self.started:
+            self.tick()
 
     def tick(self):
         self.now += dwin_display.TICK
         self.printer.reactor.now = self.now
-        self.callback(self.now)
+        return self.callback(self.now)
+
+    def set_status(self, name, **changes):
+        self.printer.objects[name].status.update(changes)
+
+    def sent_since(self, mark):
+        return self.mcu.screen_bytes[mark:]
+
+    def spin(self, states, which=0):
+        """Feed one encoder the pin states a turn produces, as the MCU reports them."""
+        callback = self.buttons.encoders[which][3]
+        self.now += 0.01
+        for state_ in states:
+            callback(self.now, state_)
+
+    def press(self):
+        self.now += 0.01
+        self.buttons.pushes[0][1](self.now)
+
+
+class TickMenuTests(KnobCase):
+    """The timer draws whatever the menu model holds."""
 
     def test_limits_are_read_at_the_first_tick(self):
         self.assertEqual(self.display._limits['hotend'], 285)
@@ -2022,26 +2166,402 @@ class TickMenuTests(unittest.TestCase):
         self.tick()
         self.assertLess(len(self.mcu.screen_bytes) - before, 60)
 
-    def test_a_print_starting_or_ending_resets_the_ui(self):
+    def test_pausing_keeps_tune_open(self):
+        self.set_status('print_stats', state='printing')
+        self.tick()
         self.display._ui.click(self.display._snap)
         self.tick()
-        self.printer.objects['print_stats'].status.update(state='printing')
+        self.set_status('print_stats', state='paused')
+        self.tick()
+        self.assertEqual(self.display._page, 'tune')
+
+
+class ScriptTests(unittest.TestCase):
+    def script(self, name, arg=None):
+        return actions.script(menu.Effect(name, arg))
+
+    def test_each_effect_has_its_script(self):
+        for effect, expected in (
+            (('print', 'dir/a b.gcode'), 'SDCARD_PRINT_FILE FILENAME="dir/a b.gcode"'),
+            (('pause', None), 'PAUSE'), (('resume', None), 'RESUME'),
+            (('cancel', None), 'CANCEL_PRINT'), (('home', None), 'G28'),
+            (('motors_off', None), 'M84'), (('cooldown', None), 'TURN_OFF_HEATERS'),
+            (('speed', 120), 'M220 S120'), (('flow', 95), 'M221 S95'),
+            (('hotend', 210), 'M104 S210'), (('bed', 60), 'M140 S60'),
+            (('babystep', 0.03), 'SET_GCODE_OFFSET Z_ADJUST=0.03 MOVE=1'),
+            (('babystep', -0.01), 'SET_GCODE_OFFSET Z_ADJUST=-0.01 MOVE=1'),
+        ):
+            self.assertEqual(self.script(*effect), expected, effect)
+
+    def test_fan_is_percent_to_0_255(self):
+        self.assertEqual(self.script('fan', 0), 'M107')
+        self.assertEqual(self.script('fan', 50), 'M106 S128')
+        self.assertEqual(self.script('fan', 100), 'M106 S255')
+        self.assertEqual(self.script('fan', 30), 'M106 S77')
+
+    def test_a_move_runs_inside_a_saved_gcode_state(self):
+        self.assertEqual(self.script('move_x', -0.3).split('\n'), [
+            'SAVE_GCODE_STATE NAME=dwin_move', 'G91', 'G1 X-0.3 F3600',
+            'RESTORE_GCODE_STATE NAME=dwin_move'])
+
+    def test_each_axis_has_its_feed(self):
+        for axis, feed in (('x', 3600), ('y', 3600), ('z', 600), ('e', 120)):
+            self.assertIn('G1 %s1.5 F%d' % (axis.upper(), feed), self.script('move_' + axis, 1.5))
+
+    def test_an_unknown_effect_is_an_error(self):
+        with self.assertRaises(ValueError):
+            self.script('format_disk')
+
+    def test_unsafe_file_names_are_refused(self):
+        for bad in ('a"b.gcode', 'a\\b.gcode', 'a;b.gcode', 'a#b.gcode', 'a*b.gcode',
+                    'a\nb.gcode', 'a\x01b.gcode', 'a\tb.gcode'):
+            self.assertFalse(actions.printable(bad), repr(bad))
+        for good in ('a.gcode', 'dir/My Model (v2).gcode', "it's-1.gcode"):
+            self.assertTrue(actions.printable(good), good)
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.printer = FakePrinter()
+        self.gcode = FakeGcode()
+        self.printer.objects['gcode'] = self.gcode
+        self.notices = []
+        self.runner = actions.Actions(self.printer, self.notices.append)
+
+    def dispatch(self):
+        self.printer.reactor.run_callbacks()
+
+    def test_jobs_run_in_order_from_a_registered_callback_not_inside_run(self):
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('motors_off'))
+        self.assertEqual(self.gcode.scripts, [])
+        self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['G28', 'M84'])
+
+    def test_one_dispatch_is_registered_while_jobs_wait(self):
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('motors_off'))
+        self.assertEqual(len(self.printer.reactor.callbacks), 1)
+        self.dispatch()
+        self.runner.run(menu.Effect('home'))
+        self.assertEqual(len(self.printer.reactor.callbacks), 1)
+
+    def test_a_job_queued_while_one_runs_follows_it(self):
+        self.gcode.on_run = lambda text: (
+            self.runner.run(menu.Effect('motors_off')) if text == 'G28' else None)
+        self.runner.run(menu.Effect('home'))
+        self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['G28', 'M84'])
+
+    def test_fast_babysteps_become_one(self):
+        for _ in range(3):
+            self.runner.run(menu.Effect('babystep', 0.01))
+        self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['SET_GCODE_OFFSET Z_ADJUST=0.03 MOVE=1'])
+
+    def test_babysteps_do_not_merge_across_another_job(self):
+        self.runner.run(menu.Effect('babystep', 0.01))
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('babystep', 0.01))
+        self.dispatch()
+        self.assertEqual(len(self.gcode.scripts), 3)
+
+    def test_a_started_babystep_is_not_merged_into(self):
+        self.runner.run(menu.Effect('babystep', 0.01))
+
+        def queue_another(text):
+            self.gcode.on_run = None
+            self.runner.run(menu.Effect('babystep', 0.01))
+
+        self.gcode.on_run = queue_another
+        self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1'] * 2)
+
+    def test_a_command_error_notifies_its_first_line_and_the_runner_goes_on(self):
+        self.gcode.fail['G28'] = CommandError('Must home axis first\nmore detail')
+        with self.assertLogs(level='INFO') as logs:
+            self.runner.run(menu.Effect('home'))
+            self.runner.run(menu.Effect('motors_off'))
+            self.dispatch()
+        self.assertEqual(self.notices, ['Must home axis first'])
+        self.assertEqual(self.gcode.scripts, ['G28', 'M84'])
+        self.assertIn('G28', logs.output[0])
+
+    def test_another_exception_is_logged_and_the_runner_goes_on(self):
+        self.gcode.fail['G28'] = ValueError('bug')
+        with self.assertLogs(level='ERROR'):
+            self.runner.run(menu.Effect('home'))
+            self.runner.run(menu.Effect('motors_off'))
+            self.dispatch()
+        self.assertEqual(self.notices, [actions.SCRIPT_FAILED])
+        self.assertEqual(self.gcode.scripts, ['G28', 'M84'])
+        # And the next job still gets a dispatch of its own.
+        self.runner.run(menu.Effect('home'))
+        self.assertEqual(len(self.printer.reactor.callbacks), 1)
+
+    def test_clear_drops_jobs_not_started_but_not_the_running_one(self):
+        self.gcode.on_run = lambda text: self.runner.clear()
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('motors_off'))
+        self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['G28'])
+
+    def test_a_refused_file_name_queues_nothing(self):
+        self.runner.run(menu.Effect('print', 'a;b.gcode'))
+        self.assertEqual(self.notices, [actions.NAME_REFUSED])
+        self.assertEqual(self.printer.reactor.callbacks, [])
+
+
+class EncoderTests(unittest.TestCase):
+    """The order of the pins decides which way is clockwise."""
+
+    def turns(self, engine, states, swapped=False):
+        buttons = FakeButtons(engine)
+        calls = []
+        buttons.register_rotary_encoder(
+            'p1', 'p2', lambda t: calls.append('cw'), lambda t: calls.append('ccw'), 4)
+        callback = buttons.encoders[0][3]
+        for state_ in states:
+            if swapped:
+                state_ = ((state_ & 1) << 1) | (state_ >> 1)
+            callback(0.0, state_)
+        return calls
+
+    def test_both_engines_ship_the_same_state_machine(self):
+        for engine in ('kalico', 'klipper'):
+            # C1's clockwise: EN1 falls, EN2 falls, EN1 rises, EN2 rises.
+            self.assertEqual(self.turns(engine, (3,) + CLOCKWISE), ['cw'], engine)
+            self.assertEqual(self.turns(engine, (3,) + COUNTER_CLOCKWISE), ['ccw'], engine)
+
+    def test_c1s_stray_en2_blip_calls_neither(self):
+        for engine in ('kalico', 'klipper'):
+            self.assertEqual(self.turns(engine, (3, 2, 3)), [], engine)
+
+    def test_ten_detents_are_ten_calls(self):
+        self.assertEqual(self.turns('kalico', (3,) + CLOCKWISE * 10), ['cw'] * 10)
+
+    def test_with_the_pins_the_other_way_round_every_turn_runs_backwards(self):
+        for engine in ('kalico', 'klipper'):
+            self.assertEqual(self.turns(engine, (3,) + CLOCKWISE, swapped=True), ['ccw'], engine)
+
+
+class WiringTests(KnobCase):
+    def test_the_config_registers_the_knob_in_ens_order(self):
+        self.assertEqual([e[:3] for e in self.buttons.encoders], [('^PB12', '^PB15', 4)])
+        self.assertEqual([p[0] for p in self.buttons.pushes], ['^!PB14'])
+        self.assertEqual(self.pins.requested, [('digital_out', 'PB13')])
+
+    def test_a_clockwise_detent_moves_the_selection_right_and_is_flushed_at_once(self):
+        mark = len(self.mcu.screen_bytes)
+        self.spin(CLOCKWISE)
+        self.assertEqual(self.display._ui.button, 1)
+        # Drawn by the knob's own callback, with no tick in between.
+        self.assertEqual([i[2] for i in icons(self.sent_since(mark))],
+                         [ui.ICON_PRINT, ui.ICON_PREPARE + 1])
+
+    def test_counter_clockwise_moves_back(self):
+        self.spin((3,) + CLOCKWISE)
+        self.spin(COUNTER_CLOCKWISE)
+        self.assertEqual(self.display._ui.button, 0)
+
+    def test_a_click_opens_the_selection(self):
+        mark = len(self.mcu.screen_bytes)
+        self.press()
+        self.assertEqual(self.display._page, 'files')
+        self.assertIn(b'SD Card Print', self.sent_since(mark))
+
+    def test_a_click_that_makes_an_effect_runs_a_script(self):
+        self.press()                    # files
+        self.spin((3,) + CLOCKWISE)     # benchy
+        self.press()                    # confirm
+        self.spin((3,) + COUNTER_CLOCKWISE)   # Print
+        self.press()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['SDCARD_PRINT_FILE FILENAME="benchy.gcode"'])
+        self.assertIsNone(self.display._ui.top)
+
+    def test_the_screen_still_ticks_between_input(self):
+        self.spin((3,) + CLOCKWISE)
+        self.set_status('extruder', temperature=61.0)
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        self.assertEqual([s[2] for s in string_frames(self.sent_since(mark))], [' 61'])
+
+
+class NoKnobWiringTests(KnobCase):
+    options = {}
+
+    def test_without_pins_nothing_is_registered_and_the_screen_still_ticks(self):
+        self.assertEqual((self.buttons.encoders, self.buttons.pushes, self.pins.requested), ([], [], []))
+        self.set_status('extruder', temperature=61.0)
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        self.assertEqual([s[2] for s in string_frames(self.sent_since(mark))], [' 61'])
+
+
+class PinsConfigTests(KnobCase):
+    options = dict(encoder_pins='^PB12')
+
+    def setUp(self):
+        pass
+
+    def test_one_encoder_pin_is_a_config_error(self):
+        with self.assertRaises(ConfigError):
+            KnobCase.setUp(self)
+
+
+class BeeperTests(KnobCase):
+    def test_a_click_beeps_for_beep_time_at_least_the_lead_ahead(self):
+        self.press()
+        (on_t, on), (off_t, off) = self.pins.pin.calls
+        self.assertEqual((on, off), (1, 0))
+        self.assertGreaterEqual(on_t, self.now + dwin_display.BEEP_LEAD - 1e-9)
+        self.assertAlmostEqual(off_t - on_t, dwin_display.BEEP_TIME)
+
+    def test_turning_does_not_beep(self):
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual(self.pins.pin.calls, [])
+
+    def test_rapid_clicks_never_schedule_back_in_time(self):
+        for _ in range(4):
+            self.buttons.pushes[0][1](self.now)
+        times = [t for t, _ in self.pins.pin.calls]
+        self.assertEqual(times, sorted(times))
+        starts = times[0::2]
+        ends = times[1::2]
+        self.assertTrue(all(starts[i + 1] >= ends[i] for i in range(3)))
+
+    def test_no_beeper_pin_still_clicks(self):
+        self.display._beeper = None
+        self.press()
+        self.assertEqual(self.display._page, 'files')
+
+
+class InputRulesTests(KnobCase):
+    def test_ignored_after_the_screen_is_given_up_on(self):
+        self.display._stopped = True
+        mark = len(self.mcu.screen_bytes)
+        self.press()
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual((self.sent_since(mark), self.pins.pin.calls, self.display._ui.button), (b'', [], 0))
+
+    def test_ignored_in_shutdown_with_no_beep_and_no_bytes(self):
+        self.printer.shutdown = True
+        mark = len(self.mcu.screen_bytes)
+        self.press()
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual((self.sent_since(mark), self.pins.pin.calls, self.display._ui.button), (b'', [], 0))
+
+    def test_ignored_before_the_first_page_is_drawn(self):
+        self.display._snap = None
+        self.press()
+        self.assertEqual(self.pins.pin.calls, [])
+
+    def test_every_flush_holds_the_mutex(self):
+        self.press()
+        self.spin((3,) + CLOCKWISE)
+        self.tick()
+        self.assertTrue(self.mcu.held_at_write)
+        self.assertTrue(all(self.mcu.held_at_write))
+
+    def test_input_during_a_flush_waits_for_the_mutex(self):
+        self.printer.reactor.draw_mutex.held = True
+        with self.assertRaises(WouldBlock):
+            self.press()
+
+    def test_an_exception_in_input_is_logged_and_the_next_draw_is_whole(self):
+        with mock.patch.object(self.display._ui, 'click', side_effect=ValueError), \
+                self.assertLogs(level='ERROR'):
+            self.press()
+        self.assertIsNone(self.display._page)
+        self.assertEqual(self.display._failures, 1)
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        self.assertIn(bytes.fromhex('aa010841'), self.sent_since(mark))
+
+    def test_input_failures_count_toward_giving_up(self):
+        with mock.patch.object(self.display._ui, 'click', side_effect=ValueError), \
+                self.assertLogs(level='ERROR'):
+            for _ in range(dwin_display.MAX_FAILURES):
+                self.press()
+        self.assertTrue(self.display._stopped)
+        self.assertEqual(self.tick(), self.printer.reactor.NEVER)
+
+    def test_a_good_tick_clears_the_count(self):
+        with mock.patch.object(self.display._ui, 'click', side_effect=ValueError), \
+                self.assertLogs(level='ERROR'):
+            self.press()
+        self.tick()
+        self.assertEqual(self.display._failures, 0)
+
+
+class BeforeTheFirstTickTests(KnobCase):
+    started = False
+
+    def test_input_is_ignored_before_the_handshake(self):
+        self.press()
+        self.assertEqual((self.display._page, self.mcu.screen_bytes, self.pins.pin.calls),
+                         (None, b'', []))
+
+
+class PrintStartEndTests(KnobCase):
+    def test_a_print_starting_drops_the_open_edit_and_queued_jobs(self):
+        self.set_status('toolhead', homed_axes='xyz')
+        self.set_status('motion_report', live_position=(100.0, 100.0, 10.0, 0.0))
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                                  # Move Axis
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Move X: an edit
+        self.assertIsNotNone(self.display._ui.editing)
+        self.display._actions.run(menu.Effect('home'))
+        self.set_status('print_stats', state='printing')
         self.tick()
         self.assertEqual(self.display._page, screens.PRINT)
         self.assertIsNone(self.display._ui.top)
-        self.display._ui.click(self.display._snap)
-        self.assertEqual(self.display._ui.top.name, 'tune')
+        self.assertIsNone(self.display._ui.editing)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_print_ending_closes_tune_and_the_stop_popup(self):
+        self.set_status('print_stats', state='printing')
         self.tick()
-        self.printer.objects['print_stats'].status.update(state='complete')
+        self.press()                                  # Tune
+        self.assertEqual(self.display._page, 'tune')
+        self.set_status('print_stats', state='complete')
         self.tick()
         self.assertEqual(self.display._page, screens.MAIN)
-        self.assertIsNone(self.display._ui.top)
+
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                                  # Stop
+        self.assertEqual(self.display._page, 'confirm_stop')
+        self.set_status('print_stats', state='standby')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertEqual(self.display._ui.button, 0)
 
     def test_pausing_keeps_tune_open(self):
-        self.printer.objects['print_stats'].status.update(state='printing')
+        self.set_status('print_stats', state='printing')
         self.tick()
-        self.display._ui.click(self.display._snap)
-        self.tick()
-        self.printer.objects['print_stats'].status.update(state='paused')
+        self.press()
+        self.set_status('print_stats', state='paused')
         self.tick()
         self.assertEqual(self.display._page, 'tune')
+
+
+class RunnerNoticeTests(KnobCase):
+    def test_a_failed_scripts_message_is_on_the_status_line_after_the_next_tick(self):
+        self.gcode.fail['G28'] = CommandError('Must home axis first')
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Auto Home
+        mark = len(self.mcu.screen_bytes)
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.tick()
+        self.assertIn('Must home axis first', [s[2] for s in string_frames(self.sent_since(mark))])
