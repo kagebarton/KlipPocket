@@ -50,7 +50,8 @@ passthrough and draws. This plan turns it into a usable UI. Fork-only work: noth
 | `screen.py` | Drawing primitives: frames as `bytes`. Starts from `DWIN_Screen.py` (GPL-3.0, `odwdinc/DWIN_T5UIC1_LCD`, attribution in the header). `Send()`/`time.sleep` removed; each call appends to a frame buffer that `link` flushes. | ~300 |
 | `ui.py` | ProUI drawing helpers (title bar, menu line, icon button, status line), from `dwinui.cpp`/`menus.cpp` | ~200 |
 | `screens.py` | Main menu, dashboard, print process, file list, Prepare, Move, Tune, confirm popup | ~500 |
-| `menu.py` | Menu model: items, cursor, scroll, edit mode, back. Pure logic, no I/O. | ~150 |
+| `menu.py` | Menu model: items, cursor, scroll, edit mode, back, popups, encoder rate. Pure logic, no I/O. | ~250 |
+| `actions.py` | Effects to G-code scripts; a one-at-a-time runner on `reactor.register_callback` (step C, "Menu model") | ~100 |
 | `state.py` | Reads printer objects into a snapshot; field-level change detection | ~100 |
 
 ### Transport (`link.py`)
@@ -79,17 +80,17 @@ extrude_factor, homing_origin Z = babystep), `motion_report` (live_position, for
 Gcode runs through `gcode.run_script` inside a `reactor.register_callback`, never from inside the encoder
 callback or the draw timer, so a long `G28` doesn't block input or redraws. A `command_error` shows on the
 status line. Commands: `SDCARD_PRINT_FILE FILENAME=…`, `PAUSE`, `RESUME`, `CANCEL_PRINT` (the macros in
-`voxelab-aquila-kalico.cfg`), `G28`, `G91`/`G1`/`G90` for moves (refused with a message until the axis is homed),
-`M84`, `M104`/`M140`, `M106`/`M107` (the part fan is `[fan]`, so not `SET_FAN_SPEED`), `M220`/`M221`,
+`voxelab-aquila-kalico.cfg`), `G28`, relative moves inside `SAVE_GCODE_STATE`/`RESTORE_GCODE_STATE` (refused with
+a message until the axis is homed; see "Menu model" below, which supersedes this paragraph where they differ), `M84`, `M104`/`M140`, `M106`/`M107` (the part fan is `[fan]`, so not `SET_FAN_SPEED`), `M220`/`M221`,
 `SET_GCODE_OFFSET Z_ADJUST=… MOVE=1` for babystep.
 
 ### Knob and beeper
 
-Config, with pin modifiers to be confirmed on the printer (step C1):
+Config, with the pin modifiers measured in step C1 and the encoder order from "Menu model" (EN2 first):
 
 ```
 [dwin_display]
-encoder_pins: ^PB15, ^PB12
+encoder_pins: ^PB12, ^PB15
 click_pin: ^!PB14
 encoder_steps_per_detent: 4
 beeper_pin: PB13
@@ -114,6 +115,323 @@ beeper_pin: PB13
 
 Strings in English only; the language JPG isn't used (ProUI draws English captions as text).
 
+### Menu model (step C; Claude Opus 5.5, 2026-12-07)
+
+The design for step C, decided so that execution needs no design calls. ProUI references are to
+`~/projects/Marlin/Marlin/src/lcd/dwin/proui/` (`menus.cpp`, `dwin.cpp`, `dwin_popup.cpp`/`.h`, `dwinui.h`) and
+`../common/encoder.cpp`. Where this section and an earlier paragraph of "Code changes" differ, this section holds.
+
+#### 1. Who owns the UI state, and the page model
+
+- **`menu.Ui` owns all UI state**, one instance held by `DwinDisplay`: the base page (`MAIN` or `PRINT`), the
+  selected button on it, a stack of open menus and popups, the open edit (at most one), a status-line notice, and
+  the Move menu's E counter. Pure logic: no printer, no screen, no reactor. Its two inputs return at most one
+  *effect* (see 4), which `DwinDisplay` hands to `actions`.
+- **The base page still comes from the snapshot**: `screens.base_page(snap)` is today's `page_for` renamed
+  (`printing` → `PRINT`, else `MAIN`). The page drawn is `screens.page_for(ui)`: the name of the top of the stack
+  (`files`, `prepare`, `move`, `tune`, `confirm_print`, `confirm_stop`), or the base page when the stack is empty.
+  A change of that name is a whole-page draw, as a page change is today.
+- **A print starting or ending resets the UI**: when `base_page(snap)` differs from the base `Ui` holds,
+  `DwinDisplay._redraw` calls `ui.reset(base)` and `actions.clear()` before drawing. `reset` empties the stack,
+  drops an unapplied edit, closes popups, clears the notice and selects button 0. `actions.clear()` drops queued
+  scripts that have not started. Why: Prepare and Move send `G28`, `M84` and moves, which must not be one click
+  away (or still queued) once a print runs; Tune means nothing after it ends. ProUI does the same (`gotoMainMenu`
+  at print end, `gotoPrintProcess` at start). A klippy shutdown leaves `printing` false, so it lands here too.
+  Pausing and resuming do not change the base page: Tune and the Stop popup stay open.
+- **The button selection survives menus**: Back from Prepare returns to the main menu with Prepare still selected
+  (ProUI keeps `select_page`). Only `reset` sets it to 0, so the print page opens on Tune, as ProUI and step B.
+- **Input acts on what the screen shows**: `Ui.turn` and `Ui.click` take the last drawn snapshot
+  (`DwinDisplay._snap`), not a fresh read.
+- **Input is ignored** before the handshake, after the screen is given up on (`MAX_FAILURES`), before the first
+  page is drawn, and while `printer.is_shutdown()` (no action can work there, and the status line must keep its
+  `FIRMWARE_RESTART` text). No beep then either.
+
+#### 2. Redraw: one path for the knob and the tick
+
+- **One method draws, under one mutex.** `DwinDisplay._redraw(eventtime)` does what `_tick` does today (greet if
+  needed, read, draw whole or changes, the catch-all and the failure count), inside `with self._mutex:` where
+  `self._mutex = reactor.mutex()`. The tick calls it every `TICK`; each knob callback calls it right after
+  updating `Ui`, so input draws at once. A callback that waits on the mutex while a tick flushes draws whatever
+  is left to draw when it gets the mutex, often nothing: queued detents coalesce on their own.
+- **The diff covers the UI too.** `screens.view(page, snap, ui)` returns the snapshot plus what `Ui` puts on
+  screen: `button`, `rows` (one tuple per visible menu row: icon, caption, has-submenu, value text, editing),
+  `cursor` (visible row of the selection, or `None`), `popup_yes`, and `message` (the notice when one applies,
+  else the snapshot's). `draw_page(screen, page, view)` and `changes(screen, page, view, prev)` take views where
+  they took snapshots; `DwinDisplay` keeps `_view` (last drawn, the diff baseline) and `_snap` (last read, for
+  input). So a cursor move, a scroll, an edit value and a Mainsail temperature change are all the same field-level
+  update, and a tick during an edit redraws only what changed.
+- **What a change draws:**
+
+  | Change | Drawn |
+  |---|---|
+  | `cursor` | Old cursor box in the background color, new one in white (ProUI `eraseMenuCursor`/`drawMenuCursor`) |
+  | A row's icon, caption or has-submenu (a scroll changes them all) | Row erased (cursor column and rules kept), then icon, caption, value, "more" icon |
+  | A row's value text or editing flag | Value cells only, on grey while editing |
+  | `button` | The old and the new button (main or print page) |
+  | `popup_yes` | The four highlight rectangles |
+  | `message` | Status line |
+
+  A scroll redraws the six rows instead of ProUI's `dwinFrameAreaMove` (`menus.cpp` L364): about 500 bytes, no new
+  primitive. If the PC walk-through shows it as slow, frame-area-move is a later change.
+- **The dashboard keeps updating under menus and popups**, as in ProUI (`dwinUpdate` updates it whatever the
+  screen). Every page includes the dashboard frame, and no menu or popup covers y ≥ `STATUS_Y`.
+- **The status line** shows the notice while one is set and the snapshot's message has not changed since it was
+  set (`Ui.set_notice(text, under=message)`). Any knob input clears it. So a new M117, or the shutdown message,
+  replaces a notice, and a notice never hides one.
+
+#### 3. `menu.py`
+
+**Items.** One class, `Item(kind, caption, icon, **fields)`, with `kind` one of:
+
+| Kind | Fields | Click |
+|---|---|---|
+| `BACK` | none | Pop the stack |
+| `SUBMENU` | `target`: menu name | Push `build(target)` |
+| `ACTION` | `effect`: effect name, `arg` (optional) | Return the effect |
+| `VALUE` | `key`, `effect`, `decimals`, `lo`/`hi` or `span`, `accel`, `live`, `relative`, `guard` | Open an edit (below) |
+
+Every menu's first item is `BACK` (ProUI `BACK_ITEM`); it scrolls off like any other row.
+
+**`Menu(name, title, items)`** holds `selected` and `top`. `ROWS = 6` (ProUI `TROWS = (STATUS_Y - TITLE_HEIGHT) /
+MLINE`, Back included). `move(n)` changes `selected` by `n` clamped to the items, no wrap (ProUI `onScroll` with
+`LIMIT`), then brings it into view: `top = selected` if above, `top = selected - ROWS + 1` if below.
+
+**`Popup(name, text)`** holds `yes`, which starts `False`: both popups open on Cancel, as ProUI's `gotoPopup`.
+
+**`Ui(build)`**, where `build(name)` returns a `Menu` (`DwinDisplay` supplies it; it reads the file list for
+`files`, so `Ui` does no I/O and tests pass a fake). Methods: `reset(base)`, `turn(direction, eventtime, snap)`
+with direction +1 (clockwise) or -1, `click(snap)`, `set_notice(text, under)`, and read-only `top`, `editing`.
+
+**Turn**, by what is on top:
+
+- Base page: move the button selection one per detent, clamped (main 0-3, print 0-2; ProUI `select_page.inc`).
+- Menu, no edit: `menu.move(direction)`. One row per detent, never accelerated.
+- Edit: `value += direction × multiplier`, clamped to the edit's range. Live items return their effect at once.
+- Popup: clockwise selects Cancel (`yes = False`), counter-clockwise selects the confirm button; ProUI
+  `hmiPopup`, where `change = state != CW`.
+
+**Click**, by what is on top:
+
+| On | Click |
+|---|---|
+| Main page | Print → push `files`; Prepare → push `prepare`; Control, Level → notice "Not available yet" |
+| Print page | Tune → push `tune`; Pause → effect `pause`, or `resume` while `snap["paused"]` (no confirm, Assumption 5); Stop → push popup `confirm_stop` |
+| Menu item | By kind, as the table above |
+| Edit | Close it; for a non-live item return its effect if the value differs from the value it opened with |
+| `confirm_stop` | Yes → effect `cancel`; either way pop the popup |
+| `confirm_print` | Yes → effect `print` with the file path and empty the stack (ProUI `gotoMainMenu` then print); No → pop back to the file list, selection kept |
+
+**Edits** (ProUI `setOnClick`/`hmiGet`). Values are scaled integers, `round(value × 10**decimals)`, and one detent
+is one unit of the last decimal, so 0.1 mm steps never drift. The edit opens with `snap[key]` (the E counter for
+`e`), clamped to its range as ProUI's `constrain`; its range is `lo..hi`, or `start ± span` for `span` items.
+Effects carry display units: the new value, or for `relative` and `live` items the change (new − old, as a float).
+There is no cancel gesture: the knob has only a click. An edit ends by its click or by `reset`.
+
+**Guards** are checked on the click that would open the edit; refused, the edit does not open and the notice is
+set. `homed:<axis>`: `snap[axis] is None` → "Home axes first". `extrude`: `not snap["can_extrude"]` → "Hotend too
+cold" (ProUI `MSG_HOTEND_TOO_COLD`). Klipper refuses again at run time if things changed (idle timeout clearing
+homing, the hotend cooling) and that error reaches the status line (see 4), so no second check here.
+
+**Encoder rate** (`Rate`, used only by edits of `accel` items). ProUI multiplies by 5, 10 or 100 above 40, 70 or
+110 detents a second (`Configuration_adv.h` L1593-1595, `encoder.cpp` L97-108), measured from the gap between two
+detents. Here the gap is unreliable: detents batched into one `buttons_state` message share one receive time,
+and a USB stall on the phone bunches them. So `Rate` counts the detents in the last `RATE_WINDOW = 0.2` s in the
+same direction, this one included: ≥ 22 → ×100, ≥ 14 → ×10, ≥ 8 → ×5, else ×1 (ProUI's rates × 0.2 s). A change
+of direction starts the count again.
+
+**The menus** (built in `screens.py`; captions from `language_en.h`, icons from `common/dwin_set.h`; a new icon
+ID goes in `ui.py` beside the others):
+
+| Menu | Title | Items (icon) |
+|---|---|---|
+| `files` | SD Card Print | Back (13), then one `ACTION` `print` per file (14) |
+| `prepare` | Prepare | Back, Auto Home (29, `home`), Move Axis (27, submenu `move`), Disable Steppers (28, `motors_off`), Babystep Probe Z (12, value), Cooldown (33, `cooldown`) |
+| `move` | Move Axis | Back, Move X (35), Move Y (36), Move Z (37), Move Extruder (38) |
+| `tune` | Tune | Back, Speed (11), Flow (`ui.ICON_FLOW`), Hotend Temp (`ui.ICON_HOTEND_TEMP`), Bed Temp (`ui.ICON_BED_TEMP`), Fan Speed (48), Babystep Probe Z (12) |
+
+Prepare is flat: ProUI nests Auto Home in Homing and the babystep in Z Probe Wizard, but each of those submenus
+would hold one item here, a click that chooses nothing. The worksheet items are reached either way. Tune has seven
+rows, so it scrolls. The file list is `virtual_sdcard.get_file_list(check_subdirs=True)` (both engines), in its
+order (case-folded path; ProUI sorts too), read once when `files` opens; a file uploaded while it is open shows the
+next time. A row shows the path without its extension, cut at 24 characters (ProUI `MENU_CHAR_LIMIT`; no
+scrolling names). No files: Back only.
+
+**Value items:**
+
+| Item | `key` | Range | Step | Accel | Effect |
+|---|---|---|---|---|---|
+| Speed | `speed` | 10-999 % (ProUI `SPEED_EDIT_MIN/MAX`) | 1 | yes | `speed` |
+| Flow | `flow` | 10-999 % (`FLOW_EDIT_MIN/MAX`) | 1 | yes | `flow` |
+| Hotend Temp | `hotend_target` | 0 to `max_temp` − 15 (285) | 1 | yes | `hotend` |
+| Bed Temp | `bed_target` | 0 to `max_temp` − 10 (110) | 1 | yes | `bed` |
+| Fan Speed | `fan` | 0-100 % (B3: percent, not ProUI's 0-255) | 1 | yes | `fan` |
+| Babystep Probe Z | `z_offset` | start ± 1.00 mm | 0.01 | no | `babystep`, live; guard `homed:z` |
+| Move X, Y, Z | `x`, `y`, `z` | `axis_minimum` to `axis_maximum` of that axis | 0.1 | yes | `move_x` …, relative; guard `homed:<axis>` |
+| Move Extruder | `e` | start ± `max_e_dist` (100) | 0.1 | yes | `move_e`, relative; guard `extrude` |
+
+Reasons, where they are not ProUI's own values:
+
+- **Temperature tops.** ProUI's `MAX_ETEMP` is `HEATER_0_MAXTEMP − HOTEND_OVERSHOOT` (315 − 15), and the bed's
+  `BED_MAXTEMP − BED_OVERSHOOT`. Klipper's `max_temp` is Marlin's `MAXTEMP` (the shutdown limit), so the same margins
+  apply: a target at `max_temp` shuts down on its first overshoot. Read from the heater objects at ready
+  (`heaters.lookup_heater(name).max_temp`, both engines), not hard-coded.
+- **Babystep is live and never accelerated.** Live, as ProUI's `liveZOffset`: it is tuned by watching the first
+  layer, and Assumption 3's "apply on click" is about axis moves. Never accelerated: a burst read as fast would
+  move the nozzle 1 mm into a print in one detent. The range is relative to the edit's start (any offset the file
+  set, like `mixed.gcode`'s Z=10, stays inside it) and bounds one edit to 1 mm. ProUI's range is ±20 mm.
+- **Moves are relative.** The edit opens on the dashboard's position (live minus `homing_origin`) and sends the
+  change. A relative move goes exactly that far whatever the G92 or gcode offsets, which an absolute G1 in gcode
+  coordinates would not. Klipper refuses a move past the limits (`Move out of range`), which reaches the status
+  line; the edit range only keeps the number sane.
+- **E counter.** Opening Move sets it to 0.0 (ProUI sends `G92 E0` on entry; here it is a counter, no G-code). After
+  an applied E move it holds the new value. Its range is per edit because Klipper's limit (`max_extrude_only_distance`,
+  read as `extruder.max_e_dist`, both engines) is per move.
+- An item whose value is `None` (an axis not homed) shows `---`.
+
+#### 4. Actions (`actions.py`)
+
+**Scripts**, one per effect. The Move effects run inside a saved gcode state, so a print file's G90/G91, M82/M83
+and feed rate are back as they were afterwards, which a bare trailing `G90` would not do (it would also force
+absolute mode on a host that had set relative). `RESTORE_GCODE_STATE` without `MOVE=1` does not move, and keeps the
+E position continuous.
+
+| Effect | Script |
+|---|---|
+| `print` path | `SDCARD_PRINT_FILE FILENAME="<path>"` |
+| `pause`, `resume`, `cancel` | `PAUSE`, `RESUME`, `CANCEL_PRINT` (the config's macros) |
+| `home` | `G28` |
+| `motors_off` | `M84` |
+| `cooldown` | `TURN_OFF_HEATERS` (Marlin's `cooldown()` turns off heaters, not the fan) |
+| `speed` v, `flow` v | `M220 S<v>`, `M221 S<v>` |
+| `hotend` v, `bed` v | `M104 S<v>`, `M140 S<v>` |
+| `fan` v | `M106 S<round(v × 255 / 100)>`; `M107` at 0 |
+| `move_x` d (y, z, e) | `SAVE_GCODE_STATE NAME=dwin_move` / `G91` / `G1 X<d:.1f> F<feed>` / `RESTORE_GCODE_STATE NAME=dwin_move` |
+| `babystep` d | `SET_GCODE_OFFSET Z_ADJUST=<d:.2f> MOVE=1` |
+
+Feeds are ProUI's `MANUAL_FEEDRATE` (`Configuration_adv.h` L1581): X and Y 3600, Z 600, E 120 mm/min. Klipper
+caps Z at `max_z_velocity` (18 mm/s) anyway.
+
+A file path containing `"`, `\`, `;`, `#`, `*` or a character below 0x20 is refused with the notice "File name not
+supported" and nothing runs: Klipper strips `;` comments and parses parameters with `shlex` (`#` comments, `\`
+escapes), and a newline would start a second command.
+
+**Runner.** `Actions(printer, notify)`. `run(effect)` appends a job and, if no dispatch is pending, registers one
+with `reactor.register_callback`; the dispatch runs the jobs in order, one at a time, through `gcode.run_script`,
+as Klipper's own menu does (`display/menu.py` `queue_gcode`/`dispatch_gcode`). So a long `G28` never runs inside
+the encoder callback or the draw, and blocks neither. `run_script` takes the gcode mutex, so a Tune change during
+a print slots in between file lines (`virtual_sdcard` yields to it).
+
+- **Babystep merging:** a `babystep` effect whose predecessor in the queue is a `babystep` that has not started
+  adds to it. Three fast detents become one `Z_ADJUST=0.03`.
+- **Errors:** `printer.command_error` → `notify(first line of the message)` and an INFO log line with the script;
+  Klipper's refusals (`Must home axis first`, `Extrude below minimum temp`, `Move out of range`, `SD busy`) are
+  this case. Any other exception → `logging.exception` and `notify("Error, see klippy.log")`. Neither stops the
+  runner. `DwinDisplay._notify(text)` calls `ui.set_notice(text, under=self._snap["message"])`, and the next tick
+  draws it (within a second, no extra draw path).
+- `clear()` drops the jobs that have not started (see 1).
+
+#### 5. Popups
+
+Both are whole pages (their names are the page), so opening and closing one is a whole-page draw: about 1.5 KB,
+once; ProUI also redraws the screen under a popup when it closes (`hmiReturnScreen`). The dashboard stays live
+under both. Input: see 3.
+
+- **`confirm_stop`** (ProUI `dwinPopupConfirmCancel` with `MSG_STOP_PRINT`): title bar "Printing...", main area
+  (y 30 to `STATUS_Y` − 1) cleared, window `0x31E8` filled at (14, 60)-(258, 330) with a white frame, icon 78 at
+  (100, 107), "Please confirm" and "Stop Print" centered at y 210 and 240 in `0xD6BA`, buttons Confirm at (26, 280)
+  and Cancel at (146, 280).
+- **`confirm_print`** (ProUI `Preview::drawFromSD` without a thumbnail, as ProUI draws it when the file has none):
+  y 0 to `STATUS_Y` − 1 cleared (no title bar), icon `ICON_Info_0` (90) at (81, 115), the file path centered at y
+  240, buttons Print at (26, 290) and Cancel at (146, 290). Thumbnails, time and filament lines are out of scope.
+- **Buttons** (`DWINUI::drawButton`): 100 × 38, filled `ui.TITLE_BG` (Voxelab red, ProUI `colorButton`), caption
+  centered in white.
+- **Highlight** (`drawSelectHighlight`): two frame rectangles around each button, (25, y−1)-(126, y+38) and
+  (24, y−2)-(127, y+39) for the left, (145, y−1)-(246, y+38) and (144, y−2)-(247, y+39) for the right; the selected
+  side in white, the other in the background it sits on (`0x31E8` in the window; `ui.BACKGROUND` on the print
+  confirm, where ProUI paints window grey on black).
+
+New colors in `ui.py`: `CURSOR = WHITE`, `SELECTED = 0x8430` (edit background), `SPLIT_LINE = WHITE`,
+`POPUP_BG = 0x31E8`, `POPUP_TEXT = 0xD6BA`, `HIGHLIGHT = WHITE` (`dwin_defines.h` L57-67, `dwin_color.h`).
+
+**Menu geometry** (`dwinui.h` L188-205): `MLINE = 53`, row L's top `MYPOS(L) = 30 + 53 L`. Cursor box (0, top),
+16 × 52. Icon at (26, top + 15), caption at (55, top + 17), "more" icon (26) at (226, top + 15). Values right-aligned
+in 7 cells of `MENU_FONT` ending at x 250 (ProUI's `VALX` 210 plus four cells), at y top + 17, painted with
+`show_bg`. Split line: a 1-pixel filled rectangle from x 16 to 255 at y `MYPOS(L + 1)`. Row erase: box (16, top + 1),
+(`WIDTH` − 16) × 51, which keeps the cursor column and both rules.
+
+#### 6. Knob and beeper wiring
+
+- **Pin order `^PB12, ^PB15` (EN2 first).** `buttons.register_rotary_encoder(pin1, pin2, …)` reports pin1 as bit 0
+  and pin2 as bit 1, raw levels (`^` is a pull-up, not an invert), so the knob rests at 3. `FullStepRotaryEncoder`
+  calls clockwise for 3 → 1 → 0 → 2 → 3: pin2 falls first. C1 measured EN1 (`PB15`) falling first when turned
+  clockwise, so EN1 must be pin2. With `^PB15, ^PB12` every turn would run backwards. (Marlin's Aquila build has
+  `REVERSE_ENCODER_DIRECTION` on, for the same wiring.)
+- Config: `encoder_pins` (two pins, split on the comma and stripped, as Klipper's `display`), `click_pin`,
+  `encoder_steps_per_detent` (default 4; 2 and 4 are what `buttons` accepts) and `beeper_pin`, all optional:
+  without `encoder_pins` and `click_pin` the screen works as step B, status only. `buttons` is
+  `printer.load_object(config, "buttons")`. Clockwise is `direction = +1`: the next row down, the next button
+  right, the value up.
+- **Click** through `register_button_push` with `^!PB14` (C1: low while pressed). The callback beeps, then acts.
+- **Beeper:** `printer.lookup_object("pins").setup_pin("digital_out", beeper_pin)`, default `max_duration` kept (a
+  stuck-on buzzer then shuts down instead of sounding for ever; a beep is far shorter than it). A beep is
+  `set_digital(t, 1)` and `set_digital(t + BEEP_TIME, 0)` with `t = max(mcu.estimated_print_time(now) + BEEP_LEAD,
+  end of the last beep)`, `BEEP_LEAD = 0.1` (Klipper's `PIN_MIN_TIME`) and `BEEP_TIME = 0.02`. On the MCU's clock,
+  not the toolhead's: the toolhead's lookahead can be seconds ahead during a print. ProUI clicks for 10 ms; 20 ms
+  is a guess for an active buzzer, tuned on the PC.
+- **Input callbacks** (`_on_turn(eventtime, direction)`, `_on_click(eventtime)`): return at once if input is
+  ignored (see 1). Otherwise, inside `try`/`except Exception` (an exception in a reactor callback would shut klippy
+  down): call `Ui`, pass any effect to `actions.run`, then `_redraw(eventtime)`. A failure is logged, makes the next
+  draw whole, and counts toward `MAX_FAILURES` with the tick's.
+- **Limits** for the menus (`state.limits(printer, eventtime)`: heater tops, `toolhead` `axis_minimum`/`axis_maximum`,
+  `extruder.max_e_dist`) are read once, at the first tick. `state.read` gains `can_extrude` (from `extruder`'s
+  status, both engines); it is not drawn.
+
+#### Unit tests (step C)
+
+In `app/src/test/python/test_dwin_display.py`, new classes beside the existing ones; the fake reactor gets back a
+mutex that records whether it is held (B3 removed the old one).
+
+| Group | Covers |
+|---|---|
+| Menu | One row per detent, clamped at both ends, no wrap; Back is row 0 and scrolls off; selecting row 7 of 7 sets `top` 1, back to row 0 sets it 0; never accelerated however fast |
+| Navigation | Submenu click pushes, Back pops, Back from a first-level menu returns to the base page with its button kept; main buttons 0-3 and print buttons 0-2 clamp; Print opens `files` through `build`; Control and Level set "Not available yet" and change no page |
+| Print page | Pause gives `pause`, `resume` while paused; Stop opens `confirm_stop` on Cancel; counter-clockwise selects Confirm, clockwise Cancel; Confirm gives `cancel` and closes; Cancel closes with no effect |
+| Files | A file click opens `confirm_print` with its path; Print gives `print` and empties the stack; Cancel returns to `files` with the selection kept; names without extension, cut at 24; empty list is Back only |
+| Edit | Click opens on `snap[key]`; a detent changes one unit; clamps at `lo`/`hi`; click with a changed value gives the effect, unchanged gives none; a new snapshot during the edit leaves its value alone; a start outside the range is clamped; 0.1 × 3 gives exactly 0.3 |
+| Move and E | Move effects are relative (new − start); E counter is 0 on opening Move, holds the applied value, ranges start ± `max_e_dist` |
+| Babystep | Each detent gives `babystep` ±0.01 at once; never accelerated; range start ± 1.00 from a start of 7.15; click gives nothing more |
+| Guards | Unhomed axis: "Home axes first", no edit; cold hotend: "Hotend too cold", no edit; babystep needs Z homed |
+| Reset | Clears stack, edit, popup, notice; button 0 |
+| Notice | Cleared by the next input; superseded when the snapshot's message changes; shown otherwise |
+| Rate | ×1 slow; 8, 14, 22 detents in 0.2 s give ×5, ×10, ×100; detents sharing one eventtime count as fast; a change of direction restarts the count; only edits of `accel` items |
+| Scripts | Each effect's script, as the table in 4; fan 0 → `M107`, 50 → `S128`, 100 → `S255`; move script with a negative change and per-axis feed; path quoted; each refused character gives the notice and queues nothing |
+| Runner | Jobs run in order, one at a time, from a registered callback, never inside `run`; three babysteps before the dispatch make one `Z_ADJUST=0.03`; `command_error` → its first line notified; another exception → logged and "Error, see klippy.log"; the runner continues after both; `clear` drops jobs not started, not the running one |
+| Menu pages | Title; at most six rows; cursor on the selected row; value cells end at x 250; each whole page clean from clear to update, on screen, under 2000 B |
+| Menu changes | Cursor move: two cursor boxes and the update only (under 60 B); scroll: six row redraws, no clear; a Tune value changed from Mainsail redraws only its cells; editing paints the cells grey, applying paints them back; button selection redraws exactly two buttons (main and print); popup toggle redraws only the highlight |
+| Popups | `confirm_stop` and `confirm_print` at ProUI's coordinates; Cancel highlighted at first; the dashboard still updates under both and under a menu; notice on the status line, then back to the M117 text |
+| Encoder | Loads `buttons.py` from both `app/src/main/kalico/klippy/extras/` and `app/src/main/klipper/klippy/extras/` (no imports at its top); with pin1 = EN2, pin2 = EN1, C1's clockwise sequence (EN1 falls, EN2 falls, EN1 rises, EN2 rises, i.e. 3, 1, 0, 2, 3) calls clockwise once and counter-clockwise never; the reverse sequence the opposite; C1's stray EN2 blip (3, 2, 3) calls neither; with the pins the other way round, the clockwise sequence calls counter-clockwise (why the order matters) |
+| Wiring | A fake `buttons` records `register_rotary_encoder("^PB12", "^PB15", …, 4)` and `register_button_push("^!PB14", …)` from the config; no `encoder_pins` registers nothing and the screen still ticks; driving that `FullStepRotaryEncoder` through the recorded callbacks with the clockwise sequence moves the main menu selection right and flushes before the next tick |
+| Beeper | A click sets the pin high then low `BEEP_TIME` later, at least `BEEP_LEAD` ahead; rapid clicks never schedule back in time |
+| Input rules | Ignored before the handshake, after the screen stops, and in shutdown (no beep, no bytes); every flush holds the mutex; input during a tick's flush waits for it; an exception in input is logged, makes the next draw whole and counts toward `MAX_FAILURES` |
+| Print start and end | A print starting with Prepare > Move in an edit: print page, empty stack, queued jobs dropped; a print ending with Tune or `confirm_stop` open: main page; pausing keeps Tune open |
+| Runner notice | A failed script's message is on the status line after the next tick |
+
+#### Commit split
+
+1. **`menu.py` and its tests.** `Item`, `Menu`, `Popup`, `Ui`, `Rate`; test groups Menu to Rate. Nothing else
+   imports it yet. Fork-only, so a plain-sentence message.
+2. **Screens.** `screens.py`: `base_page`, `page_for(ui)`, `view`, the four menus and two popups, rows, cursor and
+   button diffs; `ui.py` colors and helpers (menu line, cursor, button, highlight); `state.read` gains
+   `can_extrude`, `state.limits` is new. `__init__` follows the new signatures with a `Ui` that never gets input,
+   so the screen still behaves as step B. Test groups Menu pages, Menu changes, Popups, and the existing Pages
+   and Timer tests moved to views.
+3. **Wiring.** `actions.py`; `__init__`: config options, knob and click registration, beeper, mutex and
+   `_redraw`, reset on page change, input rules, `_notify`. `addons_version` bump. Test groups Scripts, Runner,
+   Encoder, Wiring, Beeper, Input rules, Print start and end, Runner notice. Then the PC walk-through (step C).
+
+Each commit runs `python3 -m unittest discover -s app/src/test/python` clean. After each, set the worksheet status
+of the items it finished (see "Scope worksheet").
+
 ## Steps
 
 Each step is one commit with its tests, and its result goes in this file. Each APK build bumps
@@ -136,9 +454,13 @@ menu (static, no state).
 - C1 first, on the printer: pull-ups, click polarity, steps per detent, active or passive buzzer. Record them.
 - With the knob's callbacks, `Link.flush` gets its second caller: put a `reactor.mutex()` around it then
   (it was in from step B to B3, ahead of any second caller).
-- Unit tests: menu navigation (cursor, scroll, edit, apply, back) with fake input; action → gcode string.
+- Design, unit tests and commit split: "Menu model" under "Code changes".
 - PC: Ken walks every menu item; a print started from the screen; pause, resume, stop with confirm; babystep
-  shown on the dashboard and in `gcode_move`.
+  shown on the dashboard and in `gcode_move`. Also settle on the printer: clockwise moves the selection down and
+  right and raises values (pin order); a babystep up raises the nozzle and moves the Z offset field the way
+  Marlin's did (open since B2); the click beep is audible at `BEEP_TIME`; a scroll in Tune doesn't feel slow;
+  a fast spin on a temperature reaches ×10 and ×100, and the bunching on the phone doesn't trigger them at a
+  normal turn (the GATE repeats this on the phone).
 
 **GATE: a real print from the phone with the screen active** (Opus). A print of an hour or more started from
 the knob, with Tune used during it. Pass: the print completes, and `srtt`, `bytes_retransmit` and `bytes_invalid`
