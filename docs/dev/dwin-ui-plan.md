@@ -402,9 +402,45 @@ PC test results (Ken and Claude Sonnet 5.5, 2026-12-06):
   (0, 0, 0) in X/Y/Z. The commanded position can run ahead of the nozzle by the queued move for that reading;
   a true (0, 0, 0) shows the same either way. One unit test: a zero reading gives the same X/Y/Z as the real
   one. Unit tests: 87 in `test_dwin_display.py`; whole directory 305, OK, 8 skipped.
-- Not done yet: steps 2 (Print Time through a print) and 3 (`M112` during a dwell). The PC kit is in the
-  session scratchpad (`pc/gcode.py` sends G-code to Klippy; `pc/pcrun/gcodes/mixed.gcode` is a 6.5 min test
-  print).
+- Only Z's flash was seen on the screen (Ken, first run, without the fix); X and Y were not noticed. Both are
+  built by the same line, so X and Y drew 0 in the same update, but that is from the code and the sampler, not
+  from the screen. The reading lasts 0.25 s against the 1 s tick.
+- With the fix (Klippy restarted on `42a5c5b`'s `state.py`): after 40 s idle, `Z_ADJUST=0.05 MOVE=1` showed Z
+  9.95 for a moment, no zeros, then 10.00 and Z offset -2.80; `Z_ADJUST=-0.05 MOVE=1` showed no flash, Z 10.00,
+  offset -2.85. Sampler, same run: `live_position` still reads (0, 0, 0) for one 0.25 s reading at +0.25 s, so
+  Klippy's reading is unchanged; only the screen is covered.
+  | t after send | live Z | toolhead Z | homing_origin Z |
+  |---|---|---|---|
+  | -1.00 s | 10.000 | 10.000 | 0.00 |
+  | +0.00 s | 10.000 | 10.050 | 0.05 |
+  | +0.25 s | (0, 0, 0) | 10.050 | 0.05 |
+  | +0.50 s | 10.050 | 10.050 | 0.05 |
+  The 9.95: the origin moves at once and `live_position` follows the nozzle later, so live minus origin is
+  10.00 - 0.05 until the nozzle arrives. Not fixed (`open-issues.md`).
+- Step 2, `mixed.gcode` (3 layers of the chainring file and two 90 s dwells), run twice:
+  - Run 1 was paused by `PAUSE` at `total_duration` 111 s, `print_duration` 79 s, file position 44952. Print Time
+    read 00:00 for the first minute and counted from the print start through homing and the purge, not from
+    the first extrusion. 00:10 at `total_duration` 655 s, 00:11 a minute later: it counts paused time. Middle
+    button read Resume, selection highlight on Tune (left, the start position). After 11 min paused `RESUME`
+    failed: `print_stats` state `error`, message `Must home axis first: 92.607 91.752 10.200 [59.308]`,
+    `toolhead.homed_axes` empty, `idle_timeout` state `Idle`. The config has no `[idle_timeout]` section, so
+    Klipper's 600 s default turned the motors off and cleared homing. The screen went to the main menu.
+  - Run 2, no pause: print page with `mixed.gcode`, Print Time counting from the start, Z offset field 7.15
+    (the file's `SET_GCODE_OFFSET Z=10`), bar and percent advancing, no zero flashes on X, Y or Z (Ken: all
+    correct). `total_duration` 20 s with `print_duration` 0 at the first poll, 40 s with 11 s once extruding.
+  - **Not tested:** the middle button back to Pause after a resume, and Print Time after a resume. Both need a
+    pause shorter than 600 s.
+- Step 3: `M112` at `total_duration` 241 s, file position 70678, inside the first dwell. Klippy: `webhooks`
+  state `shutdown`, `print_stats` state `paused`. Log: `dwin_display: main: 718 bytes, built in 0 ms, sent in
+  40 ms` after the shutdown line. Screen (Ken): main menu with `Shut down - FIRMWARE_RESTART`, off the print
+  page. This confirms the line in B3's list that said **Not confirmed on the printer**, for an `M112` during a
+  dwell; an `M112` mid-move was not tried.
+- `FIRMWARE_RESTART` after that: `webhooks` `startup` at 1 s and `ready` at 2 s; log `handshake ok` then `main:
+  675 bytes, built in 0 ms, sent in 39 ms`. Screen (Ken): main menu, status line clear, `- ? -` for X/Y/Z (homing
+  lost), Z offset -2.85, real temperatures. No `Traceback`, `Timer too close` or `Lost communication` in the
+  log.
+- The PC kit is in the session scratchpad (`pc/gcode.py` sends G-code to Klippy; `pc/pcrun/gcodes/mixed.gcode`
+  is a 6.5 min test print).
 
 ## Later (Ken, 2026-12-06)
 
