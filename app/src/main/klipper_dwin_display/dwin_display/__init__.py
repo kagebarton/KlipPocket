@@ -6,7 +6,7 @@
 import logging
 import time
 
-from . import screens, state
+from . import menu, screens, state
 from .link import Link
 from .screen import TAIL, Screen
 
@@ -32,12 +32,23 @@ class DwinDisplay:
         baud = config.getint("baud", 115200, minval=9600)
         self.link = Link(self.printer, mcu, baud)
         self._greeted = False
-        # What the screen shows: the page, and the snapshot its fields came
-        # from. No page means the next tick draws everything.
+        # What the screen shows: the page, the view its fields came from and
+        # the snapshot behind that. No page means the next tick draws
+        # everything.
         self._page = None
+        self._view = None
         self._snap = None
+        # Read at the first tick; the menus clamp to them.
+        self._limits = None
+        self._ui = menu.Ui(self._build_menu)
         self._failures = 0
         self.printer.register_event_handler("klippy:ready", self._on_ready)
+
+    def _build_menu(self, name):
+        sdcard = self.printer.lookup_object("virtual_sdcard")
+        return screens.build_menu(
+            name, self._limits, lambda: sdcard.get_file_list(check_subdirs=True)
+        )
 
     def _on_ready(self):
         self.reactor.register_timer(
@@ -84,12 +95,18 @@ class DwinDisplay:
         """
         t0 = time.monotonic()
         snap = state.read(self.printer, eventtime)
-        page = screens.page_for(snap)
+        if self._limits is None:
+            self._limits = state.limits(self.printer, eventtime)
+        base = screens.base_page(snap)
+        if base != self._ui.base:
+            self._ui.reset(base)
+        page = screens.page_for(self._ui)
+        view = screens.view(page, snap, self._ui)
         whole = page != self._page
         if whole:
-            self._draw_whole(screen, page, snap)
+            self._draw_whole(screen, page, view)
         else:
-            screens.changes(screen, page, snap, self._snap)
+            screens.changes(screen, page, view, self._view)
             if screen.pending:
                 screen.update()
         data = screen.take()
@@ -105,20 +122,20 @@ class DwinDisplay:
             )
             if not ok:
                 if not whole:
-                    self._draw_whole(screen, page, snap)
+                    self._draw_whole(screen, page, view)
                     data = screen.take()
                 if not self.link.flush(TAIL + data):
                     logging.error("dwin_display: %s still incomplete after a redraw", page)
                     self._page = None
                     return
-        self._page, self._snap = page, snap
+        self._page, self._view, self._snap = page, view, snap
 
     @staticmethod
-    def _draw_whole(screen, page, snap):
+    def _draw_whole(screen, page, view):
         # Portrait goes with every whole page, not just the first: if the
         # first one is lost, a later one still sets it.
         screen.set_portrait()
-        screens.draw_page(screen, page, snap)
+        screens.draw_page(screen, page, view)
 
 
 def load_config(config):

@@ -105,20 +105,46 @@ class FakeObject:
         return self.status
 
 
+class FakeExtruder(FakeObject):
+    max_e_dist = 100.0
+
+
+class FakeHeaters:
+    """lookup_heater with the max_temp of the Aquila's config."""
+
+    MAX_TEMP = {'extruder': 300.0, 'heater_bed': 120.0}
+
+    def lookup_heater(self, name):
+        return mock.Mock(max_temp=self.MAX_TEMP[name])
+
+
+class FakeSdcard:
+    def __init__(self, paths=('benchy.gcode', 'dir/cube.gcode')):
+        self.paths = paths
+
+    def get_file_list(self, check_subdirs=False):
+        assert check_subdirs
+        return [(path, 1000) for path in self.paths]
+
+
 def idle_objects():
     return {
         'print_stats': FakeObject(
             state='standby', filename='', print_duration=0.0, total_duration=0.0),
         'display_status': FakeObject(progress=0.0, message=None),
-        'extruder': FakeObject(temperature=24.6, target=0.0),
+        'extruder': FakeExtruder(temperature=24.6, target=0.0, can_extrude=False),
         'heater_bed': FakeObject(temperature=23.2, target=0.0),
         'fan': FakeObject(speed=0.0),
         'gcode_move': FakeObject(
             speed_factor=1.0, extrude_factor=1.0,
             homing_origin=(0.0, 0.0, 0.0, 0.0)),
-        'toolhead': FakeObject(homed_axes='', position=(0.0, 0.0, 0.0, 0.0)),
+        'toolhead': FakeObject(
+            homed_axes='', position=(0.0, 0.0, 0.0, 0.0),
+            axis_minimum=(0.0, 0.0, -2.0, 0.0), axis_maximum=(220.0, 220.0, 250.0, 0.0)),
         'motion_report': FakeObject(live_position=(0.0, 0.0, 0.0, 0.0)),
         'probe': FakeProbe(2.85),
+        'heaters': FakeHeaters(),
+        'virtual_sdcard': FakeSdcard(),
     }
 
 
@@ -135,6 +161,16 @@ def print_snapshot(**changes):
                   elapsed_min=5, remaining_min=45)
     values.update(changes)
     return idle_snapshot(**values)
+
+
+def make_view(page, snap, button=0, model=None):
+    """The view of `page` as the UI shows it: base page with `button`
+    selected, or whatever `model` has open."""
+    if model is None:
+        model = menu.Ui(fake_build())
+        model.reset(page)
+        model.button = button
+    return screens.view(page, snap, model)
 
 
 def strings(data):
@@ -442,7 +478,7 @@ class ReplyTests(unittest.TestCase):
 class MainMenuTests(unittest.TestCase):
     def draw(self, selected=0):
         s = screen.Screen()
-        screens.draw_page(s, screens.MAIN, idle_snapshot(), selected)
+        screens.draw_page(s, screens.MAIN, make_view(screens.MAIN, idle_snapshot(), selected))
         return s.take()
 
     def test_is_a_clean_stream_from_clear_to_update(self):
@@ -624,18 +660,18 @@ class StateTests(unittest.TestCase):
 class PageTests(unittest.TestCase):
     def draw(self, page, snap, selected=0):
         s = screen.Screen()
-        screens.draw_page(s, page, snap, selected)
+        screens.draw_page(s, page, make_view(page, snap, selected))
         return s.take()
 
     def changes(self, page, snap, prev):
         s = screen.Screen()
-        screens.changes(s, page, snap, prev)
+        screens.changes(s, page, make_view(page, snap), make_view(page, prev))
         return s.take()
 
     def test_a_print_selects_the_print_page_until_it_ends(self):
-        self.assertEqual(screens.page_for(idle_snapshot()), screens.MAIN)
-        self.assertEqual(screens.page_for(print_snapshot()), screens.PRINT)
-        self.assertEqual(screens.page_for(print_snapshot(paused=True)), screens.PRINT)
+        self.assertEqual(screens.base_page(idle_snapshot()), screens.MAIN)
+        self.assertEqual(screens.base_page(print_snapshot()), screens.PRINT)
+        self.assertEqual(screens.base_page(print_snapshot(paused=True)), screens.PRINT)
 
     def test_main_menu_shows_the_dashboard_values(self):
         snap = idle_snapshot(hotend=210, hotend_target=215, bed=60, bed_target=60,
@@ -1544,3 +1580,468 @@ class RateInEditsTests(UiTestCase):
         self.click()
         self.ui.turn(1, 5.0)
         self.assertEqual(self.ui.editing.value, 101)
+
+
+def rects(data):
+    """The rectangle frames of a stream as (mode, color, x1, y1, x2, y2)."""
+    out = []
+    for f in split_frames(data):
+        if f[1] == 0x05:
+            out.append((f[2], int.from_bytes(f[3:5], 'big')) + tuple(
+                int.from_bytes(f[i:i + 2], 'big') for i in (5, 7, 9, 11)))
+    return out
+
+
+def string_frames(data):
+    """The string frames of a stream as (x, y, text, color, background, show_bg)."""
+    out = []
+    for f in split_frames(data):
+        if f[1] == 0x11:
+            out.append((int.from_bytes(f[7:9], 'big'), int.from_bytes(f[9:11], 'big'),
+                        f[11:].decode(), int.from_bytes(f[3:5], 'big'),
+                        int.from_bytes(f[5:7], 'big'), bool(f[2] & 0x40)))
+    return out
+
+
+def real_build(paths=('benchy.gcode', 'dir/cube.gcode')):
+    """A `build` for Ui made by screens.build_menu, on the fake printer's limits."""
+    printer = FakePrinter()
+    printer.objects.update(idle_objects())
+    limits = state.limits(printer, 0.0)
+    sdcard = FakeSdcard(paths)
+    return lambda name: screens.build_menu(
+        name, limits, lambda: sdcard.get_file_list(check_subdirs=True))
+
+
+def open_page(name, paths=('benchy.gcode', 'dir/cube.gcode'), snap=None):
+    """A Ui with page `name` open, reached the way the knob reaches it."""
+    model = menu.Ui(real_build(paths))
+    snap = snap or ui_snapshot()
+    if name in ('confirm_stop', 'tune'):
+        model.reset(menu.PRINT)
+        if name == 'confirm_stop':
+            model.turn(1, 0.0)
+            model.turn(1, 1.0)
+        model.click(snap)
+    elif name == 'files':
+        model.click(snap)
+    elif name == 'confirm_print':
+        model.click(snap)
+        model.turn(1, 0.0)
+        model.click(snap)
+    else:
+        model.turn(1, 0.0)
+        model.click(snap)
+        if name == 'move':
+            model.turn(1, 1.0)
+            model.turn(1, 2.0)
+            model.click(snap)
+    assert screens.page_for(model) == name, (name, screens.page_for(model))
+    return model
+
+
+def draw_view(page, view):
+    s = screen.Screen()
+    screens.draw_page(s, page, view)
+    return s.take()
+
+
+def change_view(page, view, prev):
+    s = screen.Screen()
+    screens.changes(s, page, view, prev)
+    return s.take()
+
+
+class StateLimitsTests(unittest.TestCase):
+    def test_can_extrude_is_read_from_the_extruder(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        self.assertFalse(state.read(printer, 0.0)['can_extrude'])
+        printer.objects['extruder'].status['can_extrude'] = True
+        self.assertTrue(state.read(printer, 0.0)['can_extrude'])
+
+    def test_limits(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        self.assertEqual(state.limits(printer, 0.0), {
+            'hotend': 285, 'bed': 110, 'max_e': 100.0,
+            'x': (0.0, 220.0), 'y': (0.0, 220.0), 'z': (-2.0, 250.0)})
+
+
+class BuildMenuTests(unittest.TestCase):
+    def test_every_menu_starts_with_back(self):
+        build = real_build()
+        for name in ('files', 'prepare', 'move', 'tune'):
+            self.assertEqual(build(name).items[0].kind, menu.BACK, name)
+
+    def test_the_menus_of_the_plan(self):
+        build = real_build()
+        names = {name: [i.caption for i in build(name).items]
+                 for name in ('prepare', 'move', 'tune')}
+        self.assertEqual(names['prepare'], [
+            'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Babystep Probe Z', 'Cooldown'])
+        self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Move Extruder'])
+        self.assertEqual(names['tune'], [
+            'Back', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'Babystep Probe Z'])
+        self.assertEqual(build('files').title, 'SD Card Print')
+
+    def test_value_ranges(self):
+        items = {i.caption: i for i in real_build()('tune').items[1:]}
+        self.assertEqual((items['Speed'].lo, items['Speed'].hi), (10, 999))
+        self.assertEqual((items['Flow'].lo, items['Flow'].hi), (10, 999))
+        self.assertEqual((items['Hotend Temp'].lo, items['Hotend Temp'].hi), (0, 285))
+        self.assertEqual((items['Bed Temp'].lo, items['Bed Temp'].hi), (0, 110))
+        self.assertEqual((items['Fan Speed'].lo, items['Fan Speed'].hi), (0, 100))
+        babystep = items['Babystep Probe Z']
+        self.assertEqual((babystep.span, babystep.decimals, babystep.live, babystep.accel),
+                         (1.0, 2, True, False))
+        move = {i.caption: i for i in real_build()('move').items[1:]}
+        self.assertEqual((move['Move Z'].lo, move['Move Z'].hi), (-2.0, 250.0))
+        self.assertEqual(move['Move Extruder'].span, 100.0)
+        self.assertTrue(all(i.relative and i.accel for i in move.values()))
+
+    def test_files_are_shown_without_extension_cut_at_24(self):
+        build = real_build(('benchy.gcode', 'dir/cube.gcode', 'x' * 40 + '.gcode'))
+        items = build('files').items
+        self.assertEqual([i.caption for i in items[1:]], ['benchy', 'dir/cube', 'x' * 24])
+        self.assertEqual(items[2].arg, 'dir/cube.gcode')
+
+    def test_no_files_is_back_only(self):
+        self.assertEqual(len(real_build(())('files').items), 1)
+
+    def test_file_list_is_read_when_the_menu_opens(self):
+        sdcard = FakeSdcard(('a.gcode',))
+        build = lambda name: screens.build_menu(
+            name, {}, lambda: sdcard.get_file_list(check_subdirs=True))
+        first = build('files')
+        sdcard.paths = ('a.gcode', 'b.gcode')
+        self.assertEqual((len(first.items), len(build('files').items)), (2, 3))
+
+
+class MenuPageTests(unittest.TestCase):
+    PAGES = ('files', 'prepare', 'move', 'tune', 'confirm_stop', 'confirm_print')
+
+    def draw(self, name, **snap):
+        model = open_page(name)
+        return draw_view(name, make_view(name, ui_snapshot(**snap), model=model))
+
+    def test_title_bar_names_the_menu(self):
+        for name, title in (('files', 'SD Card Print'), ('prepare', 'Prepare'),
+                            ('move', 'Move Axis'), ('tune', 'Tune'),
+                            ('confirm_stop', 'Printing...')):
+            self.assertEqual(string_frames(self.draw(name))[0][2], title)
+
+    def test_at_most_six_rows(self):
+        model = open_page('tune')
+        view = make_view('tune', ui_snapshot(), model=model)
+        self.assertEqual(len(view['rows']), menu.ROWS)
+        self.assertEqual(len(real_build()('tune').items), 7)
+
+    def test_the_cursor_is_on_the_selected_row(self):
+        model = open_page('prepare')
+        model.turn(1, 5.0)
+        model.turn(1, 6.0)
+        data = draw_view('prepare', make_view('prepare', ui_snapshot(), model=model))
+        self.assertIn((1, ui.CURSOR, 0, ui.row_y(2), 15, ui.row_y(2) + 51), rects(data))
+        self.assertEqual(sum(r[1] == ui.CURSOR and r[4] == 15 for r in rects(data)), 1)
+
+    def test_a_row_has_its_icon_caption_and_rule(self):
+        data = self.draw('prepare')
+        top = ui.row_y(1)
+        self.assertIn((26, top + 15, ui.ICON_HOMING), icons(data))
+        self.assertIn((55, top + 17), [(x, y) for x, y, *_ in string_frames(data)])
+        rules = [r for r in rects(data) if r[1] == ui.SPLIT_LINE and r[3] == r[5]]
+        self.assertEqual([(r[2], r[4], r[3]) for r in rules],
+                         [(16, 255, ui.row_y(row + 1)) for row in range(6)])
+
+    def test_submenus_have_the_more_icon(self):
+        data = self.draw('prepare')
+        self.assertEqual([i for i in icons(data) if i[2] == ui.ICON_MORE],
+                         [(226, ui.row_y(2) + 15, ui.ICON_MORE)])
+
+    def test_value_cells_end_at_x_250(self):
+        data = self.draw('tune', speed=120)
+        cells = [s for s in string_frames(data) if s[1] == ui.row_y(1) + 17 and s[5]]
+        self.assertEqual(len(cells), 1)
+        x, _, text = cells[0][:3]
+        self.assertEqual((x + 8 * len(text), text), (250, '    120'))
+
+    def test_values_come_from_the_snapshot_and_unhomed_axes_show_dashes(self):
+        data = self.draw('move', x=None, y=12.5)
+        cells = {s[1]: s[2] for s in string_frames(data) if s[0] == 194}
+        self.assertEqual(cells[ui.row_y(1) + 17], '    ---')
+        self.assertEqual(cells[ui.row_y(2) + 17], '   12.5')
+
+    def test_every_whole_page_is_clean_on_the_screen_and_small(self):
+        for name in self.PAGES:
+            data = self.draw(name)
+            frames = split_frames(data)
+            self.assertEqual(frames[0], bytes.fromhex('aa010841'), name)
+            self.assertEqual(frames[-1], bytes.fromhex('aa3d'), name)
+            self.assertLess(len(data), 2000, name)
+            for f in frames:
+                if f[1] == 0x11:
+                    x = int.from_bytes(f[7:9], 'big')
+                    self.assertLessEqual(x + 8 * len(f[11:]), screen.WIDTH + 2, (name, f))
+                elif f[1] == 0x05:
+                    self.assertLessEqual(int.from_bytes(f[9:11], 'big'), screen.WIDTH)
+                    self.assertLessEqual(int.from_bytes(f[11:13], 'big'), screen.HEIGHT - 1)
+
+    def test_no_menu_covers_the_status_line_or_the_dashboard(self):
+        for name in self.PAGES:
+            for r in rects(self.draw(name)):
+                if r[1] in (ui.SPLIT_LINE, ui.POPUP_BG, ui.CURSOR, ui.SELECTED):
+                    self.assertLess(r[5], ui.STATUS_Y, (name, r))
+
+
+class MenuChangesTests(unittest.TestCase):
+    def views(self, name, act, snap=None, snap2=None):
+        """The view of page `name`, then after `act(model)`; and the changes."""
+        model = open_page(name)
+        before = make_view(name, snap or ui_snapshot(), model=model)
+        act(model)
+        after = make_view(name, snap2 or snap or ui_snapshot(), model=model)
+        return before, after
+
+    def test_a_cursor_move_draws_two_cursor_boxes_and_the_update(self):
+        before, after = self.views('prepare', lambda m: m.turn(1, 5.0))
+        data = change_view('prepare', after, before)
+        self.assertEqual([(r[1], r[3]) for r in rects(data)],
+                         [(ui.BACKGROUND, ui.row_y(0)), (ui.CURSOR, ui.row_y(1))])
+        self.assertLess(len(data) + 6, 60)
+
+    def test_a_scroll_redraws_the_six_rows_without_a_clear(self):
+        model = open_page('tune')
+        for i in range(5):
+            model.turn(1, 5.0 + i)
+        before = make_view('tune', ui_snapshot(), model=model)
+        model.turn(1, 20.0)
+        after = make_view('tune', ui_snapshot(), model=model)
+        self.assertEqual(model.top.top, 1)
+        data = change_view('tune', after, before)
+        self.assertNotIn(0x01, [f[1] for f in split_frames(data)])
+        erased = [r for r in rects(data) if r[2] == 16 and r[1] == ui.BACKGROUND]
+        self.assertEqual([r[3] for r in erased], [ui.row_y(row) + 1 for row in range(6)])
+        self.assertTrue(all(r[4] == screen.WIDTH - 1 and r[5] - r[3] == 50 for r in erased))
+        # The cursor stays on the sixth row, so it is not drawn again.
+        self.assertFalse([r for r in rects(data) if r[2] == 0])
+
+    def test_a_value_changed_from_mainsail_redraws_only_its_cells(self):
+        before, after = self.views(
+            'tune', lambda m: None, ui_snapshot(speed=100), ui_snapshot(speed=110))
+        data = change_view('tune', after, before)
+        # Its cells in the menu, and the dashboard's own speed field.
+        self.assertEqual(
+            sorted((s[0], s[1], s[2]) for s in string_frames(data)),
+            [(116 + 2 * 10, 384, '110'), (194, ui.row_y(1) + 17, '    110')])
+        self.assertEqual(rects(data), [])
+
+    def test_editing_paints_the_cells_grey_and_applying_paints_them_back(self):
+        model = open_page('tune')
+        model.turn(1, 5.0)
+        base = make_view('tune', ui_snapshot(speed=100), model=model)
+        model.click(ui_snapshot(speed=100))
+        editing = make_view('tune', ui_snapshot(speed=100), model=model)
+        grey = string_frames(change_view('tune', editing, base))
+        self.assertEqual([(s[0], s[2], s[4]) for s in grey], [(194, '    100', ui.SELECTED)])
+        model.turn(1, 6.0)
+        moved = make_view('tune', ui_snapshot(speed=100), model=model)
+        self.assertEqual(
+            [(s[2], s[4]) for s in string_frames(change_view('tune', moved, editing))],
+            [('    101', ui.SELECTED)])
+        model.click(ui_snapshot(speed=100))
+        applied = make_view('tune', ui_snapshot(speed=101), model=model)
+        back = string_frames(change_view('tune', applied, moved))
+        self.assertEqual([(s[0], s[2], s[4]) for s in back if s[0] == 194],
+                         [(194, '    101', ui.BACKGROUND)])
+
+    def test_a_tick_during_an_edit_redraws_only_what_changed(self):
+        model = open_page('tune')
+        model.turn(1, 5.0)
+        model.click(ui_snapshot(speed=100))
+        model.turn(1, 6.0)
+        before = make_view('tune', ui_snapshot(speed=100, hotend=20), model=model)
+        after = make_view('tune', ui_snapshot(speed=100, hotend=21), model=model)
+        self.assertEqual([s[2] for s in string_frames(change_view('tune', after, before))], ['21'.rjust(3)])
+
+    def test_button_selection_redraws_exactly_two_buttons(self):
+        for page, buttons in (('main', 4), ('print', 3)):
+            model = menu.Ui(real_build())
+            model.reset(page)
+            snap = idle_snapshot() if page == 'main' else print_snapshot()
+            before = make_view(page, snap, model=model)
+            model.turn(1, 0.0)
+            after = make_view(page, snap, model=model)
+            data = change_view(page, after, before)
+            self.assertEqual(len([i for i in icons(data)]), 2, page)
+            self.assertEqual(sum(1 for r in rects(data) if r[0] == 0), 1, page)
+
+    def test_a_popup_toggle_redraws_only_the_highlight(self):
+        before, after = self.views('confirm_stop', lambda m: m.turn(-1, 5.0))
+        data = change_view('confirm_stop', after, before)
+        self.assertEqual(len(rects(data)), 4)
+        self.assertEqual(len(split_frames(data)), 4)
+
+
+class PopupTests(unittest.TestCase):
+    def draw(self, name, **snap):
+        model = open_page(name)
+        return draw_view(name, make_view(name, ui_snapshot(**snap), model=model))
+
+    def test_confirm_stop_is_at_prouis_coordinates(self):
+        data = self.draw('confirm_stop')
+        self.assertIn((1, ui.POPUP_BG, 14, 60, 258, 330), rects(data))
+        self.assertIn((0, ui.WHITE, 14, 60, 258, 330), rects(data))
+        self.assertIn((100, 107, ui.ICON_BLTOUCH), icons(data))
+        text = {s[2]: s for s in string_frames(data)}
+        self.assertEqual((text['Please confirm'][1], text['Stop Print'][1]), (210, 240))
+        self.assertEqual({text['Please confirm'][3], text['Stop Print'][3]}, {ui.POPUP_TEXT})
+        self.assertEqual(text['Stop Print'][0], (272 - 10 * 8) // 2 - 1)
+        for x, caption in ((26, 'Confirm'), (146, 'Cancel')):
+            self.assertIn((1, ui.TITLE_BG, x, 280, x + 99, 317), rects(data))
+            self.assertEqual((text[caption][1], text[caption][3]), (280 + 11, ui.WHITE))
+
+    def test_confirm_print_is_at_prouis_coordinates(self):
+        data = self.draw('confirm_print')
+        self.assertIn((81, 115, ui.ICON_INFO), icons(data))
+        path = [s for s in string_frames(data) if s[1] == 240]
+        self.assertEqual([(s[2], s[0]) for s in path], [('benchy.gcode', (272 - 12 * 8) // 2 - 1)])
+        for x in (26, 146):
+            self.assertIn((1, ui.TITLE_BG, x, 290, x + 99, 327), rects(data))
+        self.assertEqual({s[2] for s in string_frames(data) if s[1] == 290 + 11}, {'Print', 'Cancel'})
+
+    def highlight(self, data, y, background):
+        """(left color, right color) of the highlight frames around the buttons."""
+        frames = [r for r in rects(data) if r[0] == 0 and r[3] in (y - 1, y - 2)]
+        colors = {}
+        for r in frames:
+            colors.setdefault('left' if r[2] < 100 else 'right', set()).add(r[1])
+        return colors
+
+    def test_cancel_is_highlighted_at_first(self):
+        for name, y, background in (('confirm_stop', 280, ui.POPUP_BG),
+                                    ('confirm_print', 290, ui.BACKGROUND)):
+            colors = self.highlight(self.draw(name), y, background)
+            self.assertEqual(colors, {'left': {background}, 'right': {ui.HIGHLIGHT}}, name)
+
+    def test_the_highlight_frames_are_prouis(self):
+        data = self.draw('confirm_stop')
+        self.assertEqual(
+            [r for r in rects(data) if r[0] == 0 and r[1] == ui.HIGHLIGHT],
+            [(0, ui.WHITE, 14, 60, 258, 330), (0, ui.WHITE, 145, 279, 246, 318),
+             (0, ui.WHITE, 144, 278, 247, 319)])
+
+    def test_confirm_selected_lights_the_left_button(self):
+        model = open_page('confirm_stop')
+        model.turn(-1, 5.0)
+        colors = self.highlight(
+            draw_view('confirm_stop', make_view('confirm_stop', ui_snapshot(), model=model)),
+            280, ui.POPUP_BG)
+        self.assertEqual(colors, {'left': {ui.HIGHLIGHT}, 'right': {ui.POPUP_BG}})
+
+    def test_another_files_confirm_replaces_the_path(self):
+        model = open_page('confirm_print')
+        before = make_view('confirm_print', ui_snapshot(), model=model)
+        model.click(ui_snapshot())
+        model.turn(1, 5.0)
+        model.click(ui_snapshot())
+        after = make_view('confirm_print', ui_snapshot(), model=model)
+        data = change_view('confirm_print', after, before)
+        self.assertEqual([s[2] for s in string_frames(data)], ['dir/cube.gcode'])
+        self.assertEqual([r[1] for r in rects(data) if r[0] == 1], [ui.BACKGROUND])
+
+    def test_the_dashboard_still_updates_under_popups_and_menus(self):
+        for name in ('confirm_stop', 'confirm_print', 'tune', 'prepare', 'files'):
+            model = open_page(name)
+            before = make_view(name, ui_snapshot(hotend=20), model=model)
+            after = make_view(name, ui_snapshot(hotend=21), model=model)
+            data = change_view(name, after, before)
+            self.assertEqual([s[2] for s in string_frames(data)], [' 21'], name)
+
+    def test_a_notice_is_on_the_status_line_then_the_message_returns(self):
+        model = open_page('prepare')
+        snap = ui_snapshot(message='M117 text')
+        before = make_view('prepare', snap, model=model)
+        model.set_notice('Home axes first', under='M117 text')
+        shown = make_view('prepare', snap, model=model)
+        data = change_view('prepare', shown, before)
+        self.assertEqual([s[2] for s in string_frames(data)], ['Home axes first'])
+        model.turn(1, 5.0)
+        back = make_view('prepare', snap, model=model)
+        data = change_view('prepare', back, shown)
+        self.assertIn('M117 text', [s[2] for s in string_frames(data)])
+
+
+class TickMenuTests(unittest.TestCase):
+    """The timer draws whatever the menu model holds."""
+
+    def setUp(self):
+        self.printer = FakePrinter()
+        self.mcu = FakeMcu(self.printer.reactor)
+        self.printer.objects['mcu'] = self.mcu
+        self.printer.objects.update(idle_objects())
+
+        class Config:
+            def get_printer(inner):
+                return self.printer
+
+            def get(inner, name, default):
+                return default
+
+            def getint(inner, name, default, minval=None):
+                return default
+
+        self.display = dwin_display.load_config(Config())
+        self.mcu.configure()
+        self.printer.handlers['klippy:ready']()
+        self.callback, waketime = self.printer.reactor.timers[0]
+        self.now = waketime
+        self.printer.reactor.on_pause = lambda: self.mcu.receive(
+            bytes.fromhex('aa004f4b') + TAIL)
+        self.tick()
+
+    def tick(self):
+        self.now += dwin_display.TICK
+        self.printer.reactor.now = self.now
+        self.callback(self.now)
+
+    def test_limits_are_read_at_the_first_tick(self):
+        self.assertEqual(self.display._limits['hotend'], 285)
+
+    def test_an_open_menu_is_drawn_at_the_next_tick(self):
+        self.display._ui.click(self.display._snap)
+        self.tick()
+        self.assertEqual(self.display._page, 'files')
+        self.assertEqual(self.display._view['rows'][0][1], 'Back')
+
+    def test_the_cursor_moves_with_a_tick(self):
+        self.display._ui.click(self.display._snap)
+        self.tick()
+        before = len(self.mcu.screen_bytes)
+        self.display._ui.turn(1, 0.0)
+        self.tick()
+        self.assertLess(len(self.mcu.screen_bytes) - before, 60)
+
+    def test_a_print_starting_or_ending_resets_the_ui(self):
+        self.display._ui.click(self.display._snap)
+        self.tick()
+        self.printer.objects['print_stats'].status.update(state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIsNone(self.display._ui.top)
+        self.display._ui.click(self.display._snap)
+        self.assertEqual(self.display._ui.top.name, 'tune')
+        self.tick()
+        self.printer.objects['print_stats'].status.update(state='complete')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_pausing_keeps_tune_open(self):
+        self.printer.objects['print_stats'].status.update(state='printing')
+        self.tick()
+        self.display._ui.click(self.display._snap)
+        self.tick()
+        self.printer.objects['print_stats'].status.update(state='paused')
+        self.tick()
+        self.assertEqual(self.display._page, 'tune')

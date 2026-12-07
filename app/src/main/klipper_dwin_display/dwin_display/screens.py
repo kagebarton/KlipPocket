@@ -1,11 +1,18 @@
 # The screens. A page is drawn whole when it comes up; after that only the
-# fields that changed since the last snapshot (state.read) are redrawn.
-from . import ui
-from .screen import FONT_SIZE, RECT_FILL, WIDTH, HEIGHT
+# fields that changed since the last view are redrawn. A view is the snapshot
+# (state.read) plus what the menu model (menu.Ui) puts on screen.
+import os
+
+from . import menu, ui
+from .menu import MAIN, PRINT
+from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
 MACHINE_NAME = "Aquila"
 
-MAIN, PRINT = "main", "print"
+# Pages: the base pages, then one per menu and popup (their menu names).
+FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
+CONFIRM_STOP, CONFIRM_PRINT = "confirm_stop", "confirm_print"
+POPUPS = (CONFIRM_STOP, CONFIRM_PRINT)
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
 # position. ProUI's 110x100 cells in a 2x2 grid.
@@ -48,47 +55,184 @@ HEADER_CHARS = 30
 BAR_X, BAR_Y, BAR_W, BAR_H = 15, 93, 240, 20
 
 
-def page_for(snap):
+# A file name in the list is cut here (ProUI MENU_CHAR_LIMIT).
+FILE_CHARS = 24
+NO_VALUE = "---"
+
+# Popup geometry (ProUI dwinPopupConfirmCancel, Preview::drawFromSD).
+STOP_WINDOW = (14, 60, 258, 330)
+STOP_BUTTON_Y, PRINT_CONFIRM_BUTTON_Y = 280, 290
+CONFIRM_X, CANCEL_X = 26, 146
+PRINT_NAME_Y = 240
+
+
+def base_page(snap):
     return PRINT if snap["printing"] else MAIN
 
 
-def draw_page(screen, page, snap, selected=0):
-    """Draw a whole page with all its values, ending with the update frame.
+def page_for(model):
+    """The page the UI shows: the open menu or popup, else the base page."""
+    top = model.top
+    return model.base if top is None else top.name
 
-    selected indexes the page's buttons.
+
+def build_menu(name, limits, list_files):
+    """The Menu named `name`. `list_files()` gives (path, size) pairs, read
+    when the file list opens."""
+    def value(caption, icon, key, effect, **fields):
+        return menu.Item(menu.VALUE, caption, icon, key=key, effect=effect, **fields)
+
+    def back():
+        return menu.Item(menu.BACK, "Back", ui.ICON_BACK)
+
+    def action(caption, icon, effect):
+        return menu.Item(menu.ACTION, caption, icon, effect=effect)
+
+    def babystep():
+        # Live, and one mm either side of where it opened.
+        return value("Babystep Probe Z", ui.ICON_Z_OFFSET, "z_offset", "babystep",
+                     decimals=2, span=1.0, live=True, guard="homed:z")
+
+    def move(caption, icon, axis):
+        lo, hi = limits[axis]
+        return value(caption, icon, axis, "move_" + axis, decimals=1, lo=lo, hi=hi,
+                     accel=True, relative=True, guard="homed:" + axis)
+
+    if name == FILES:
+        items = [back()] + [
+            menu.Item(menu.ACTION, os.path.splitext(path)[0][:FILE_CHARS], ui.ICON_FILE,
+                      effect="print", arg=path, confirm=CONFIRM_PRINT)
+            for path, _ in list_files()
+        ]
+        return menu.Menu(name, "SD Card Print", items)
+    if name == PREPARE:
+        return menu.Menu(name, "Prepare", [
+            back(),
+            action("Auto Home", ui.ICON_HOMING, "home"),
+            menu.Item(menu.SUBMENU, "Move Axis", ui.ICON_AXIS, target=MOVE),
+            action("Disable Steppers", ui.ICON_CLOSE_MOTOR, "motors_off"),
+            babystep(),
+            action("Cooldown", ui.ICON_COOL, "cooldown"),
+        ])
+    if name == MOVE:
+        return menu.Menu(name, "Move Axis", [
+            back(),
+            move("Move X", ui.ICON_MOVE_X, "x"),
+            move("Move Y", ui.ICON_MOVE_Y, "y"),
+            move("Move Z", ui.ICON_MOVE_Z, "z"),
+            value("Move Extruder", ui.ICON_EXTRUDER, "e", "move_e", decimals=1,
+                  span=limits["max_e"], accel=True, relative=True, guard="extrude"),
+        ])
+    if name == TUNE:
+        return menu.Menu(name, "Tune", [
+            back(),
+            value("Speed", ui.ICON_SPEED, "speed", "speed", lo=10, hi=999, accel=True),
+            value("Flow", ui.ICON_FLOW, "flow", "flow", lo=10, hi=999, accel=True),
+            value("Hotend Temp", ui.ICON_HOTEND_TEMP, "hotend_target", "hotend",
+                  lo=0, hi=limits["hotend"], accel=True),
+            value("Bed Temp", ui.ICON_BED_TEMP, "bed_target", "bed",
+                  lo=0, hi=limits["bed"], accel=True),
+            value("Fan Speed", ui.ICON_FAN_SPEED, "fan", "fan", lo=0, hi=100, accel=True),
+            babystep(),
+        ])
+    raise KeyError(name)
+
+
+def view(page, snap, model):
+    """What the screen shows: the snapshot plus the UI's part of it.
+
+    `button` is the selected button of a base page; `rows`, one tuple per
+    visible menu row (icon, caption, has submenu, value text, editing), and
+    `cursor`, the visible row selected; `popup_yes` and `popup_text`; and
+    `message`, the status line, which may be a notice. Every key is always
+    present, so two views of any pages compare key by key.
     """
+    shown = dict(snap)
+    top = model.top
+    shown.update(
+        message=model.status(snap["message"]),
+        button=model.button if page in (MAIN, PRINT) else None,
+        title=None, rows=(), cursor=None, popup_yes=None, popup_text=None,
+    )
+    if isinstance(top, menu.Menu):
+        shown["title"] = top.title
+        shown["rows"] = tuple(
+            (item.icon, item.caption, item.kind == menu.SUBMENU,
+             _value_text(item, snap, model), model.editing is not None
+             and model.editing.item is item)
+            for item in top.items[top.top:top.top + menu.ROWS]
+        )
+        shown["cursor"] = top.selected - top.top
+    elif isinstance(top, menu.Popup):
+        shown["popup_yes"], shown["popup_text"] = top.yes, top.text
+    return shown
+
+
+def _value_text(item, snap, model):
+    if item.kind != menu.VALUE:
+        return None
+    edit = model.editing
+    if edit is not None and edit.item is item:
+        value = edit.value
+    else:
+        value = model.e if item.key == "e" else snap[item.key]
+    return NO_VALUE if value is None else "%.*f" % (item.decimals, value)
+
+
+def draw_page(screen, page, view):
+    """Draw a whole page with all its values, ending with the update frame."""
     screen.clear(ui.BACKGROUND)
-    (_main_frame if page == MAIN else _print_frame)(screen, snap, selected)
+    if page == MAIN:
+        _main_frame(screen, view)
+    elif page == PRINT:
+        _print_frame(screen, view)
+    elif page == CONFIRM_STOP:
+        _confirm_stop_frame(screen)
+    elif page == CONFIRM_PRINT:
+        _confirm_print_frame(screen)
+    else:
+        _menu_frame(screen, view)
     _dashboard_frame(screen)
-    changes(screen, page, snap, None)
+    changes(screen, page, view, None)
     screen.update()
 
 
-def changes(screen, page, snap, prev):
-    """Draw the fields of page that differ between prev and snap.
+def changes(screen, page, view, prev):
+    """Draw the fields of page that differ between prev and view.
 
     prev None draws every field. Draws nothing if nothing changed, and does
     not send the update frame.
     """
-    if _differs(snap, prev, "message"):
-        ui.status_line(screen, snap["message"])
-    _dashboard_values(screen, snap, prev)
-    if page == PRINT:
-        _print_values(screen, snap, prev)
+    if _differs(view, prev, "message"):
+        ui.status_line(screen, view["message"])
+    _dashboard_values(screen, view, prev)
+    if page in (MAIN, PRINT):
+        if page == PRINT:
+            _print_values(screen, view, prev)
+        _button_changes(screen, page, view, prev)
+    elif page in POPUPS:
+        _popup_changes(screen, page, view, prev)
+    else:
+        _menu_changes(screen, view, prev)
 
 
 def _differs(snap, prev, *keys):
     return prev is None or any(snap[k] != prev[k] for k in keys)
 
 
-def _main_frame(screen, snap, selected):
+def _main_frame(screen, view):
     ui.title_bar(screen, MACHINE_NAME)
     screen.icon(ui.ICON_LOGO, 71, 52)
-    for i, (caption, icon, x, y) in enumerate(BUTTONS):
-        ui.icon_button(screen, icon, x, y, BUTTON_W, BUTTON_H, caption, i == selected)
+    for i in range(len(BUTTONS)):
+        _main_button(screen, i, i == view["button"])
 
 
-def _print_frame(screen, snap, selected):
+def _main_button(screen, i, selected):
+    caption, icon, x, y = BUTTONS[i]
+    ui.icon_button(screen, icon, x, y, BUTTON_W, BUTTON_H, caption, selected)
+
+
+def _print_frame(screen, view):
     ui.title_bar(screen, "Printing...")
     screen.icon(ui.ICON_PRINT_TIME, 15, 173)
     screen.icon(ui.ICON_REMAIN_TIME, 150, 171)
@@ -96,7 +240,7 @@ def _print_frame(screen, snap, selected):
     screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 181, 173, "Remaining")
     screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 142, 133, "%")
     for i in range(len(PRINT_BUTTONS)):
-        _print_button(screen, i, snap, i == selected)
+        _print_button(screen, i, view, i == view["button"])
 
 
 def _print_button(screen, i, snap, selected):
@@ -181,7 +325,88 @@ def _print_values(screen, snap, prev):
             ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 181, 192,
             " " * 6 if left is None else _hhmm(left), show_bg=True,
         )
-    # A whole-page draw has drawn the buttons already. Redrawn unselected:
-    # the knob, and so a selection that moves, arrives with step C.
-    if prev is not None and snap["paused"] != prev["paused"]:
-        _print_button(screen, PAUSE_BUTTON, snap, False)
+
+
+def _button_changes(screen, page, view, prev):
+    """Redraw the buttons whose look changed: the old and new selection, and
+    the print page's Pause button when it turns into Resume or back."""
+    if prev is None:
+        return
+    redraw = set()
+    if view["button"] != prev["button"]:
+        redraw |= {view["button"], prev["button"]}
+    if page == PRINT and view["paused"] != prev["paused"]:
+        redraw.add(PAUSE_BUTTON)
+    for i in sorted(redraw):
+        if page == MAIN:
+            _main_button(screen, i, i == view["button"])
+        else:
+            _print_button(screen, i, view, i == view["button"])
+
+
+def _menu_frame(screen, view):
+    ui.title_bar(screen, view["title"])
+    for row in range(len(view["rows"])):
+        ui.menu_split_line(screen, row)
+
+
+def _menu_changes(screen, view, prev):
+    prev_rows = () if prev is None else prev["rows"]
+    for row, shown in enumerate(view["rows"]):
+        old = prev_rows[row] if row < len(prev_rows) else None
+        if old is None or shown[:3] != old[:3]:
+            # A fresh page is on a clean screen; otherwise clear what was there.
+            if prev is not None:
+                ui.menu_row_erase(screen, row)
+            icon, caption, more, value, editing = shown
+            ui.menu_row(screen, row, icon, caption, more)
+            if value is not None:
+                ui.menu_value(screen, row, value, editing)
+        elif shown[3:] != old[3:]:
+            ui.menu_value(screen, row, shown[3], shown[4])
+    if prev is None or view["cursor"] != prev["cursor"]:
+        if prev is not None:
+            ui.menu_cursor(screen, prev["cursor"], ui.BACKGROUND)
+        ui.menu_cursor(screen, view["cursor"], ui.CURSOR)
+
+
+def _confirm_stop_frame(screen):
+    ui.title_bar(screen, "Printing...")
+    screen.rectangle(RECT_FILL, ui.POPUP_BG, *STOP_WINDOW)
+    screen.rectangle(RECT_FRAME, ui.WHITE, *STOP_WINDOW)
+    screen.icon(ui.ICON_BLTOUCH, 100, 107)
+    for text, y in (("Please confirm", 210), ("Stop Print", 240)):
+        screen.string(
+            ui.MENU_FONT, ui.POPUP_TEXT, ui.POPUP_BG,
+            ui.centered_x(text, ui.MENU_FONT), y, text,
+        )
+    ui.popup_button(screen, CONFIRM_X, STOP_BUTTON_Y, "Confirm")
+    ui.popup_button(screen, CANCEL_X, STOP_BUTTON_Y, "Cancel")
+
+
+def _confirm_print_frame(screen):
+    screen.icon(ui.ICON_INFO, 81, 115)
+    ui.popup_button(screen, CONFIRM_X, PRINT_CONFIRM_BUTTON_Y, "Print")
+    ui.popup_button(screen, CANCEL_X, PRINT_CONFIRM_BUTTON_Y, "Cancel")
+
+
+def _popup_changes(screen, page, view, prev):
+    if page == CONFIRM_PRINT and _differs(view, prev, "popup_text"):
+        # The path is not part of the frame: another file's confirm can take
+        # this one's place between two draws.
+        name = view["popup_text"]
+        if prev is not None:
+            screen.rectangle(
+                RECT_FILL, ui.BACKGROUND, 0, PRINT_NAME_Y, WIDTH, PRINT_NAME_Y + 16
+            )
+        screen.string(
+            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND,
+            ui.centered_x(name, ui.MENU_FONT), PRINT_NAME_Y, name,
+        )
+    if _differs(view, prev, "popup_yes"):
+        y, background = (
+            (STOP_BUTTON_Y, ui.POPUP_BG) if page == CONFIRM_STOP
+            else (PRINT_CONFIRM_BUTTON_Y, ui.BACKGROUND)
+        )
+        ui.select_highlight(screen, CONFIRM_X, y, view["popup_yes"], background)
+        ui.select_highlight(screen, CANCEL_X, y, not view["popup_yes"], background)

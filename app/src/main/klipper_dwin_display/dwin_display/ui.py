@@ -12,6 +12,10 @@ TITLE_BG = 0xA804
 BAR_FILL = 0x10E4
 BUTTON_FRAME = WHITE
 STATUS_TEXT = 0xFF0F
+CURSOR = SPLIT_LINE = HIGHLIGHT = WHITE
+SELECTED = 0x8430
+POPUP_BG = 0x31E8
+POPUP_TEXT = 0xD6BA
 
 # Layout.
 TITLE_HEIGHT = 30
@@ -28,6 +32,20 @@ ICON_X, ICON_Y, ICON_Z = 59, 60, 61
 ICON_PRINT_TIME, ICON_REMAIN_TIME, ICON_BAR = 15, 16, 25
 # Print screen buttons; each is followed by its lit icon.
 ICON_TUNE, ICON_PAUSE, ICON_RESUME, ICON_STOP = 17, 19, 21, 23
+# Menu rows and popups.
+ICON_BACK, ICON_FILE, ICON_MORE, ICON_AXIS = 13, 14, 26, 27
+ICON_CLOSE_MOTOR, ICON_HOMING, ICON_COOL = 28, 29, 33
+ICON_MOVE_X, ICON_MOVE_Y, ICON_MOVE_Z, ICON_EXTRUDER = 35, 36, 37, 38
+ICON_BLTOUCH, ICON_INFO = 78, 90
+
+# Menu geometry (ProUI dwinui.h): row L's top is MYPOS(L).
+MLINE = 53
+ROW_ICON_X, ROW_CAPTION_X, ROW_MORE_X = 26, 55, 226
+# Values are right-aligned in this many cells, ending at VALUE_END_X.
+VALUE_CELLS, VALUE_END_X = 7, 250
+
+# Popup buttons (ProUI DWINUI::drawButton).
+BUTTON_W, BUTTON_H = 100, 38
 
 
 def centered_x(text, font):
@@ -60,3 +78,55 @@ def icon_button(screen, icon_id, x, y, w, h, caption, selected):
     cx = max(0, x + (w - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2)
     cy = y + h - 20 - FONT_SIZE[MENU_FONT][1] // 2
     screen.string(MENU_FONT, TEXT, BACKGROUND, cx, cy, caption)
+
+
+def row_y(row):
+    """Top of menu row `row` (ProUI MYPOS)."""
+    return TITLE_HEIGHT + MLINE * row
+
+
+def menu_cursor(screen, row, color):
+    screen.box(RECT_FILL, color, 0, row_y(row), 16, MLINE - 1)
+
+
+def menu_split_line(screen, row):
+    """The rule under row `row`."""
+    y = row_y(row + 1)
+    screen.rectangle(RECT_FILL, SPLIT_LINE, 16, y, WIDTH - 17, y)
+
+
+def menu_row_erase(screen, row):
+    """Clear a row but keep the cursor column and both rules."""
+    screen.box(RECT_FILL, BACKGROUND, 16, row_y(row) + 1, WIDTH - 16, MLINE - 2)
+
+
+def menu_row(screen, row, icon, caption, more):
+    top = row_y(row)
+    screen.icon(icon, ROW_ICON_X, top + 15)
+    screen.string(MENU_FONT, TEXT, BACKGROUND, ROW_CAPTION_X, top + 17, caption)
+    if more:
+        screen.icon(ICON_MORE, ROW_MORE_X, top + 15)
+
+
+def menu_value(screen, row, text, editing):
+    """A row's value cells; grey while it is being edited."""
+    x = VALUE_END_X - VALUE_CELLS * FONT_SIZE[MENU_FONT][0]
+    screen.string(
+        MENU_FONT, TEXT, SELECTED if editing else BACKGROUND, x, row_y(row) + 17,
+        text.rjust(VALUE_CELLS)[-VALUE_CELLS:], show_bg=True,
+    )
+
+
+def popup_button(screen, x, y, caption):
+    screen.box(RECT_FILL, TITLE_BG, x, y, BUTTON_W, BUTTON_H)
+    cx = x + (BUTTON_W - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2
+    cy = y + (BUTTON_H - FONT_SIZE[MENU_FONT][1]) // 2
+    screen.string(MENU_FONT, WHITE, TITLE_BG, cx, cy, caption)
+
+
+def select_highlight(screen, x, y, selected, background):
+    """ProUI's drawSelectHighlight: two frames around a popup button, white
+    when selected, else in the color it sits on."""
+    color = HIGHLIGHT if selected else background
+    screen.rectangle(RECT_FRAME, color, x - 1, y - 1, x + BUTTON_W, y + BUTTON_H)
+    screen.rectangle(RECT_FRAME, color, x - 2, y - 2, x + BUTTON_W + 1, y + BUTTON_H + 1)

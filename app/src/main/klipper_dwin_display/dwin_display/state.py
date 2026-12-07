@@ -8,6 +8,9 @@ PRINTING_STATES = ("printing", "paused")
 MIN_PROGRESS = 0.01
 # On the status line after a klippy shutdown, which stops every reading.
 SHUTDOWN_MESSAGE = "Shut down - FIRMWARE_RESTART"
+# Marlin's MAX_ETEMP and MAX_BEDTEMP: a target at Klipper's max_temp (Marlin's
+# MAXTEMP) shuts down on its first overshoot.
+HOTEND_MARGIN, BED_MARGIN = 15, 10
 
 
 def _rounded(value):
@@ -64,6 +67,8 @@ def read(printer, eventtime):
         "elapsed_min": int(stats["total_duration"] // 60),
         "remaining_min": remaining,
         "message": SHUTDOWN_MESSAGE if shutdown else display["message"] or "",
+        # Not drawn: the Move menu's extruder guard.
+        "can_extrude": extruder["can_extrude"],
         "hotend": _whole_degrees(extruder["temperature"]),
         "hotend_target": _whole_degrees(extruder["target"]),
         "bed": _whole_degrees(bed["temperature"]),
@@ -80,3 +85,18 @@ def read(printer, eventtime):
     for i, axis in enumerate("xyz"):
         snap[axis] = _rounded(position[i] - origin[i]) if axis in homed else None
     return snap
+
+
+def limits(printer, eventtime):
+    """What the menus clamp to, read once: temperature tops, each axis's
+    (minimum, maximum), and the longest single extruder move."""
+    heaters = printer.lookup_object("heaters")
+    toolhead = printer.lookup_object("toolhead").get_status(eventtime)
+    found = {
+        "hotend": int(heaters.lookup_heater("extruder").max_temp - HOTEND_MARGIN),
+        "bed": int(heaters.lookup_heater("heater_bed").max_temp - BED_MARGIN),
+        "max_e": printer.lookup_object("extruder").max_e_dist,
+    }
+    for i, axis in enumerate("xyz"):
+        found[axis] = (toolhead["axis_minimum"][i], toolhead["axis_maximum"][i])
+    return found
