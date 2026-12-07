@@ -682,3 +682,19 @@ runs inside klippy or through the MCU. Sizes and licences read from shallow clon
   up as a 40 s stop at each pass start.
 - Slicer fix for later: Kalico rejects the separate `M204 P500` and `M204 T500` lines ("Invalid M204
   command"), so those acceleration changes are skipped. Emit `M204 S…`, or P and T on one line.
+
+### StealthChop at every speed (2026-12-06)
+
+- Ken moved the printer indoors and it is too loud. `voxelab-aquila-kalico.cfg` now sets
+  `stealthchop_threshold: 999999` on X, Y and Z (was 100 / 100 / 3), so those three never switch to
+  SpreadCycle. The extruder stays at 0 (SpreadCycle).
+- **Correction to "Louder than Marlin" above.** The thresholds did not match Marlin. In both
+  `~/projects/Marlin` and `~/projects/MriscocProUI`, `Configuration_adv.h` has `//#define
+  HYBRID_THRESHOLD` (off), `STEALTHCHOP_XY` and `STEALTHCHOP_Z` on, `STEALTHCHOP_E` off. So Marlin ran
+  StealthChop at every speed on XY and Z; the 100/100/3 in `Configuration_adv.h` are unused
+  defaults, and the earlier config copied them. The new setting is what Marlin did. The SpreadCycle
+  chopper timing difference listed there now only matters for the extruder.
+- Not tested on the printer yet. Check after the config is re-uploaded: `DUMP_TMC STEPPER=stepper_x`
+  shows `en_spreadcycle=0` (StealthChop on) and `tpwmthrs=0` (no switch to SpreadCycle). Then a
+  fast move should stay quiet. Marlin ran this way on the same machine, so skipped steps are not
+  expected, but print a fast test before trusting it.
