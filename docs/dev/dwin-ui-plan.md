@@ -23,8 +23,9 @@ passthrough and draws. This plan turns it into a usable UI. Fork-only work: noth
 1. **Main menu:** all four ProUI buttons are drawn (Print, Prepare, Control, Level). Control and Level do nothing
    yet; selecting them shows "Not available yet" on the status line. Removing them would leave a gap in ProUI's
    2×2 grid.
-2. **Preheat presets** come from the Marlin config: PLA 210/60, ABS 240/75 (`Configuration.h` `PREHEAT_1/2`).
-   They become config options with these defaults.
+2. **No preheat presets in the first build** (Ken, 2026-12-07, from the worksheet below). Cooldown stays. Temperatures
+   are set from Tune during a print, and from Mainsail before one. The earlier plan (PLA 210/60, ABS 240/75 as config
+   options) is dropped, and so is the Prepare > Preheat Hotend entry, which would open an empty submenu.
 3. **Editing a value** works as in ProUI: click to edit, turn to change, click to apply. Axis moves are sent once,
    on the click that applies them, not live while turning. Live moves fill the gcode queue while the knob turns.
 4. **Remaining time** is `elapsed × (1 − p) / p`, where `p` is `display_status.progress` (M73 if the slicer sends
@@ -107,7 +108,7 @@ beeper_pin: PB13
 | File list | `drawPrintFileMenu` (L1082) | Files from `virtual_sdcard`, scrolling; select → confirm → print |
 | Print process | `drawPrintProcess` (L620) | File name header, progress bar and %, elapsed/remaining, Tune / Pause-Resume / Stop |
 | Tune | `drawTuneMenu` (L3745) | Speed %, flow %, hotend and bed target, fan, babystep Z |
-| Prepare | `drawPrepareMenu` (L3382) | Auto home, Move, Disable steppers, Preheat PLA / ABS, Cooldown, Z offset |
+| Prepare | `drawPrepareMenu` (L3382) | Auto home (ProUI nests it in Homing), Move, Disable steppers, Cooldown, Z offset (ProUI reaches it through the Z Probe Wizard: Babystep Probe Z) |
 | Move | `drawMoveMenu` (L3600) | X, Y, Z, E edit items |
 | Confirm | `popupPauseOrStop` (L425) | Stop print? Yes / No |
 
@@ -466,7 +467,31 @@ Config: `kinematics: none`, three `[gcode_button]` sections on the encoder pins 
 - Harness gotcha: failed klippy starts stay alive and hold the serial port, so kill them before the next start
   (anchor the `pgrep` pattern so it can't match the shell running it).
 
+## Scope worksheet (Ken, 2026-12-07)
+
+The menus the first build includes were chosen in a worksheet, `https://claude.ai/artifact/PJcTp9oEAn5V5Z1heVEuTH`
+(every ProUI menu of Ken's Marlin build, with source line, config flag and a Klipper-equivalent note). It keeps its
+ticks in the artifact's database, with a porting status per item (not started, in progress, passed on PC, passed
+on printer) and a note for a commit or result. **It is the living progress record: after each step, set the status
+of the items that step finished** (documents `items/<item id>` with `status` = `doing`, `pc` or `printer`, and
+`note`; read them with `db_list` on the `items` collection; an item with no document is at the plan's default tick
+and not started). Ken's selection is the plan's own list minus the two preheat items, 41 items:
+
+- Main menu: title bar and logo, Print, Prepare; Control and Level as stubs
+- Dashboard: hotend and bed temp and target, speed %, flow %, fan, Z offset, X/Y/Z, status line
+- Print: file list, confirm-to-print popup
+- Print process: header, progress bar and percent, elapsed, remaining, Tune, Pause/Resume, Stop (with confirm popup)
+- Tune: speed, flow, hotend temp, bed temp, fan, babystep Z
+- Prepare: Homing > Auto Home, Move Axis (X, Y, Z, E), Disable Steppers, Z Probe Wizard > Babystep Probe Z, Cooldown
+
+Everything else in ProUI is out of the first build. Ken's worksheet note: of the missing features, the **tramming
+wizard** is the most missed. Not now.
+
 ## Later (Ken, 2026-12-06)
+
+- **Bed tramming wizard** (Ken, 2026-12-07; the feature he misses most). ProUI's Prepare > Bed Tramming (Tramming
+  Wizard, Manual Tramming, the four corners and Center) has no Klipper twin. Start from `SCREWS_TILT_CALCULATE` or
+  `BED_SCREWS_ADJUST` with a guided screen; the Aquila's probe is magnetic and docks, so the macro has to attach it.
 
 - **Faster refresh, if the bandwidth is there.** The status tick is 1 s (`TICK`) and the screen link runs at
   115200 baud (`baud:` option, about 11.5 KB/s). Once step B's bytes per tick are measured idle and while
