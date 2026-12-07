@@ -95,9 +95,8 @@ beeper_pin: PB13
 ```
 
 - Knob through `buttons.register_rotary_encoder` and `register_button_push` (same API in both engines).
-- Beeper through `mcu.setup_pin("pwm", …)`: a short click on each press. Whether it's an active buzzer (on/off
-  is enough) or passive (needs a tone: a PWM cycle time around 1/2 kHz) is found on the printer. PB13 is TIM1_CH1N,
-  which hardware PWM can't drive, so it's software PWM.
+- Beeper through `mcu.setup_pin("digital_out", …)`: a short beep on each press. It is an active buzzer (C1), so
+  on/off is enough.
 
 ### Screens in scope (ProUI reference in `proui/dwin.cpp`)
 
@@ -441,6 +440,31 @@ PC test results (Ken and Claude Sonnet 5.5, 2026-12-06):
   log.
 - The PC kit is in the session scratchpad (`pc/gcode.py` sends G-code to Klippy; `pc/pcrun/gcodes/mixed.gcode`
   is a 6.5 min test print).
+
+### C1. Knob and beeper on the printer (2026-12-07, Claude Sonnet 5.5)
+
+PC harness rebuilt (the old one was in a cleared scratchpad): a copy of `app/src/main/kalico/klippy` patched as in
+`aquila-plan.md` §4, a venv, `c_helper.so` compiled by hand, `mcu_reset.py` run before each klippy start that follows
+one with a different config. Printer on the PC's USB; firmware `v2026.11.00-0-g488b45d-dirty-20261206_194249-f7d0281e70af`.
+Config: `kinematics: none`, three `[gcode_button]` sections on the encoder pins logging each transition, then
+`[output_pin]` on PB13.
+- **Click `PB14`:** reads high at rest with `^` (pull-up), low while pressed. Config `^!PB14`. A normal press was
+  200 ms with no bounce.
+- **Encoder `PB15` (EN1), `PB12` (EN2):** both high at rest with `^`. One detent is one full quadrature cycle,
+  4 edges, and the knob rests at (1, 1) between detents. Ten detents in one go gave exactly 10 cycles. So
+  `encoder_steps_per_detent: 4`.
+- **Direction:** clockwise: EN1 falls first, then EN2, EN1 rises, EN2 rises. Counter-clockwise: EN2 leads. Not yet
+  checked which order Klipper's `register_rotary_encoder` calls clockwise for `^PB15, ^PB12`; step C's tests and
+  the PC walk-through settle it, and the pins swap if it is backwards.
+- One stray EN2 blip (low for 0.5 s, then back to rest, no EN1 change) during a counter-clockwise turn at 268.3 s. It
+  returned to the resting state, so the step counter takes it as no step.
+- **Beeper `PB13`: active buzzer.** Driven high for 0.5 s as a plain `[output_pin]`, Ken heard one long steady
+  beep. On/off is enough: no PWM, no tone. Use `digital_out` with `beeper_pin: PB13`, and drop the PWM wording in
+  "Knob and beeper" above.
+- Not tested: whether the encoder pins need the `^` pull-up (the board may have external ones). Keeping `^` costs
+  nothing.
+- Harness gotcha: failed klippy starts stay alive and hold the serial port, so kill them before the next start
+  (anchor the `pgrep` pattern so it can't match the shell running it).
 
 ## Later (Ken, 2026-12-06)
 
