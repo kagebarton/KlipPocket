@@ -789,6 +789,108 @@ Config: `kinematics: none`, three `[gcode_button]` sections on the encoder pins 
 - Harness gotcha: failed klippy starts stay alive and hold the serial port, so kill them before the next start
   (anchor the `pgrep` pattern so it can't match the shell running it).
 
+### C2. Menu model, screens and wiring (2026-12-07, Claude Sonnet 5.5)
+
+Built as the three commits of "Commit split": `8ab0f61` (`menu.py` and its tests), `7b9e358` (screens: menus, popups,
+views, row/cursor/button diffs; `state.read` gains `can_extrude`, `state.limits`), `7b0e38d` (`actions.py`, knob,
+click, beeper, mutex, `_redraw`, reset on a page change, input rules; `addons_version` 15 to 16). Nothing was run on
+the printer. The PC walk-through below is Ken's.
+
+Differences from "Menu model", none of which changes its behavior:
+
+- `Ui.turn(direction, eventtime)` takes no snapshot. Nothing in a turn reads one (an edit opens on a click).
+- `screens.view(page, snap, model)` uses `page` to give `button` only on the base pages. It also carries `title`
+  and `popup_text`, so the whole-page draw needs nothing but the view.
+- **File items.** The file rows are `ACTION` items with `effect="print"`, `arg=path` and a new field
+  `confirm="confirm_print"`: the click pushes that popup on the path instead of returning the effect. Its Yes then
+  returns `print` with the path. Without a field the model would have had to know the name `print`.
+- `Item` takes its fields as keyword arguments, not `**fields`; same names.
+- **`confirm_print` path redraw.** A queued input can replace one file's confirm popup with another's between two
+  draws (Cancel, turn, click, all waiting on the mutex), and the page name would be the same, so no whole-page
+  draw. The path is therefore drawn by `changes` (erase the band at y 240, draw the path), not by the frame.
+  Without it the screen could name a file other than the one Yes would print.
+- Failed input: the exception is logged and counted, and there is no redraw in that callback; the next tick draws
+  the whole page. A redraw straight after would reset the count on success and the failures would never add up.
+- `buttons.py` in the Klipper tree has `import logging` at its top (Kalico's has none). The encoder tests load both
+  files; neither import breaks that.
+- `virtual_sdcard.get_file_list(check_subdirs=True)` already sorts by lower-cased path in both engines, so the
+  menu does not sort again.
+- Cursor box is 16 x 52 as in "Menu model"; ProUI's `drawMenuCursor` is 15 wide (`{0, ypos, 15, MLINE - 1}`). One
+  pixel, not changed.
+
+Settled by the unit tests, not by the printer: with `encoder_pins: ^PB12, ^PB15`, C1's clockwise sequence (EN1 falls,
+EN2 falls, EN1 rises, EN2 rises) is one clockwise call in the real `FullStepRotaryEncoder` of both engines, and the
+pins the other way round give counter-clockwise. C1's stray EN2 blip calls nothing. Whether the knob feels right is
+on the printer.
+
+Whole-page sizes (bytes, update frame included): files 679, prepare 883, move 868, tune 935, `confirm_stop` 755,
+`confirm_print` 649. Updates: cursor move 40, popup toggle 74, a scroll of Tune 455 (about 40 ms of ring time at
+11.5 KB/s). Unit tests: `test_dwin_display.py` 229 (was 87); whole directory 447, OK, 8 skipped.
+
+| Group | Covers |
+|---|---|
+| Menu, Navigation, Print page, Files | As "Unit tests (step C)": scroll window, clamping, base buttons, Stop popup both ways, file confirm and its Cancel keeping the row |
+| Edit, Move and E, Babystep, Guards | Scaled-integer edits (0.1 x 3 is exactly 0.3), range and clamp, relative moves, E counter, live and never-accelerated babystep from 7.15, refusal notices |
+| Reset, Notice, Rate, Rate in edits | Reset clears everything; notice cleared by input and superseded by a new message; 8/14/22 detents in 0.2 s give x5/x10/x100, direction change restarts, only `accel` edits use it |
+| Menu pages, Menu changes, Popups | Titles, six rows, cursor, rules, value cells ending at x 250, every page clean and on screen and under 2000 B; field-level diffs for cursor, scroll, value, edit grey, buttons, popup highlight, dashboard under popups, notice |
+| Build menu, State | The four menus as the plan lists them, ranges from the limits, file names without extension cut at 24, `can_extrude`, `limits` |
+| Scripts, Runner | One script per effect (fan 0/50/100/30, move with a negative change and per-axis feed, refused characters); order, one dispatch, merged babysteps, both error kinds, `clear` |
+| Encoder, Wiring, Beeper | Both engines' state machine and pin order; config registration; a detent flushed before the next tick; beep timing and no scheduling back in time |
+| Input rules, Print start and end, Runner notice | Ignored before the handshake, when stopped and in shutdown; every flush under the mutex; input failure logged, counted and followed by a whole draw; a print starting drops an open edit and queued jobs; pausing keeps Tune; a failed script's message reaches the status line |
+
+Worksheet: the 27 items these commits built are `doing` (not `pc`): main Print/Prepare/Control/Level, files list and
+confirm, print-page Tune/Pause/Stop, the Stop popup, the six Tune items, Prepare (Auto Home, Move Axis and X/Y/Z/E,
+Disable Steppers, Babystep, Cooldown). Step A and B items were not touched.
+
+**PC test: kit ready, not run.** `docs/dev/pc-harness/step-c-kit.sh <dest>` builds it (`setup.sh`'s harness, a
+`printer.cfg` made from `firmware/printer-configs/voxelab-aquila-kalico.cfg` with the PC's serial port, the knob and
+beeper, an `[idle_timeout]` of an hour and a `[virtual_sdcard]`, four test prints that only dwell, `run_reset.sh`,
+`run_klippy.sh`). Built this session in `/tmp/claude-1000/s/196510717726/scratchpad/pc2`; rebuild it with the script if
+that is gone. The offline check (`klippy.py -i x.gcode -o out.bin -d voxelab-aquila-gd32f103-dwin-kalico.dict`) exits 0
+with the knob and beeper pins resolved. The test prints are `dwell-test.gcode` (2 min), `sub/second.gcode`, a name
+longer than 24 characters, and `odd;name.gcode`; none moves the printer, but **Auto Home and Move do**: clear the bed.
+There is no Moonraker in this kit: send G-code with `venv/bin/python gcode.py klippy.sock <seconds> '<gcode>'`.
+
+Steps for Ken (kit directory = `<kit>`):
+
+1. Printer USB on the PC. `<kit>/run_reset.sh`, then `<kit>/run_klippy.sh` (leave it running; `klippy.log` is next to it).
+2. **Knob, main menu.** One detent clockwise moves the lit button Print, Prepare, Control, Level (right, then down);
+   counter-clockwise goes back; it stops at both ends. A click beeps once, clearly but short. Control and Level:
+   the status line says "Not available yet", and the next turn clears it. If clockwise goes the wrong way, swap the
+   two pins in `printer.cfg` and tell me.
+3. **Prepare, no homing yet.** Open Prepare: six rows, Back first. Move Axis > Move X, Y, Z: click shows "Home axes
+   first" and no edit opens. Move Extruder: "Hotend too cold". Babystep Probe Z: "Home axes first".
+4. **Home.** Auto Home (the toolhead moves). X, Y, Z on the dashboard show positions. Move X: click, turn (0.1 mm a
+   detent, fast turning speeds up), click: the toolhead moves by exactly the change; the dashboard X follows. Same for
+   Y and Z. Disable Steppers: the three show `- ? -`. Home again.
+5. **Extruder.** `gcode.py klippy.sock 3 'M104 S200'`, wait for the hotend. Move Extruder opens, starts at 0.0; apply
+   +5.0 and the extruder turns 5 mm; open it again and it starts at 5.0. Leave Move and reopen it: back to 0.0.
+   `gcode.py klippy.sock 3 'TURN_OFF_HEATERS'` or Prepare > Cooldown: target 0.
+6. **Babystep, settles an open item since B2.** Prepare > Babystep Probe Z: one detent clockwise changes the
+   Z offset field on the dashboard by 0.01 at once, with no click needed. Read which way the nozzle moves and which way the
+   number moves (`gcode.py klippy.sock 2 'GET_POSITION'` shows the gcode offset), and tell me both: Marlin's was
+   "up raises the nozzle and the offset". A fast spin must stay at 0.01 a detent. The edit stops at 1.00 either way.
+7. **Print from the screen.** Print opens the file list: Back, the long name, `dwell-test`, `odd;name`,
+   `sub/second` (names without `.gcode`; the long one is cut at 24 characters). Pick `dwell-test`: the confirm popup shows the path, Cancel is
+   highlighted; counter-clockwise lights Print, clockwise Cancel. Cancel returns to the list on the same row. Pick it
+   again and Print: the print page appears (Tune lit), the file name, bar and percent move, `klippy.log` shows
+   `SDCARD_PRINT_FILE`.
+8. **During the print.** Tune: seven rows, scrolls by one at the sixth detent (does it feel slow?). Speed: click, turn,
+   click: the dashboard Speed % follows (`M220`). Same for Flow and Fan (percent). Hotend Temp and Bed Temp: **they
+   heat**; try one fast spin (it should go in steps of 5, then 10, then 100, never past 285 and 110) and a slow turn;
+   at a normal turn, no jumps. Set them back to 0. Babystep in Tune works as in step 6.
+9. **Pause and Stop.** Back out to the print page, select the middle button: Pause, and it reads Resume; click Resume.
+   Pause again, then Tune is still reachable. Stop: the popup opens on Cancel; Cancel returns; Stop again and
+   counter-clockwise to Confirm, click: the print ends, heaters off, and the screen returns to the main menu.
+10. **Resets.** In Prepare > Move X open an edit (don't click it). `gcode.py klippy.sock 2 'SDCARD_PRINT_FILE
+    FILENAME=sub/second.gcode'`: the screen goes to the print page, with no menu or edit left. Let it finish: the main menu.
+11. **Refusal.** Print > `odd;name`, Print: the status line says "File name not supported" and nothing starts.
+12. **Log.** No `Traceback`, `Timer too close`, `Lost communication` in `klippy.log`. `grep 'dwin_display:' klippy.log` has
+    the page draws (INFO) and update sizes (DEBUG); send me any line well above the sizes in the table above.
+
+Open until Ken runs this: pin order on the printer (step 2), the babystep sign (6), the beep at `BEEP_TIME` 20 ms (2),
+the scroll feel (8), the rate steps at a fast spin (8; the GATE repeats it on the phone).
+
 ## Scope worksheet (Ken, 2026-12-07)
 
 The menus the first build includes were chosen in a worksheet, `https://claude.ai/artifact/PJcTp9oEAn5V5Z1heVEuTH`
