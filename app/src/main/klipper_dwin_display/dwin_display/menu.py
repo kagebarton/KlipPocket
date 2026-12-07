@@ -1,0 +1,289 @@
+# The menu model: what the knob does to the screen's UI state. Pure logic, no
+# printer, no screen, no reactor: Ui.turn and Ui.click return at most one
+# Effect, which actions.py turns into G-code.
+#
+# Plan: docs/dev/dwin-ui-plan.md, "Menu model". ProUI references are to
+# Marlin/src/lcd/dwin/proui/ (menus.cpp, dwin.cpp) and common/encoder.cpp.
+import collections
+
+# The base pages, under any open menu or popup.
+MAIN, PRINT = "main", "print"
+# Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
+# Tune, Pause/Resume, Stop.
+BUTTON_COUNT = {MAIN: 4, PRINT: 3}
+PRINT_BUTTON, PREPARE_BUTTON = 0, 1
+TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
+
+# Visible rows of a menu, Back included.
+ROWS = 6
+
+BACK, SUBMENU, ACTION, VALUE = "back", "submenu", "action", "value"
+
+NOT_AVAILABLE = "Not available yet"
+NOT_HOMED = "Home axes first"
+TOO_COLD = "Hotend too cold"
+
+# Detents in the last RATE_WINDOW seconds, in one direction, and the
+# multiplier they earn: ProUI's 40, 70 and 110 detents a second, times 0.2 s.
+RATE_WINDOW = 0.2
+RATE_STEPS = ((22, 100), (14, 10), (8, 5))
+
+Effect = collections.namedtuple("Effect", "name arg", defaults=(None,))
+
+
+class Item:
+    """One menu row.
+
+    BACK pops the menu. SUBMENU opens menu `target`. ACTION returns `effect`
+    with `arg`, or, with `confirm`, first opens that popup on `arg`. VALUE
+    opens an edit of snapshot field `key`, in steps of 10**-decimals, within
+    `lo`..`hi` or the start value +- `span`:
+
+    - `live`: each detent returns its effect at once, the click returns none;
+    - `relative`: the effect carries the change, not the new value;
+    - `accel`: a fast spin multiplies the step (see Rate);
+    - `guard`: "homed:<axis>" or "extrude", checked before the edit opens.
+    """
+
+    def __init__(self, kind, caption, icon, *, target=None, effect=None, arg=None,
+                 confirm=None, key=None, decimals=0, lo=None, hi=None, span=None,
+                 accel=False, live=False, relative=False, guard=None):
+        self.kind = kind
+        self.caption = caption
+        self.icon = icon
+        self.target = target
+        self.effect = effect
+        self.arg = arg
+        self.confirm = confirm
+        self.key = key
+        self.decimals = decimals
+        self.lo = lo
+        self.hi = hi
+        self.span = span
+        self.accel = accel
+        self.live = live
+        self.relative = relative
+        self.guard = guard
+
+
+class Menu:
+    """A titled list of items with a cursor and the first visible row."""
+
+    def __init__(self, name, title, items):
+        self.name = name
+        self.title = title
+        self.items = items
+        self.selected = 0
+        self.top = 0
+
+    def move(self, n):
+        """Move the selection by n rows, stopping at both ends (no wrap)."""
+        self.selected = min(max(self.selected + n, 0), len(self.items) - 1)
+        if self.selected < self.top:
+            self.top = self.selected
+        elif self.selected >= self.top + ROWS:
+            self.top = self.selected - ROWS + 1
+
+
+class Popup:
+    """A confirm popup. `yes` is the confirm button; it opens on Cancel."""
+
+    def __init__(self, name, text):
+        self.name = name
+        self.text = text
+        self.yes = False
+
+
+class Rate:
+    """Encoder rate: the multiplier a run of detents has earned.
+
+    Counts detents instead of measuring the gap between two: detents batched
+    into one message share a receive time, and a USB stall bunches them.
+    """
+
+    def __init__(self):
+        self._direction = 0
+        self._times = collections.deque()
+
+    def multiplier(self, direction, eventtime):
+        if direction != self._direction:
+            self._direction = direction
+            self._times.clear()
+        self._times.append(eventtime)
+        while self._times[0] < eventtime - RATE_WINDOW:
+            self._times.popleft()
+        for count, multiplier in RATE_STEPS:
+            if len(self._times) >= count:
+                return multiplier
+        return 1
+
+
+class Edit:
+    """An open value edit. Held as whole units of 10**-decimals, so 0.1
+    steps never drift."""
+
+    def __init__(self, item, start, lo, hi):
+        self.item = item
+        self.scale = 10 ** item.decimals
+        start = round(start * self.scale)
+        if item.span is None:
+            self.lo, self.hi = round(lo * self.scale), round(hi * self.scale)
+        else:
+            span = round(item.span * self.scale)
+            self.lo, self.hi = start - span, start + span
+        self.units = self.opened = min(max(start, self.lo), self.hi)
+        self.rate = Rate()
+
+    @property
+    def value(self):
+        return self.units / self.scale if self.item.decimals else self.units
+
+    def change_from(self, units):
+        """The distance from `units` to the current value, in display units."""
+        return (self.units - units) / self.scale
+
+
+class Ui:
+    """All UI state: the base page and its selected button, the stack of open
+    menus and popups, the open edit, the status-line notice and the Move
+    menu's E counter. `build(name)` returns the Menu of that name."""
+
+    def __init__(self, build):
+        self._build = build
+        # The Move menu's E value: 0 each time Move opens, then what the
+        # last E move was sent to. No G-code: Klipper moves E relative here.
+        self.e = 0.0
+        self.reset(MAIN)
+
+    def reset(self, base):
+        """Back to base page `base` with button 0: a print started or ended."""
+        self.base = base
+        self.button = 0
+        self._stack = []
+        self._edit = None
+        self._notice = None
+
+    @property
+    def top(self):
+        """The open Menu or Popup, or None on the base page."""
+        return self._stack[-1] if self._stack else None
+
+    @property
+    def editing(self):
+        """The open Edit, or None."""
+        return self._edit
+
+    def set_notice(self, text, under):
+        """Show text on the status line until input, or until the snapshot's
+        message stops being `under`."""
+        self._notice = (text, under)
+
+    def status(self, message):
+        """The status-line text: the notice if it still applies, else message."""
+        if self._notice and self._notice[1] == message:
+            return self._notice[0]
+        return message
+
+    def turn(self, direction, eventtime):
+        """One detent, +1 clockwise or -1. Returns an Effect or None."""
+        self._notice = None
+        top = self.top
+        if top is None:
+            self.button = min(max(self.button + direction, 0), BUTTON_COUNT[self.base] - 1)
+        elif isinstance(top, Popup):
+            # ProUI hmiPopup: clockwise is Cancel, the other way is Confirm.
+            top.yes = direction < 0
+        elif self._edit:
+            return self._turn_edit(direction, eventtime)
+        else:
+            top.move(direction)
+        return None
+
+    def click(self, snap):
+        """The knob's click, on the last drawn snapshot. Returns an Effect or None."""
+        self._notice = None
+        top = self.top
+        if top is None:
+            return self._click_base(snap)
+        if isinstance(top, Popup):
+            return self._click_popup(top)
+        if self._edit:
+            return self._close_edit()
+        return self._click_item(top.items[top.selected], snap)
+
+    def _push(self, page):
+        if isinstance(page, Menu) and page.name == "move":
+            self.e = 0.0
+        self._stack.append(page)
+
+    def _notify(self, text, snap):
+        self.set_notice(text, snap["message"])
+
+    def _click_base(self, snap):
+        if self.base == MAIN:
+            if self.button == PRINT_BUTTON:
+                self._push(self._build("files"))
+            elif self.button == PREPARE_BUTTON:
+                self._push(self._build("prepare"))
+            else:
+                self._notify(NOT_AVAILABLE, snap)
+        elif self.button == TUNE_BUTTON:
+            self._push(self._build("tune"))
+        elif self.button == PAUSE_BUTTON:
+            return Effect("resume" if snap["paused"] else "pause")
+        else:
+            self._push(Popup("confirm_stop", "Stop Print"))
+        return None
+
+    def _click_popup(self, popup):
+        if popup.name == "confirm_print" and popup.yes:
+            self._stack.clear()
+            return Effect("print", popup.text)
+        self._stack.pop()
+        if popup.name == "confirm_stop" and popup.yes:
+            return Effect("cancel")
+        return None
+
+    def _click_item(self, item, snap):
+        if item.kind == BACK:
+            self._stack.pop()
+        elif item.kind == SUBMENU:
+            self._push(self._build(item.target))
+        elif item.kind == ACTION:
+            if item.confirm:
+                self._push(Popup(item.confirm, item.arg))
+            else:
+                return Effect(item.effect, item.arg)
+        else:
+            self._open_edit(item, snap)
+        return None
+
+    def _open_edit(self, item, snap):
+        guard = item.guard
+        if guard == "extrude" and not snap["can_extrude"]:
+            self._notify(TOO_COLD, snap)
+        elif guard and guard.startswith("homed:") and snap[guard[6:]] is None:
+            self._notify(NOT_HOMED, snap)
+        else:
+            start = self.e if item.key == "e" else snap[item.key]
+            self._edit = Edit(item, start, item.lo, item.hi)
+
+    def _turn_edit(self, direction, eventtime):
+        edit = self._edit
+        item = edit.item
+        step = edit.rate.multiplier(direction, eventtime) if item.accel else 1
+        before = edit.units
+        edit.units = min(max(before + direction * step, edit.lo), edit.hi)
+        if item.live and edit.units != before:
+            return Effect(item.effect, edit.change_from(before))
+        return None
+
+    def _close_edit(self):
+        edit, self._edit = self._edit, None
+        item = edit.item
+        if item.live or edit.units == edit.opened:
+            return None
+        if item.key == "e":
+            self.e = edit.value
+        arg = edit.change_from(edit.opened) if item.relative else edit.value
+        return Effect(item.effect, arg)

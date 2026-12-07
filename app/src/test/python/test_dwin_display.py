@@ -29,7 +29,7 @@ def load_package():
 
 
 dwin_display = load_package()
-from dwin_display import link, screen, screens, state, ui  # noqa: E402
+from dwin_display import link, menu, screen, screens, state, ui  # noqa: E402
 
 TAIL = bytes.fromhex('cc33c33c')
 
@@ -998,3 +998,549 @@ class DisplayTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
+    """A `build` for Ui with the four menus of the plan, limits as in the plan."""
+    def back():
+        return menu.Item(menu.BACK, 'Back', 13)
+
+    def value(caption, key, effect, **fields):
+        return menu.Item(menu.VALUE, caption, 0, key=key, effect=effect, **fields)
+
+    def build(name):
+        if name == 'files':
+            return menu.Menu('files', 'SD Card Print', [back()] + [
+                menu.Item(menu.ACTION, f, 14, effect='print', arg=f, confirm='confirm_print')
+                for f in files])
+        if name == 'prepare':
+            return menu.Menu('prepare', 'Prepare', [
+                back(),
+                menu.Item(menu.ACTION, 'Auto Home', 29, effect='home'),
+                menu.Item(menu.SUBMENU, 'Move Axis', 27, target='move'),
+                menu.Item(menu.ACTION, 'Disable Steppers', 28, effect='motors_off'),
+                value('Babystep Probe Z', 'z_offset', 'babystep', decimals=2, span=1.0,
+                      live=True, guard='homed:z'),
+                menu.Item(menu.ACTION, 'Cooldown', 33, effect='cooldown'),
+            ])
+        if name == 'move':
+            return menu.Menu('move', 'Move Axis', [
+                back(),
+                value('Move X', 'x', 'move_x', decimals=1, lo=0, hi=220, accel=True,
+                      relative=True, guard='homed:x'),
+                value('Move Y', 'y', 'move_y', decimals=1, lo=0, hi=220, accel=True,
+                      relative=True, guard='homed:y'),
+                value('Move Z', 'z', 'move_z', decimals=1, lo=0, hi=250, accel=True,
+                      relative=True, guard='homed:z'),
+                value('Move Extruder', 'e', 'move_e', decimals=1, span=100, accel=True,
+                      relative=True, guard='extrude'),
+            ])
+        if name == 'tune':
+            return menu.Menu('tune', 'Tune', [
+                back(),
+                value('Speed', 'speed', 'speed', lo=10, hi=999, accel=True),
+                value('Flow', 'flow', 'flow', lo=10, hi=999, accel=True),
+                value('Hotend Temp', 'hotend_target', 'hotend', lo=0, hi=285, accel=True),
+                value('Bed Temp', 'bed_target', 'bed', lo=0, hi=110, accel=True),
+                value('Fan Speed', 'fan', 'fan', lo=0, hi=100, accel=True),
+                value('Babystep Probe Z', 'z_offset', 'babystep', decimals=2, span=1.0,
+                      live=True, guard='homed:z'),
+            ])
+        raise KeyError(name)
+    return build
+
+
+def ui_snapshot(**changes):
+    """A snapshot with what the menus read: homed axes and a hot enough hotend."""
+    values = dict(x=100.0, y=100.0, z=10.0, can_extrude=True)
+    values.update(changes)
+    return idle_snapshot(**values)
+
+
+class UiTestCase(unittest.TestCase):
+    def setUp(self):
+        self.ui = menu.Ui(fake_build())
+        self.snap = ui_snapshot()
+        self.now = 0.0
+
+    def turn(self, direction=1, times=1, gap=1.0):
+        """Turn the knob slowly (one detent a second by default); the last effect."""
+        effect = None
+        for _ in range(times):
+            self.now += gap
+            effect = self.ui.turn(direction, self.now)
+        return effect
+
+    def click(self, snap=None):
+        return self.ui.click(snap or self.snap)
+
+    def open_menu(self, button, *rows):
+        """From the main page: select a button, click it, then walk to each row and click."""
+        self.turn(1, button)
+        self.click()
+        for row in rows:
+            self.turn(1, row - self.ui.top.selected)
+            self.click()
+
+
+class MenuTests(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.menu = fake_build()('tune')
+
+    def test_one_row_per_detent(self):
+        self.menu.move(1)
+        self.assertEqual(self.menu.selected, 1)
+        self.menu.move(-1)
+        self.assertEqual(self.menu.selected, 0)
+
+    def test_clamped_at_both_ends_no_wrap(self):
+        self.menu.move(-1)
+        self.assertEqual(self.menu.selected, 0)
+        self.menu.move(50)
+        self.assertEqual(self.menu.selected, len(self.menu.items) - 1)
+        self.menu.move(1)
+        self.assertEqual(self.menu.selected, len(self.menu.items) - 1)
+
+    def test_back_is_row_zero_and_scrolls_off(self):
+        self.assertEqual(self.menu.items[0].kind, menu.BACK)
+        for _ in range(menu.ROWS):
+            self.menu.move(1)
+        self.assertEqual(self.menu.top, 1)
+
+    def test_last_of_seven_rows_scrolls_by_one_and_back_scrolls_back(self):
+        self.assertEqual(len(self.menu.items), 7)
+        self.menu.move(6)
+        self.assertEqual((self.menu.selected, self.menu.top), (6, 1))
+        self.menu.move(-6)
+        self.assertEqual((self.menu.selected, self.menu.top), (0, 0))
+
+    def test_the_window_follows_the_selection_only_at_its_edges(self):
+        self.menu.move(6)
+        self.menu.move(-3)
+        self.assertEqual((self.menu.selected, self.menu.top), (3, 1))
+
+    def test_a_menu_is_never_accelerated(self):
+        self.ui._stack.append(self.menu)
+        for _ in range(30):
+            self.ui.turn(1, 0.0)
+        self.assertEqual(self.menu.selected, 6)
+
+
+class NavigationTests(UiTestCase):
+    def test_submenu_pushes_and_back_pops(self):
+        self.open_menu(1)
+        self.assertEqual(self.ui.top.name, 'prepare')
+        self.turn(1, 2)
+        self.click()
+        self.assertEqual(self.ui.top.name, 'move')
+        self.turn(-1, 5)
+        self.click()
+        self.assertEqual(self.ui.top.name, 'prepare')
+        self.turn(-1, 2)
+        self.click()
+        self.assertIsNone(self.ui.top)
+
+    def test_back_from_a_first_level_menu_keeps_the_button(self):
+        self.open_menu(1)
+        self.click()
+        self.assertIsNone(self.ui.top)
+        self.assertEqual(self.ui.button, 1)
+
+    def test_main_buttons_clamp_at_both_ends(self):
+        self.turn(-1, 3)
+        self.assertEqual(self.ui.button, 0)
+        self.turn(1, 9)
+        self.assertEqual(self.ui.button, 3)
+
+    def test_print_buttons_clamp_at_both_ends(self):
+        self.ui.reset(menu.PRINT)
+        self.turn(-1, 3)
+        self.assertEqual(self.ui.button, 0)
+        self.turn(1, 9)
+        self.assertEqual(self.ui.button, 2)
+
+    def test_print_opens_files_through_build(self):
+        self.click()
+        self.assertEqual(self.ui.top.name, 'files')
+
+    def test_control_and_level_only_set_a_notice(self):
+        for button in (2, 3):
+            self.ui.reset(menu.MAIN)
+            self.turn(1, button)
+            self.assertIsNone(self.click())
+            self.assertIsNone(self.ui.top)
+            self.assertEqual(self.ui.status(''), menu.NOT_AVAILABLE)
+
+    def test_actions_return_their_effect(self):
+        self.open_menu(1)
+        self.turn(1)
+        self.assertEqual(self.click(), menu.Effect('home'))
+        self.assertEqual(self.ui.top.name, 'prepare')
+        self.turn(1, 2)
+        self.assertEqual(self.click(), menu.Effect('motors_off'))
+
+
+class PrintPageTests(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.ui.reset(menu.PRINT)
+
+    def test_the_page_opens_on_tune(self):
+        self.assertEqual(self.ui.button, 0)
+        self.click()
+        self.assertEqual(self.ui.top.name, 'tune')
+
+    def test_pause_then_resume_while_paused(self):
+        self.turn(1)
+        self.assertEqual(self.click(), menu.Effect('pause'))
+        self.assertEqual(self.click(ui_snapshot(paused=True)), menu.Effect('resume'))
+
+    def test_stop_opens_the_popup_on_cancel(self):
+        self.turn(1, 2)
+        self.assertIsNone(self.click())
+        popup = self.ui.top
+        self.assertEqual(popup.name, 'confirm_stop')
+        self.assertFalse(popup.yes)
+
+    def test_counter_clockwise_selects_confirm_clockwise_cancel(self):
+        self.turn(1, 2)
+        self.click()
+        self.turn(-1)
+        self.assertTrue(self.ui.top.yes)
+        self.turn(1)
+        self.assertFalse(self.ui.top.yes)
+
+    def test_confirm_cancels_and_closes(self):
+        self.turn(1, 2)
+        self.click()
+        self.turn(-1)
+        self.assertEqual(self.click(), menu.Effect('cancel'))
+        self.assertIsNone(self.ui.top)
+
+    def test_cancel_closes_with_no_effect(self):
+        self.turn(1, 2)
+        self.click()
+        self.assertIsNone(self.click())
+        self.assertIsNone(self.ui.top)
+        self.assertEqual(self.ui.button, 2)
+
+
+class FilesTests(UiTestCase):
+    def test_a_file_click_opens_the_print_confirm_with_its_path(self):
+        self.open_menu(0, 2)
+        popup = self.ui.top
+        self.assertEqual((popup.name, popup.text, popup.yes), ('confirm_print', 'dir/b.gcode', False))
+
+    def test_print_gives_the_effect_and_empties_the_stack(self):
+        self.open_menu(0, 2)
+        self.turn(-1)
+        self.assertEqual(self.click(), menu.Effect('print', 'dir/b.gcode'))
+        self.assertIsNone(self.ui.top)
+        self.assertEqual(self.ui.button, 0)
+
+    def test_cancel_returns_to_the_list_with_the_selection_kept(self):
+        self.open_menu(0, 2)
+        self.assertIsNone(self.click())
+        self.assertEqual(self.ui.top.name, 'files')
+        self.assertEqual(self.ui.top.selected, 2)
+
+    def test_no_files_leaves_back_only(self):
+        ui_ = menu.Ui(fake_build(files=()))
+        ui_.click(self.snap)
+        self.assertEqual([i.kind for i in ui_.top.items], [menu.BACK])
+
+
+class EditTests(UiTestCase):
+    def open_tune(self, row, **snap):
+        self.snap = ui_snapshot(**snap)
+        self.ui.reset(menu.PRINT)
+        self.click()
+        self.turn(1, row)
+        self.click()
+
+    def test_click_opens_on_the_snapshot_value(self):
+        self.open_tune(1, speed=120)
+        self.assertEqual(self.ui.editing.value, 120)
+
+    def test_a_detent_changes_one_unit(self):
+        self.open_tune(1, speed=120)
+        self.turn(1)
+        self.assertEqual(self.ui.editing.value, 121)
+        self.turn(-1, 2)
+        self.assertEqual(self.ui.editing.value, 119)
+
+    def test_clamps_at_lo_and_hi(self):
+        self.open_tune(1, speed=11)
+        self.turn(-1, 5)
+        self.assertEqual(self.ui.editing.value, 10)
+        self.turn(1, 2000, gap=1.0)
+        self.assertEqual(self.ui.editing.value, 999)
+
+    def test_click_with_a_changed_value_gives_the_effect(self):
+        self.open_tune(1, speed=120)
+        self.turn(1, 3)
+        self.assertEqual(self.click(), menu.Effect('speed', 123))
+        self.assertIsNone(self.ui.editing)
+
+    def test_click_with_an_unchanged_value_gives_none(self):
+        self.open_tune(1, speed=120)
+        self.turn(1)
+        self.turn(-1)
+        self.assertIsNone(self.click())
+        self.assertIsNone(self.ui.editing)
+
+    def test_a_new_snapshot_during_the_edit_leaves_its_value_alone(self):
+        self.open_tune(1, speed=120)
+        self.turn(1)
+        self.snap = ui_snapshot(speed=50)
+        self.assertEqual(self.ui.editing.value, 121)
+        self.assertEqual(self.click(), menu.Effect('speed', 121))
+
+    def test_a_start_outside_the_range_is_clamped(self):
+        self.open_tune(3, hotend_target=300)
+        self.assertEqual(self.ui.editing.value, 285)
+        self.assertIsNone(self.click())
+
+    def test_decimal_steps_do_not_drift(self):
+        self.open_menu(1, 2, 1)
+        self.snap = ui_snapshot()
+        self.assertEqual(self.ui.editing.value, 100.0)
+        self.turn(-1, 3)
+        self.assertEqual(self.ui.editing.value, 99.7)
+        self.assertEqual(self.click(), menu.Effect('move_x', -0.3))
+
+    def test_turning_in_an_edit_moves_the_value_not_the_row(self):
+        self.open_tune(1, speed=120)
+        self.turn(1, 3)
+        self.assertEqual(self.ui.top.selected, 1)
+
+
+class MoveAndETests(UiTestCase):
+    def open_move(self, row, **snap):
+        self.snap = ui_snapshot(**snap)
+        self.open_menu(1, 2)
+        self.turn(1, row)
+        self.click()
+
+    def test_move_effects_are_relative_to_the_start(self):
+        self.open_move(1, x=100.0)
+        self.turn(1, 5)
+        self.assertEqual(self.click(), menu.Effect('move_x', 0.5))
+
+    def test_move_up_and_down_back_to_the_start_sends_nothing(self):
+        self.open_move(3, z=10.0)
+        self.turn(1, 4)
+        self.turn(-1, 4)
+        self.assertIsNone(self.click())
+
+    def test_the_e_counter_is_zero_on_opening_move(self):
+        self.ui.e = 7.0
+        self.open_move(4)
+        self.assertEqual(self.ui.editing.value, 0.0)
+
+    def test_the_e_counter_holds_the_applied_value(self):
+        self.open_move(4)
+        self.turn(1, 25)
+        self.assertEqual(self.click(), menu.Effect('move_e', 2.5))
+        self.assertEqual(self.ui.e, 2.5)
+        self.click()
+        self.assertEqual(self.ui.editing.value, 2.5)
+        self.turn(-1, 5)
+        self.assertEqual(self.click(), menu.Effect('move_e', -0.5))
+        self.assertEqual(self.ui.e, 2.0)
+
+    def test_opening_move_again_resets_the_counter(self):
+        self.open_move(4)
+        self.turn(1, 5)
+        self.click()
+        self.turn(-1, 4)
+        self.click()
+        self.assertEqual(self.ui.top.name, 'prepare')
+        self.click()
+        self.assertEqual(self.ui.top.name, 'move')
+        self.assertEqual(self.ui.e, 0.0)
+
+    def test_the_e_range_is_start_plus_or_minus_max_e_dist(self):
+        self.open_move(4)
+        self.turn(1, 1500, gap=1.0)
+        self.assertEqual(self.ui.editing.value, 100.0)
+        self.turn(-1, 3000, gap=1.0)
+        self.assertEqual(self.ui.editing.value, -100.0)
+
+
+class BabystepTests(UiTestCase):
+    def open_babystep(self, z_offset=7.15):
+        self.snap = ui_snapshot(z_offset=z_offset)
+        self.open_menu(1, 4)
+
+    def test_each_detent_gives_the_effect_at_once(self):
+        self.open_babystep()
+        self.assertEqual(self.turn(1), menu.Effect('babystep', 0.01))
+        self.assertEqual(self.turn(-1), menu.Effect('babystep', -0.01))
+
+    def test_never_accelerated(self):
+        self.open_babystep()
+        effects = [self.ui.turn(1, 0.0) for _ in range(40)]
+        self.assertEqual({e.arg for e in effects}, {0.01})
+
+    def test_the_range_is_one_mm_each_way_from_the_start(self):
+        self.open_babystep(7.15)
+        for _ in range(110):
+            self.turn(1)
+        self.assertEqual(self.ui.editing.value, 8.15)
+        self.assertIsNone(self.turn(1))
+        for _ in range(210):
+            self.turn(-1)
+        self.assertEqual(self.ui.editing.value, 6.15)
+
+    def test_click_gives_nothing_more(self):
+        self.open_babystep()
+        self.turn(1, 3)
+        self.assertIsNone(self.click())
+        self.assertIsNone(self.ui.editing)
+
+
+class GuardTests(UiTestCase):
+    def test_an_unhomed_axis_refuses_the_edit(self):
+        self.snap = ui_snapshot(x=None)
+        self.open_menu(1, 2, 1)
+        self.assertIsNone(self.ui.editing)
+        self.assertEqual(self.ui.status(''), menu.NOT_HOMED)
+
+    def test_a_cold_hotend_refuses_the_extruder(self):
+        self.snap = ui_snapshot(can_extrude=False)
+        self.open_menu(1, 2, 4)
+        self.assertIsNone(self.ui.editing)
+        self.assertEqual(self.ui.status(''), menu.TOO_COLD)
+
+    def test_babystep_needs_z_homed(self):
+        self.snap = ui_snapshot(z=None)
+        self.open_menu(1, 4)
+        self.assertIsNone(self.ui.editing)
+        self.assertEqual(self.ui.status(''), menu.NOT_HOMED)
+
+    def test_other_axes_homed_does_not_open_an_unhomed_one(self):
+        self.snap = ui_snapshot(y=None)
+        self.open_menu(1, 2, 1)
+        self.assertIsNotNone(self.ui.editing)
+
+
+class ResetTests(UiTestCase):
+    def test_clears_stack_edit_popup_notice_and_button(self):
+        self.open_menu(1, 2, 1)
+        self.turn(1)
+        self.ui.set_notice('hello', '')
+        self.ui.reset(menu.PRINT)
+        self.assertIsNone(self.ui.top)
+        self.assertIsNone(self.ui.editing)
+        self.assertEqual(self.ui.status(''), '')
+        self.assertEqual((self.ui.base, self.ui.button), (menu.PRINT, 0))
+
+    def test_clears_an_open_popup(self):
+        self.ui.reset(menu.PRINT)
+        self.turn(1, 2)
+        self.click()
+        self.ui.reset(menu.MAIN)
+        self.assertIsNone(self.ui.top)
+
+
+class NoticeTests(UiTestCase):
+    def test_shown_while_the_message_is_unchanged(self):
+        self.ui.set_notice('Nope', under='')
+        self.assertEqual(self.ui.status(''), 'Nope')
+
+    def test_cleared_by_the_next_input(self):
+        self.ui.set_notice('Nope', under='')
+        self.turn(1)
+        self.assertEqual(self.ui.status(''), '')
+        self.ui.set_notice('Nope', under='')
+        self.click()
+        self.assertEqual(self.ui.status(''), '')
+
+    def test_superseded_when_the_snapshots_message_changes(self):
+        self.ui.set_notice('Nope', under='old')
+        self.assertEqual(self.ui.status('new'), 'new')
+        self.assertEqual(self.ui.status('old'), 'Nope')
+
+    def test_a_refusal_sits_on_top_of_the_current_message(self):
+        self.snap = ui_snapshot(x=None, message='M117 text')
+        self.open_menu(1, 2, 1)
+        self.assertEqual(self.ui.status('M117 text'), menu.NOT_HOMED)
+        self.assertEqual(self.ui.status('other'), 'other')
+
+
+class RateTests(unittest.TestCase):
+    def burst(self, count, window=0.19, direction=1, rate=None):
+        rate = rate or menu.Rate()
+        multiplier = 1
+        for i in range(count):
+            multiplier = rate.multiplier(direction, i * window / max(count - 1, 1))
+        return multiplier
+
+    def test_slow_turning_is_x1(self):
+        rate = menu.Rate()
+        self.assertEqual([rate.multiplier(1, t) for t in (0.0, 1.0, 2.0, 3.0)], [1, 1, 1, 1])
+
+    def test_detents_in_the_window_earn_x5_x10_x100(self):
+        self.assertEqual(self.burst(7), 1)
+        self.assertEqual(self.burst(8), 5)
+        self.assertEqual(self.burst(13), 5)
+        self.assertEqual(self.burst(14), 10)
+        self.assertEqual(self.burst(21), 10)
+        self.assertEqual(self.burst(22), 100)
+
+    def test_detents_sharing_one_eventtime_count_as_fast(self):
+        rate = menu.Rate()
+        self.assertEqual([rate.multiplier(1, 5.0) for _ in range(8)][-1], 5)
+
+    def test_old_detents_leave_the_window(self):
+        rate = menu.Rate()
+        for _ in range(8):
+            rate.multiplier(1, 0.0)
+        self.assertEqual(rate.multiplier(1, 0.5), 1)
+
+    def test_a_change_of_direction_restarts_the_count(self):
+        rate = menu.Rate()
+        for _ in range(10):
+            rate.multiplier(1, 0.0)
+        self.assertEqual(rate.multiplier(-1, 0.0), 1)
+        self.assertEqual(rate.multiplier(1, 0.0), 1)
+
+
+class RateInEditsTests(UiTestCase):
+    def open_tune(self, row, **snap):
+        self.snap = ui_snapshot(**snap)
+        self.ui.reset(menu.PRINT)
+        self.click()
+        self.turn(1, row)
+        self.click()
+
+    def test_a_fast_spin_on_an_accel_item_multiplies_the_step(self):
+        self.open_tune(1, speed=100)
+        for _ in range(22):
+            self.ui.turn(1, 5.0)
+        # Detents 1-7 at x1, 8-13 at x5, 14-21 at x10, the 22nd at x100.
+        self.assertEqual(self.ui.editing.value, 100 + 7 + 6 * 5 + 8 * 10 + 100)
+
+    def test_a_non_accel_item_ignores_the_rate(self):
+        self.snap = ui_snapshot(z_offset=0.0)
+        self.open_menu(1, 4)
+        for _ in range(30):
+            self.ui.turn(1, 5.0)
+        self.assertEqual(self.ui.editing.value, 0.3)
+
+    def test_a_menu_ignores_the_rate(self):
+        self.open_menu(1)
+        for _ in range(30):
+            self.ui.turn(1, 5.0)
+        self.assertEqual(self.ui.top.selected, 5)
+
+    def test_each_edit_starts_a_fresh_count(self):
+        self.open_tune(1, speed=100)
+        for _ in range(22):
+            self.ui.turn(1, 5.0)
+        self.click()
+        self.click()
+        self.ui.turn(1, 5.0)
+        self.assertEqual(self.ui.editing.value, 101)
