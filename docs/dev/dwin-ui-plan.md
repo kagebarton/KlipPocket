@@ -381,10 +381,30 @@ redraws the whole page with portrait; page switches start with portrait. Whole d
 
 PC test, in addition to step B's:
 
-1. Home, then `SET_GCODE_OFFSET Z_ADJUST=0.05`: Z does not move; the Z offset field goes from -2.85 to -2.80.
+1. Home, then `SET_GCODE_OFFSET Z_ADJUST=0.05 MOVE=1`: the Z field does not change (the nozzle rises 0.05, the
+   babystep, which the field leaves out); the Z offset field goes from -2.85 to -2.80. Without `MOVE=1` the toolhead stays put and the Z field drops by the offset (10.44 to 10.39), by
+   design: the gcode Z follows the offset, so the field shows where the nozzle now is in it.
 2. Start a print with a heat-up: Print Time counts from the start, not from the first extrusion.
 3. During a print, `M112`: the screen goes to the main menu with `Shut down - FIRMWARE_RESTART` on the status
    line. `FIRMWARE_RESTART`: the handshake and the main menu come back.
+
+PC test results (Ken and Claude Sonnet 5.5, 2026-12-06):
+
+- Step 1 first ran without `MOVE=1`: the Z field went 10.44 to 10.39, which is the design above, not a bug.
+  The step now says `MOVE=1`.
+- **Position flashed (0, 0, 0)** on a move after a long idle: X 0, Y 0, and Z -0.05 with a 0.05 offset, for
+  one reading. A sampler of the status objects caught `motion_report.live_position` = (0, 0, 0) for one
+  0.25 s reading while `toolhead.position` stayed correct (114.709, 88.627, 10.44). Cause, from Klipper's
+  `klippy/extras/motion_report.py` (`get_status`): `get_trapq_position` finds no move at the current print
+  time once a move is queued after more than 30 s idle (the old history is dropped, the new move has not
+  started), and the status then reports its (0, 0, 0) default.
+  Fix (Claude Opus 5.5, 2026-12-06): `state.py` reads `toolhead.position` when `live_position` is exactly
+  (0, 0, 0) in X/Y/Z. The commanded position can run ahead of the nozzle by the queued move for that reading;
+  a true (0, 0, 0) shows the same either way. One unit test: a zero reading gives the same X/Y/Z as the real
+  one. Unit tests: 87 in `test_dwin_display.py`; whole directory 305, OK, 8 skipped.
+- Not done yet: steps 2 (Print Time through a print) and 3 (`M112` during a dwell). The PC kit is in the
+  session scratchpad (`pc/gcode.py` sends G-code to Klippy; `pc/pcrun/gcodes/mixed.gcode` is a 6.5 min test
+  print).
 
 ## Later (Ken, 2026-12-06)
 

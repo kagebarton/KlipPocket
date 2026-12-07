@@ -29,12 +29,18 @@ def read(printer, eventtime):
     extruder = status("extruder")
     bed = status("heater_bed")
     gcode = status("gcode_move")
-    homed = status("toolhead")["homed_axes"]
+    toolhead = status("toolhead")
+    homed = toolhead["homed_axes"]
     # Marlin's SHOW_REAL_POS is the stepper position, which its babystep
     # leaves alone: the babystep shows in the Z offset field instead. The
     # toolhead's live position holds Klipper's babystep (the gcode offset,
     # homing_origin), so it is taken out; mesh compensation stays, as in Marlin.
     position = status("motion_report")["live_position"]
+    # The first reading after a move follows a long idle is (0, 0, 0): the
+    # move has not started and the old ones are gone from motion_report's
+    # history. The commanded position stands in for that reading.
+    if tuple(position[:3]) == (0.0, 0.0, 0.0):
+        position = toolhead["position"]
     origin = gcode["homing_origin"]
     # Klipper's z_offset is Marlin's probe offset with the opposite sign.
     probe_z = printer.lookup_object("probe").get_offsets()[2]

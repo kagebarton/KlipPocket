@@ -116,7 +116,7 @@ def idle_objects():
         'gcode_move': FakeObject(
             speed_factor=1.0, extrude_factor=1.0,
             homing_origin=(0.0, 0.0, 0.0, 0.0)),
-        'toolhead': FakeObject(homed_axes=''),
+        'toolhead': FakeObject(homed_axes='', position=(0.0, 0.0, 0.0, 0.0)),
         'motion_report': FakeObject(live_position=(0.0, 0.0, 0.0, 0.0)),
         'probe': FakeProbe(2.85),
     }
@@ -566,6 +566,19 @@ class StateTests(unittest.TestCase):
             motion_report={'live_position': (51.0, 60.0, 0.26, 0.0)},
             gcode_move={'homing_origin': (1.0, 0.0, 0.05, 0.0)})
         self.assertEqual((snap['x'], snap['y'], snap['z']), (50.0, 60.0, 0.21))
+
+    def test_a_zero_live_position_falls_back_to_the_toolhead(self):
+        # Seen on the PC test: one reading of (0, 0, 0) as a move followed a
+        # long idle, which drew X 0, Y 0 and Z minus the babystep.
+        def read(live_position):
+            return self.read(
+                toolhead={'homed_axes': 'xyz', 'position': (114.709, 88.627, 10.44, 0.0)},
+                motion_report={'live_position': live_position},
+                gcode_move={'homing_origin': (0.0, 0.0, 0.05, 0.0)})
+        real = read((114.709, 88.627, 10.44, 3.0))
+        zero = read((0.0, 0.0, 0.0, 3.0))
+        self.assertEqual((zero['x'], zero['y'], zero['z']), (real['x'], real['y'], real['z']))
+        self.assertEqual((zero['x'], zero['y'], zero['z']), (114.71, 88.63, 10.39))
 
     def test_z_offset_is_marlins_probe_offset_moved_by_the_babystep(self):
         # Klipper's z_offset is 2.85 where Marlin's M851 Z is -2.85.
