@@ -232,12 +232,15 @@ set. `homed:<axis>`: `snap[axis] is None` → "Home axes first". `extrude`: `not
 cold" (ProUI `MSG_HOTEND_TOO_COLD`). Klipper refuses again at run time if things changed (idle timeout clearing
 homing, the hotend cooling) and that error reaches the status line (see 4), so no second check here.
 
-**Encoder rate** (`Rate`, used only by edits of `accel` items). ProUI multiplies by 5, 10 or 100 above 40, 70 or
-110 detents a second (`Configuration_adv.h` L1593-1595, `encoder.cpp` L97-108), measured from the gap between two
-detents. Here the gap is unreliable: detents batched into one `buttons_state` message share one receive time,
-and a USB stall on the phone bunches them. So `Rate` counts the detents in the last `RATE_WINDOW = 0.2` s in the
-same direction, this one included: ≥ 22 → ×100, ≥ 14 → ×10, ≥ 8 → ×5, else ×1 (ProUI's rates × 0.2 s). A change
-of direction starts the count again.
+**Encoder rate** (`Rate`, used only by edits of `accel` items). ProUI (`projects/Marlin`, `KT-Oct-2026`)
+multiplies by 5, 10 or 100 above 40, 70 or 110 detents a second (`Configuration_adv.h` L1593-1595,
+`lcd/dwin/common/encoder.cpp` L95-118). It reads the pins only from its main loop and not for 10 ms after a detent
+(`ENCODER_WAIT_MS`, `encoder.h` L48-60), and takes the rate as the detents of one read over the time since the
+previous read. Here a gap is unreliable: detents batched into one `buttons_state` message share one receive
+time, and a USB stall on the phone bunches them. So `Rate` counts the detents in the last `RATE_WINDOW = 0.1` s in
+the same direction, this one included: ≥ 11 → ×1000, ≥ 8 → ×200, ≥ 4 → ×10, else ×1. A change of direction
+starts the count again. The multipliers are larger than ProUI's (Ken, 2026-12-07, "option 2", to be fine-tuned);
+first built as 8/14/22 detents in 0.2 s for ×5/×10/×100. See "Encoder rate on fast spins" in the C2 PC results.
 
 **The menus** (built in `screens.py`; captions from `language_en.h`, icons from `common/dwin_set.h`; a new icon
 ID goes in `ui.py` beside the others):
@@ -831,7 +834,7 @@ Whole-page sizes (bytes, update frame included): files 679, prepare 883, move 86
 |---|---|
 | Menu, Navigation, Print page, Files | As "Unit tests (step C)": scroll window, clamping, base buttons, Stop popup both ways, file confirm and its Cancel keeping the row |
 | Edit, Move and E, Babystep, Guards | Scaled-integer edits (0.1 x 3 is exactly 0.3), range and clamp, relative moves, E counter, live and never-accelerated babystep from 7.15, refusal notices |
-| Reset, Notice, Rate, Rate in edits | Reset clears everything; notice cleared by input and superseded by a new message; 8/14/22 detents in 0.2 s give x5/x10/x100, direction change restarts, only `accel` edits use it |
+| Reset, Notice, Rate, Rate in edits | Reset clears everything; notice cleared by input and superseded by a new message; 8/14/22 detents in 0.2 s give x5/x10/x100 (now 4/8/11 in 0.1 s give x10/x200/x1000, see "Encoder rate on fast spins"), direction change restarts, only `accel` edits use it |
 | Menu pages, Menu changes, Popups | Titles, six rows, cursor, rules, value cells ending at x 250, every page clean and on screen and under 2000 B; field-level diffs for cursor, scroll, value, edit grey, buttons, popup highlight, dashboard under popups, notice |
 | Build menu, State | The four menus as the plan lists them, ranges from the limits, file names without extension cut at 24, `can_extrude`, `limits` |
 | Scripts, Runner | One script per effect (fan 0/50/100/30, move with a negative change and per-axis feed, refused characters); order, one dispatch, merged babysteps, both error kinds, `clear` |
@@ -888,8 +891,78 @@ Steps for Ken (kit directory = `<kit>`):
 12. **Log.** No `Traceback`, `Timer too close`, `Lost communication` in `klippy.log`. `grep 'dwin_display:' klippy.log` has
     the page draws (INFO) and update sizes (DEBUG); send me any line well above the sizes in the table above.
 
-Open until Ken runs this: pin order on the printer (step 2), the babystep sign (6), the beep at `BEEP_TIME` 20 ms (2),
-the scroll feel (8), the rate steps at a fast spin (8; the GATE repeats it on the phone).
+PC test results (Ken and Claude Sonnet 5.5, 2026-12-07; kit rebuilt with `step-c-kit.sh`, firmware
+`voxelab-aquila-gd32f103-dwin-kalico.dict`, printer on the PC's USB). **No heating** was part of this run, by Ken's
+instruction, except the two sensor checks below.
+
+| Step | Reported by Ken | Notes |
+|---|---|---|
+| 1 to 4 | All four correct | Knob order, click and beep, the three refusals, Auto Home, Move X/Y/Z, Disable Steppers, home again. |
+| 5 | Not run | Needs a heated hotend. Move Extruder's "Hotend too cold" refusal was seen in step 3; applying +5.0, the 5.0 on reopening and the reset to 0.0 on leaving Move are untested. |
+| 6 | Clockwise raises the nozzle, live while the knob turns; the Z offset number rises with it (-2.85 toward 0) | Paper-under-the-nozzle test. Marlin's rule, so the sign needs no change. A very fast spin stays at 0.01 a detent; the edit stops at 1.00 both ways. |
+| 7 | Popup is the file name with an (i) icon; buttons work; Print starts the print page | The (i) icon is ProUI's no-thumbnail draw (`confirm_print` above). Log: `Starting SD card print`. |
+| 8 | Speed, Flow, Fan follow on the dashboard | Hotend Temp, Bed Temp and the 5/10/100 rate steps at a fast spin were **not run** (heating). The Tune scroll feel was not reported. |
+| 9 | Pause/Resume, Tune after Pause, Stop popup both ways, Stop ends the print and returns to the main menu | |
+| 10 | Screen goes to the print page with no menu or edit left, back to the main menu at the end | `SDCARD_PRINT_FILE FILENAME=sub/second.gcode` sent from the shell while Move X had an edit open. |
+| 11 | "File name not supported", nothing starts | |
+| 12 | See below | |
+
+- **Tune items took 10 to 15 s to apply** on `dwell-test` (lines of `G4 P20000`). `toolhead.dwell` ends in
+  `_check_pause`, which waits until the move buffer is under `BUFFER_TIME_HIGH` while the file line still holds
+  the gcode mutex, so a menu script (`run_script`) waits for it. On `short-dwell-test` (`G4 P1000`, made in the kit,
+  not in the repo) the same change took about 1 s (Ken). A real print queues moves, so the mutex frees about every
+  `BUFFER_TIME_HIGH` (2 s). **Not tested:** a single long command (`G28`, `M109`, `M190`) holding the mutex, so a
+  Tune change or Stop waits for it; Stop during preheat is the one that matters on the Aquila.
+- **Log (step 12):** no `Traceback`, `Timer too close` or `Lost communication`. Largest whole page: `tune` 944 B,
+  then `files` 874, `prepare` 892, `move` 877, `print` 863, `confirm_stop` 764, `main` 675, `confirm_print` 668.
+  Largest update 455 B (the Tune scroll, as in the table above); every other update under 125 B. Last `Stats`
+  line: `bytes_retransmit=45 bytes_invalid=7` (cumulative over the session, cause not looked into).
+- **Bench wiring:** the hotend and bed thermistors were swapped when the run began. Step 5 as written sent
+  `M104 S200` (Claude; Ken had said no heating and stopped the call, which had already run); the hotend heater
+  heated, the bed sensor read it (bed reading 20 to 62 C with bed target 0 and pwm 0), `TURN_OFF_HEATERS` stopped
+  the heater. Ken swapped the thermistors back. The step 5 text still says `M104 S200`.
+- **Sensor and heater check after the swap** (Ken's request): `M104 S80`, extruder sensor 40 to 87.4 C peak, then
+  80.9 C, bed sensor flat at 20.4 C; then `M140 S30`, bed sensor 20.4 to 32.5 C, extruder only cooling; heaters
+  off. The overshoot is on the pre-change Marlin MPC constants and bed PID that Ken had copied into
+  `firmware/printer-configs/voxelab-aquila-kalico.cfg` that session (uncommitted at the time of writing).
+
+- **Encoder rate on fast spins** (2026-12-07, Move X edit open, printer cold). Ken: his fastest spins never left
+  0.1 a detent. Temporary logging in the kit only (`RATEDBG` in `Rate.multiplier`: detents in the window,
+  multiplier, ms since the previous detent; `BTNDBG` in `buttons.py`: receive time, new states, states in the
+  message), removed by re-running `setup.sh`.
+  - Round 1 (8/14/22 in 0.2 s, ×5/×10/×100), Ken's 3 to 4 fast bursts: 31 detents, at most 4 in any 0.2 s, ×1
+    throughout. Gaps between detents 8 to 1695 ms, most 170 to 1100; the shortest (8 to 52 ms) single, between
+    longer ones. Split at gaps over 250 ms: runs of 5, 3, 4 and 8 detents at 8, 14, 15 and 11 a second. (The
+    previous session's log, 46 detents without gaps: at most 3 in any 0.2 s.)
+  - Round 2, same rule: a slow revolution (about 17 detents, one at a time), then three fast ones (Ken: not sure each
+    was exactly a revolution): 19 detents in 258 ms (about 74 a second), 16 in 321 ms (50), 12 in 223 ms (54). The
+    rule reached ×10, ×10 and ×5. At most 3 states in one `buttons_state` message (the MCU keeps 8 and drops new ones
+    when full, `buttons.c` L48), so no state was dropped. Pin changes per detent: 4 for most; 6, 7, 9 and 10 seen
+    (bounce; a detent lost each time).
+  - Replay of those spins (Move X, mm, net; largest single detent in brackets). "ProUI model": a script modelling
+    `KT-Oct-2026`'s `get_encoder_state`/`encoderReceiveAnalyze`/`get_encoder_delta` (pins read every 1 ms outside the
+    10 ms lockout, 4 pin changes per detent spread evenly over detent times smoothed over 3); reads every 0.5 to 4 ms
+    changed its results by under 3 mm. "Gap": x10/x200/x1000 at 40/75/105 a second from one gap.
+
+    | Spin | ProUI model | 8/14/22 in 0.2 s | 4/8/11 in 0.1 s (option 2) | Gap |
+    |---|---|---|---|---|
+    | Round 1, 8 detents, 11/s | 1.2 (0.5) | 0.8 (0.1) | 1.7 (1.0) | 101.6 (100) |
+    | Round 2, 19 detents, 74/s | 4.3 (0.5), 11 detents counted | 9.7 (1.0) | 187.3 (20) | 465.3 (100) |
+    | Round 2, 16 detents, 50/s | 4.9 (1.0), 12 counted | 5.2 (0.5) | 88.4 (20) | 365.5 (100) |
+    | Round 2, 12 detents, 54/s | 4.3 (1.0), 10 counted | 3.2 (0.5) | 9.3 (1.0) | 27.4 (20) |
+
+  - Ken on the kit: option 2, "a really fast spin still caps, but below that it's better but still slow"; the gap
+    rule, "these jumps don't feel like ProUI". Ken remembers ProUI as fast enough to overshoot often; the model does
+    not show that on Move X (not checked on a ProUI printer). Ken chose option 2 for now, to fine-tune later.
+  - Provenance: option 2's and the gap rule's x10/x200/x1000 came from an old ProUI snapshot
+    (`MriscocProUI/.kilo/worktrees/confused-krill`, `lcd/e3v2/common/encoder.cpp`). `MriscocProUI`
+    `KT-Sep-2026-MPC-side` uses x5/x25/x135; Ken's current build (`projects/Marlin`, `KT-Oct-2026`) uses x5/x10/x100.
+  - Python unit tests after the change: 459, OK, 8 skipped. `./gradlew :app:testArm64DebugUnitTest` not run (no JDK
+    on this PC; it runs the Kotlin tests only).
+
+Still open: Move Extruder apply, Hotend Temp and Bed Temp edits with the rate steps at a fast spin (the GATE repeats
+the rate steps on the phone; now ×10/×200/×1000, so a fast spin on Hotend Temp jumps to its 285 limit), Cooldown,
+the Tune scroll feel, and fine-tuning the encoder rate.
 
 ## Scope worksheet (Ken, 2026-12-07)
 
@@ -916,6 +989,14 @@ wizard** is the most missed. Not now.
 - **Bed tramming wizard** (Ken, 2026-12-07; the feature he misses most). ProUI's Prepare > Bed Tramming (Tramming
   Wizard, Manual Tramming, the four corners and Center) has no Klipper twin. Start from `SCREWS_TILT_CALCULATE` or
   `BED_SCREWS_ADJUST` with a guided screen; the Aquila's probe is magnetic and docks, so the macro has to attach it.
+
+- **MPC dwell time** (Ken, 2026-12-07; a missed feature). Not in Kalico's MPC (see the `voxelab-aquila-kalico.cfg`
+  header, where Marlin's MPC dead-time and side-mass are listed as values that do not carry over). Not worked out yet.
+
+- **Knob fast-spin acceleration** (Ken, 2026-12-07; a missed feature). In the PC test (step 6) a fast spin on the
+  babystep stayed at 0.01 a detent. That is the design (babystep is live and never accelerated, see the babystep
+  rule above), so Ken misses acceleration there. The x5, x10, x100 rate steps for `accel` items (temperatures) were
+  not run at a fast spin (heating). Decide whether babystep gets a gentler acceleration, and keep the 1.00 limit.
 
 - **Faster refresh, if the bandwidth is there.** The status tick is 1 s (`TICK`) and the screen link runs at
   115200 baud (`baud:` option, about 11.5 KB/s). Once step B's bytes per tick are measured idle and while
