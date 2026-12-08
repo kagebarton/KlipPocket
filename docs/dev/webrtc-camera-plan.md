@@ -1,0 +1,812 @@
+# Plan: WebRTC camera for KlipPocket
+
+Model: Claude Sonnet 5.5
+
+Port the WebRTC camera from Ken's octo4a fork to KlipPocket's camera server on port 8889, next
+to MJPEG and snapshots. Add two switches (MJPEG, WebRTC), list the camera in Moonraker so Fluidd
+and Mainsail pick it up, and let the 4400 dashboard play WebRTC. The work is headed upstream to
+Brozinga/KlipPocket; Ken decides about the pull request after the on-device GATE (§10) passes.
+
+Context: `aquila-plan.md` §5 and Phase 3.
+
+## 1. Decisions
+
+From Ken's handoff (2026-12-08):
+
+- Dependency `com.infobip:google-webrtc:1.0.0035529`, the version tuned on this phone. Not the
+  newer 1.0.48246t.
+- Both signaling flows: client offers (`offer` → `answer`), and server offers (`request` → server
+  offer → client `answer`, plus `remote_candidate`).
+- Two switches, MJPEG and WebRTC, both on by default. Both off means the camera does not start.
+- License: Ken decides before any PR, not before coding (§5).
+
+From Ken's answers (2026-12-08):
+
+- **Registration: an include file.** The main app process writes `config/klippocket_webcam.conf`
+  before every printer start; `moonraker.conf` includes it (§8.7).
+- **One listed camera, WebRTC preferred.** WebRTC on: one `webrtc-camerastreamer` entry. WebRTC off,
+  MJPEG on: one MJPEG entry. Both off: none.
+- **MJPEG off** stops the MJPEG stream for LAN clients (404) and leaves it out of Moonraker.
+  Loopback clients keep it: the app's preview tab and the dashboard's MJPEG relay. `/snapshot`
+  stays on while the camera runs.
+- **Dashboard (4400): WebRTC, with MJPEG as the fallback.**
+- **Preview tab: stays on loopback MJPEG.** Ken rarely uses it; the dashboard is his main UI.
+
+Assumptions (say so if wrong):
+
+- The existing **Enable camera server** switch stays as the master switch. The two new switches sit
+  under it. The camera runs when the master is on and at least one stream is on.
+- The dashboard's settings card gets the same two switches, since it mirrors the app's camera
+  settings and is Ken's main UI (§8.8).
+
+## 2. State
+
+- Repo `/home/ken/projects/KlipPocket`. Code goes on `feat/webrtc-camera`, cut from `main` at
+  `a67453b` (Brozinga PR #36 merge). On 2026-12-08, `main` = `origin/main` = Brozinga's `main`
+  (checked with the GitHub compare API: 0 ahead, 0 behind). No `upstream` remote; don't add one.
+- This plan lives on `aquila` only. The feature branch stays code-only (CLAUDE.md, Branches).
+- `aquila` does not touch `Prefs.kt`, `CameraService.kt` or anything else this plan edits, except
+  `app/build.gradle`, where it adds `klipper_dwin_display` to the add-on lists. That is a different
+  hunk from the dependency line here, so no conflict.
+- Don't push and don't open a PR. Ken decides.
+- To record results here: commit the feature work first (never switch with uncommitted changes),
+  `git switch aquila`, edit §11, commit with a plain sentence, `git switch feat/webrtc-camera`.
+
+## 3. Source
+
+`github.com/kagebarton/octo4a`, branch `master` at `4dbc2c9`. Clone it into your own scratchpad
+(the planning session's clone is gone).
+
+| File | What to take |
+|---|---|
+| `app/app/src/main/java/com/octo4a/camera/WebRTCManager.kt` (359 lines) | Nearly verbatim (§8.4) |
+| `app/app/src/main/java/com/octo4a/camera/MJpegServer.kt`, `serveWebRTC()` | The protocol only. KlipPocket has no NanoHTTPD on 8889, so the HTTP side is rewritten (§8.2, §8.3) |
+| `app/app/src/main/java/com/octo4a/camera/CameraService.kt`, `sendFrame()` | The idea only: push NV21 frames when a peer is connected, skip work nobody watches (§8.5) |
+
+**Provenance.** The base is `ed0e3c2` "Add WebRTC streaming support" by yulonger
+(`yulonger@outlook.com`, 2026-02-27, from `github.com/yurhett/octo4a`). That commit is a squash of a
+side history which also holds yurhett's switch to the Infobip build (`5b92cde`) and a
+`copilot-swe-agent[bot]` commit that matched the signaling to camera-streamer (`0139a76`). Ken
+merged it at `158741d` and tuned it from `28e6c71` to `0f05604` (2026-10-03/04).
+
+The handoff's range `186ee23..0f05604` excludes `186ee23` itself in git notation, and `8085bde` and
+`bfae88f` already lie inside it. What ports, by Ken's commit:
+
+| Commit | Change | In KlipPocket |
+|---|---|---|
+| `28e6c71`, `45df838` | Encode only for protocols someone watches (idle skip) | Ported as the frame gate (§8.5) |
+| `186ee23` | Answer client offers (OctoPrint flow), Unified Plan, stream id | Ported |
+| `cdf2703`, `0f05604` | Prefer H.264 in both flows | Ported (`preferH264`) |
+| `bfae88f` | Malformed `/webrtc` requests can't kill the app | Ported to the new route (§8.3) |
+| `4d6c60e` | 15 s grace for a DISCONNECTED peer | Ported |
+| `3c58de1` | Safe peer disposal, setup and connect timeouts, peer cap | Ported |
+| `3fa88ea`, `cafd892` | Free WebRTC on destroy; application context | Ported |
+| `d0db31f` | No EGL context, no internal tracer | Ported |
+| `8085bde` | Server holds the manager; smaller `/webrtc` | Shape followed |
+| `bdeeaa1`, `b31443d`, `38e4401`, `72627cd`, `da41303`, `a27b23b`, `a631b3b` | CameraX cropping, native NV21 conversion, MJPEG frame handling, bind counting | Not ported: KlipPocket uses Camera2 and its own MJPEG path |
+
+## 4. What the code does today
+
+Facts the design rests on (all at `a67453b` unless noted).
+
+**Camera server** (`service/CameraService.kt`, 800 lines, own `:camera` process):
+
+- A raw `ServerSocket` on 8889 (`ServerThread`, L698-728), not NanoHTTPD. The accept thread reads
+  the request line with a throwaway `BufferedReader` (L717-719). That reader buffers past the first
+  line, so a POST's headers and body would be lost. A client that connects and sends nothing blocks
+  every later connection.
+- Routes come from `CameraHttp` (in `utils/CameraRules.kt`): `/torch*` (loopback only),
+  `/snapshot` and `/webcam/?action=snapshot` (one JPEG), anything else gets the MJPEG stream. All
+  answers are `HTTP/1.0`, `Connection: close`, `Access-Control-Allow-Origin: *`.
+- Frames: Camera2 `ImageReader` (YUV_420_888, 4 images) on the camera thread. When no MJPEG or
+  snapshot client is connected the frame is dropped (L551). Otherwise one frame at a time goes to
+  the single-thread `IO_POOL`, is copied into an NV21-ordered array (Y, then the V and U planes) and
+  compressed to JPEG. Rotation is applied to the JPEG afterwards (`Prefs.cameraRotation`).
+- The camera opens when the service starts and stays open; there is no bind-on-demand.
+- `onDestroy` ends with `Process.killProcess(myPid())`. Settings changes restart the service
+  (`KlipperInstance.onCameraSourceChanged`), because `:camera` only sees Prefs as they were when it
+  started.
+
+**Who reads the camera:**
+
+| Consumer | How |
+|---|---|
+| App preview tab (`ui/screens/CameraPreviewScreen.kt`) | MJPEG from `127.0.0.1:8889` |
+| Dashboard camera tab (`firmwareweb/AndroidControlBackend.openCameraStream`) | MJPEG from `127.0.0.1:8889`, relayed on `/api/camera/stream` |
+| Flash (`utils/CameraTorchClient.kt`, Moonraker power device) | `/torch/*` on `127.0.0.1:8889` |
+| Fluidd / Mainsail | Whatever camera the user added by hand (docs/webcam.md); the app lists none |
+| Timelapse (`moonraker_timelapse`) | The first Moonraker webcam's `snapshot_url`; with none, `http://127.0.0.1:8889/snapshot` |
+| Obico (`CompanionConfig.kt`: `disable_video_streaming = True`) | Snapshots only. Prefers a webcam whose service contains `mjpeg`; otherwise takes a `webrtc` one's `snapshot_url` |
+| OctoEverywhere | Rewrites a `.../webrtc` stream URL to `.../stream` and probes it for MJPEG |
+
+**Moonraker config:** `BaseMoonrakerService` writes `moonraker.conf` from
+`assets/moonraker/default.conf` only when the file is missing (L143-161), in the `:moonraker_N`
+process. The template has no `[webcam]`. The vendored Moonraker (v0.11.0):
+
+- supports `[include file]`, but a missing file is a fatal config error;
+- resolves a relative webcam URL to `http://127.0.0.1` on **port 80** (Obico does the same).
+
+**Frontends** (the bundled versions, Mainsail v2.19.0 and Fluidd v1.37.5, read from source):
+
+- Both resolve a relative `stream_url` against the page's origin. That is WebService on 4408 /
+  4409 / 4410, which forwards only `/printer|api|access|machine|server` to Moonraker and nothing to
+  the camera.
+- Both show every enabled webcam by default ('all').
+- Mainsail `webrtc-camerastreamer`: the first `request` POST has no Content-Type (no CORS
+  preflight). The `answer` and `remote_candidate` POSTs send `application/json` (preflight). It
+  sends ICE candidates only when the reply contains `iceServers`. On a 500 it retries without STUN.
+  It restarts the stream 5 s after the connection goes `failed` or `disconnected`.
+- Fluidd `webrtc-camerastreamer`: every POST sends `application/json` (preflight). It requires
+  `Content-Type: application/json` on the offer reply. It sends candidates when the reply's
+  `iceServers` is an array. It retries 2 s after a signaling failure.
+- Mainsail's MJPEG client appends `?timestamp=...` (or `&timestamp=`); the server ignores it.
+
+**Dashboard (4400):** a CSP with `connect-src 'self'` (`FirmwareWebRules.CSP`), so its page cannot
+POST to :8889. JSON bodies are capped at 8 KB and pre-parsed before routing
+(`FirmwareWebServer`, L97-102). State-changing calls need the `x-klippocket` guard header. Its
+texts come from `scripts/gen_firmware_web_i18n.py` (5 languages, no Spanish).
+
+**Build:** flavors `armv7`, `arm64`, `x86_64` with `abiFilters`; `minSdk 21`; release is R8-minified
+with `proguard-rules.pro`; native libraries are packed compressed (no packaging override).
+
+**The AAR** (checked 2026-12-08): no minSdk, no consumer ProGuard rules, no `javax.annotation`
+references. `jni/` also carries `.ninja_log`, `.ninja_deps` and `libwebrtc.jar`, which packaging
+should ignore (check, C2).
+
+| ABI | `libjingle_peerconnection_so.so` | gzip estimate |
+|---|---|---|
+| armeabi-v7a | 5.95 MB | 3.6 MB |
+| arm64-v8a | 9.20 MB | 4.2 MB |
+| x86_64 | 11.56 MB | 4.7 MB |
+| x86 | 11.28 MB | not built |
+
+## 5. License
+
+octo4a is AGPL-3.0; KlipPocket is GPL-3.0. GPLv3 §13 permits combining GPL code with AGPLv3 code
+in one work, but the AGPL parts keep their terms. That includes the AGPL's own §13: users who
+interact with a modified version over a network must be offered its source, and `/webrtc` is
+exactly such interaction. KlipPocket already ships two AGPL programs, moonraker-obico and
+OctoEverywhere, but as separate programs; this port compiles AGPL-derived code into the app itself.
+
+Ken's own octo4a commits are his to relicense. yulonger's base is not, nor yurhett's and the
+Copilot-agent lines folded into it. Options for Ken, before any PR:
+
+1. Ask yulonger (and yurhett) to license their part under GPL-3.0 as well.
+2. Keep the ported files under AGPL-3.0 with a header saying so, and state it in the PR and README.
+3. Rewrite the base parts from the camera-streamer protocol without the octo4a code. The tuning is
+   Ken's, but this is the most work.
+
+Upstream's maintainer may decline AGPL code either way. This is not legal advice.
+
+What the builder does now: a one-line provenance comment at the top of `WebRTCManager.kt`. No
+license header until Ken decides. C2's commit message names yulonger, the source repository, the
+commit and the license, and ends with `Co-authored-by: yulonger <yulonger@outlook.com>` (the email
+is public in octo4a's history).
+
+## 6. Conflicts and contradictions
+
+1. **No generated `[webcam]` entries exist.** Registration is new work: the include file (§8.7).
+2. **Relative URLs can't work.** Browsers would resolve them to WebService's port, and Moonraker,
+   Obico and timelapse to port 80. URLs are absolute with the phone's LAN address, written at each
+   printer start. If the address changes, the entry is stale until the next printer start. If the
+   printer starts before Wi-Fi is up, the last known address is used (§8.7). A DHCP reservation for
+   the phone avoids both.
+3. **"Obico needs MJPEG"**: it needs `/snapshot`, not the stream, and it uses a WebRTC entry's
+   `snapshot_url` when no MJPEG entry exists. `/snapshot` stays on while the camera runs.
+4. **The preview tab and the dashboard read MJPEG over loopback.** Hence MJPEG-off only refuses LAN
+   clients.
+5. **octo4a's camera is CameraX + NanoHTTPD; KlipPocket's is Camera2 + raw sockets.** Only
+   `WebRTCManager` ports nearly verbatim. The route, the request parsing and the frame feed are
+   new code.
+6. **The request-line read** swallows POST bodies and stalls the server on a silent client. Browsers
+   can open idle preconnect sockets, which makes the stall likelier once the server takes POSTs.
+   Fixed in C1, which is needed for `/webrtc` and also fixes the pre-existing stall.
+7. **`onStreamActiveStatusChanged`** exists in octo4a to bind the camera when a peer connects.
+   KlipPocket keeps the camera open, so it is dropped.
+8. **Prefs are cached per process.** `:camera` restarts on change (existing pattern). A
+   `:moonraker_N` process can outlive a stop (aquila plan, Phone bring-up, the same issue for
+   `:klippy_0`), so the include file is written by the main process, not by Moonraker's.
+9. **R8.** The AAR has no consumer rules; libwebrtc calls Java by name over JNI. Keep rules are
+   needed, and the GATE runs a debug build, so a release build is only checked statically (C2).
+10. **The dashboard can't reach :8889** (CSP `connect-src 'self'`; 8 KB body cap). Signaling goes
+    through a new same-origin route that relays to the camera server. Video still flows directly
+    between the phone and the browser.
+11. **Upstream users who enable the camera** will get a new `klippocket` tile in Fluidd/Mainsail
+    on upgrade (both switches default on), next to any camera they added by hand, and a one-time
+    `[include]` line in their `moonraker.conf`. The docs tell them to delete their hand-added camera.
+    Raise it in the PR.
+12. **camera-streamer's `keepalive` data channel** (`keepAlive: true` in the request) is not
+    implemented. Neither frontend needs it; liveness comes from ICE state, the 15 s grace and the
+    30 s connect timeout.
+13. **With both protocols watched,** the JPEG encode paces WebRTC frames, because `IO_POOL` handles
+    one frame at a time. Accepted; WebRTC alone runs at the camera's rate.
+14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
+    run needs the workflow on `main`). A debug APK built on the dev machine has a different
+    signature from the installed app, and uninstalling wipes the printer profile. See §10.
+15. **The UI tests** (`connectedArm64DebugAndroidTest`) erase the app's data on the device. Never run
+    them on Ken's phone; they aren't part of this plan.
+
+## 7. Scope
+
+**In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
+switches (app and dashboard), the generated Moonraker entry, WebRTC in the dashboard camera tab,
+strings in every locale, and docs in every language.
+
+**Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
+(the reply's `iceServers` is empty; WebRTC is LAN-only, and remote viewers use OctoEverywhere or Obico
+with MJPEG and snapshots). The keepalive data channel. Audio. Upgrading the library. Proxying camera
+paths through WebService. Registration through Moonraker's database.
+
+**Pre-existing issues seen, not fixed here** (candidates for `docs/dev/open-issues.md`):
+
+- The NV21 copy assumes interleaved chroma (pixel stride 2) and a row stride equal to the width.
+  Both MJPEG and WebRTC inherit it. It holds on the Redmi Note 4 at 640×480; the GATE watches 720p
+  for skew or wrong colors.
+- `ServerThread.run` rethrows any exception, which kills `:camera` (e.g. port 8889 already in use).
+
+## 8. Design
+
+### 8.1 Camera server routes (8889)
+
+| Request | MJPEG on | MJPEG off | WebRTC off |
+|---|---|---|---|
+| `GET /snapshot`, `GET /webcam/?action=snapshot` | JPEG | JPEG | JPEG |
+| `/torch*` | loopback only, unchanged | same | same |
+| `POST`, `OPTIONS /webrtc` | signaling (§8.3) | signaling | 404 |
+| `GET /webrtc` | 405 | 405 | 404 |
+| Any other `GET` (the stream) | stream | loopback: stream; LAN: 404 | per MJPEG column |
+| No request line within 5 s, or EOF | close | close | close |
+
+The camera doesn't run at all when both switches are off.
+
+### 8.2 Request handling
+
+- The accept loop only accepts and hands each socket to `REQUEST_POOL` (a cached pool of daemon
+  threads named `beam_camera_request`).
+- A request task sets `tcpNoDelay` and a 5 s read timeout. It reads the request line byte by byte
+  with `CameraHttp.readLine` (ASCII, at most 2 KB, CR/LF stripped, no read-ahead), so headers and
+  body stay in the socket. Then it routes:
+  - torch → `answerTorch` (unchanged);
+  - `/webrtc` → `answerWebRtc` (§8.3);
+  - stream or snapshot → `CameraHandlerThread`, as today.
+  - A null line (timeout, EOF, IO error) closes the socket instead of starting a stream. Update the
+    comment on `isSnapshotRequest`, which promises the stream for a missing line;
+    `isSnapshotRequest(null)` itself stays `false`.
+- For `/webrtc`: `CameraHttp.readHeaders` (lower-cased names, at most 8 KB in total). A POST needs a
+  `Content-Length` (411 without one) of at most 64 KB (413). Read exactly that many bytes, with the
+  same 5 s timeout.
+- The whole task is wrapped in `try`/`catch`, and the socket is closed in `finally`.
+  `StackOverflowError` from org.json is caught in the parser (§8.3). Nothing may escape a pool
+  thread, because an uncaught throwable kills `:camera`.
+
+### 8.3 Signaling
+
+Pure parts in a new `utils/WebRtcRules.kt` (`object WebRtcSignal`). The socket handling goes in a
+new `service/CameraWebRtcRoute.kt` (`internal fun answerWebRtc(...)`), so `CameraService.kt` doesn't
+grow; it follows the `answerTorch` precedent.
+
+| Client sends | Server does | Reply (200, `application/json`) |
+|---|---|---|
+| `{"type":"request", ...}` (`iceServers`, `keepAlive` ignored) | `createOffer()` | `{"type":"offer","sdp":...,"id":...,"iceServers":[]}` |
+| `{"type":"offer","sdp":...}` | `answerOffer(sdp)` | `{"type":"answer","sdp":...,"id":...}` |
+| `{"type":"answer","id":...,"sdp":...}` | `processAnswer(id, sdp)` | `{}` |
+| `{"type":"remote_candidate","id":...,"candidates":[{candidate,sdpMid,sdpMLineIndex},...]}` | `addIceCandidate` for each; skip null entries and empty `candidate` strings | `{}` |
+| `OPTIONS` | preflight | 204 with `Access-Control-Allow-Methods: POST, OPTIONS` and `Access-Control-Allow-Headers: *` |
+| Anything else, malformed or too deep JSON | | 400 |
+| Offer or answer creation failed | | 500 (`text/plain`) |
+
+Every answer: `HTTP/1.0`, `Connection: close`, `Access-Control-Allow-Origin: *`, a byte-exact
+`Content-Length`. CORS must be on error answers too, or browsers can't read the status (Mainsail's
+STUN fallback depends on reading the 500).
+
+`WebRtcSignal`:
+
+- `parse(body): Message?`, with `Message` = `Request | Offer(sdp) | Answer(id, sdp) |
+  Candidates(id, list)`. It catches `JSONException` and `StackOverflowError` and returns null.
+- The reply builders.
+- `preferH264(sdp)`, moved out of the manager so it can be tested.
+
+A candidate that arrives before the answer is applied fails in libwebrtc. That is harmless: the
+browser's checks against the server's host candidates find it as peer-reflexive. Don't buffer
+candidates.
+
+### 8.4 `WebRTCManager` port
+
+New file `service/WebRTCManager.kt`. Take octo4a's file as is, except:
+
+- package, and a one-line provenance comment (§5);
+- `STREAM_ID = "klippocket"`;
+- drop `onStreamActiveStatusChanged` and `updateStreaming`'s callback (§6.7); keep `isStreaming`;
+- reword the comment that says OctoPrint doesn't reconnect: the 15 s grace now serves Mainsail's and
+  Fluidd's own retries and brief Wi-Fi drops;
+- `preferH264` calls `WebRtcSignal.preferH264`;
+- `pushFrame`'s `e.printStackTrace()` becomes `Log.w`. No `Log.d` and no per-frame logging anywhere.
+  The `Log.i` on peer close and the `Log.w` on setup failures stay: they are operational.
+
+Keep the constants (15 s grace, 10 s setup, 30 s connect, 3 peers), the threading rule (everything
+on `peerEvents`), `frameLock`, and both encoder/decoder factory choices.
+
+### 8.5 Frame feed (in `CameraService`)
+
+- `private var webRtc: WebRTCManager? = null`, created and `init()`ed in `onCreate` **before**
+  `ServerThread` starts, and only when WebRTC is on (C3; C2 creates it always). `ServerThread` is a
+  static nested class, so pass the manager in through its constructor.
+- `onDestroy`: `webRtc?.release()` before the process is killed. It won't finish, and doesn't need
+  to; it is there so the code stays correct if the kill ever goes.
+- Gate (L551): `toJpeg = handlerThreads.isNotEmpty()`, `toWebRtc = webRtc?.isStreaming == true`.
+  Drop the frame when neither is wanted or `encoding` is already set.
+- On `IO_POOL`:
+  - WebRTC first: take an array, copy the planes, then
+    `pushFrame(array, img.width, img.height, Prefs.cameraRotation) { give(array) }`.
+  - Then JPEG, if wanted: take a second array, copy, compress, give it back, as today.
+  - Two arrays, as octo4a does, rather than one shared array with a reference count.
+- Replace the per-callback `bufferStack` with a small thread-safe pool: `take(size)` returns a pooled
+  array only if its size matches exactly, else allocates; `give` keeps at most 3. libwebrtc returns
+  arrays from its own threads, sometimes after `pushFrame` returns. Pull the plane copy into one
+  function used by both paths.
+- WebRTC rotation travels as frame metadata; the browser turns the picture. Zoom and resolution
+  apply already, since both paths share the Camera2 frames.
+
+### 8.6 Switches
+
+- `Prefs.isCameraMjpegEnabled` (key `camera_mjpeg`, default `true`) and
+  `Prefs.isCameraWebRtcEnabled` (`camera_webrtc`, default `true`). Derived:
+  `Prefs.isCameraRunning = isCameraEnabled && (mjpeg || webrtc)`.
+- Rules in `utils/CameraRules.kt`, `object CameraStreams`:
+  - `shouldRun(enabled, mjpeg, webrtc)`;
+  - `servesStream(mjpeg, loopback) = mjpeg || loopback`;
+  - `listed(enabled, mjpeg, webrtc): Service?`, which gives `WEBRTC` when it should run and WebRTC is
+    on, else `MJPEG` when it should run, else null. `Service` carries the Moonraker name:
+    `webrtc-camerastreamer` or `mjpegstreamer`.
+- Every place that starts the camera or shows it uses `isCameraRunning`:
+  - `KlipperInstance` L454 (printer RUNNING), `ensureCameraServer` (L686), the rebind in
+    `onCameraSourceChanged` (L712);
+  - `NavHost` (camera tab, L78-80 and L124) and `PrintMonitorViewModel.cameraEnabled`;
+  - `AndroidControlBackend.openCameraStream`;
+  - `SettingsViewModel.setCameraEnabled` and `refreshCameraSwitch`, which today pass the master value
+    straight to `onCameraConfigChanged` and would start the camera with both streams off. They pass
+    `Prefs.isCameraRunning` instead.
+
+  The master switch row keeps showing `isCameraEnabled`.
+- `AppState`: flows for the two switches and a `cameraRunning` flow, refreshed where `cameraEnabled`
+  is.
+- Changing either switch calls a new `KlipperInstance.onCameraStreamsChanged()`: stop the service if
+  it is bound, then bind it again if `isCameraRunning`. That covers on→off, off→on and a restart for
+  `:camera` to read the new Prefs.
+- Settings UI (`ConfigScreen`, camera section): two `KlipSwitchRow`s right under **Enable camera
+  server**, then the hint as `bodyMedium` / `InkMuted` text, as `ObicoServerHint` is shown.
+
+Strings (`values*/strings.xml`). Check the wording against each locale's existing word for
+"printer" and adjust if it differs:
+
+| Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
+|---|---|---|---|---|---|---|
+| `CameraMjpeg` | MJPEG stream | Transmisión MJPEG | Stream MJPEG | Поток MJPEG | MJPEG 视频流 | MJPEG 影像串流 |
+| `CameraWebRtc` | WebRTC stream | Transmisión WebRTC | Stream WebRTC | Поток WebRTC | WebRTC 视频流 | WebRTC 影像串流 |
+| `CameraStreamsHint` | Fluidd and Mainsail get WebRTC when it is on, otherwise MJPEG. They see a change after the next printer start. With both off, the camera does not start. | Fluidd y Mainsail reciben WebRTC cuando está activado; si no, MJPEG. Verán el cambio tras el próximo arranque de la impresora. Con ambos desactivados, la cámara no se inicia. | O Fluidd e o Mainsail recebem WebRTC quando ativado; caso contrário, MJPEG. Eles veem a mudança após o próximo início da impressora. Com os dois desativados, a câmera não inicia. | Fluidd и Mainsail получают WebRTC, если он включён, иначе MJPEG. Изменение вступит в силу после следующего запуска принтера. Если оба выключены, камера не запускается. | 开启 WebRTC 时，Fluidd 和 Mainsail 使用 WebRTC，否则使用 MJPEG。更改在下次启动打印机后生效。两者都关闭时，摄像头不会启动。 | 開啟 WebRTC 時，Fluidd 和 Mainsail 使用 WebRTC，否則使用 MJPEG。變更會在下次啟動印表機後生效。兩者皆關閉時，相機不會啟動。 |
+
+### 8.7 Moonraker registration
+
+- `assets/moonraker/default.conf` ends with `[include klippocket_webcam.conf]`.
+- `MoonrakerConfig`:
+  - `WEBCAM_INCLUDE = "klippocket_webcam.conf"`;
+  - `webcamConfig(service: CameraStreams.Service?, host: String): String`;
+  - `withWebcamInclude(text): String`, which appends the include line unless a line equal to it
+    (trimmed, case-insensitive) already exists, and changes nothing else.
+- The generated file, WebRTC case:
+
+  ```ini
+  # Written by KlipPocket before every printer start, from Settings > Camera.
+  # Changes made here are lost. To hide the camera, turn off its streams in the app.
+  [webcam klippocket]
+  service: webrtc-camerastreamer
+  stream_url: http://192.168.1.3:8889/webrtc
+  snapshot_url: http://192.168.1.3:8889/webcam/?action=snapshot
+  ```
+
+  MJPEG case: `service: mjpegstreamer`, `stream_url: http://<host>:8889/webcam/?action=stream`,
+  the same `snapshot_url`. None: the two comment lines only. Leave `rotation` at its default of 0,
+  since the phone already turns the picture. The name `klippocket` keeps the webcam's uid (Moonraker
+  derives it from the name) stable across switch changes, and doesn't collide with a camera a user
+  named "phone".
+- Host: new `utils/LanAddress.kt`.
+  - `pick(candidates, lastKnown)` is pure. It prefers an interface named `wlan*`, then `eth*`, then
+    any other site-local IPv4 (10/8, 172.16/12, 192.168/16) that isn't cellular (`rmnet*`,
+    `ccmni*`), then `lastKnown`, then `127.0.0.1`.
+  - A small Android function lists the candidates from `NetworkInterface`.
+  - A host found on an interface is saved to `Prefs.lastLanHost` (`camera_last_lan_host`).
+  - The dashboard and the preview tab have their own address lists for other purposes; leave them.
+- Writer, new `service/MoonrakerWebcam.kt`, `write(configDir, service, host)`:
+  - `mkdirs`, then write `klippocket_webcam.conf` through a temp file, `fd.sync()` and `renameTo`.
+    The aquila bring-up saw files come back as 0 bytes after a reset.
+  - If `moonraker.conf` exists, apply `withWebcamInclude` and write it back the same way, only when
+    it changed. If it doesn't exist yet, the template creates it with the include.
+- Called from `KlipperInstance.start()` in the main process, before the Moonraker service is bound
+  (around L150), with `CameraStreams.listed(...)` and `LanAddress`. A failure is logged; Moonraker
+  then reports the missing include in `moonraker.log`.
+- Switch changes reach Fluidd/Mainsail at the next printer start (the hint says so). The app never
+  restarts Moonraker by itself, because that could interrupt a print.
+
+### 8.8 Dashboard
+
+- `AndroidControlBackend`:
+  - the settings `camera` object gains `mjpeg` and `webrtc`;
+  - `applySetting` handles `cameraMjpeg` and `cameraWebRtc` through the same `SettingsViewModel`
+    setters as the app;
+  - `camera()` gains `running` and `webrtc` (on and running);
+  - `openCameraStream` checks `isCameraRunning`.
+- New `ControlBackend.webRtcSignal(body: String): CameraReply?`, with
+  `data class CameraReply(status, contentType, body)`; null when the camera server can't be reached.
+  The Android side posts the body to `127.0.0.1:8889/webrtc` (`HTTP/1.0`, connect timeout 1.5 s as
+  `openCameraStream` uses, read timeout 15 s, longer than the 10 s setup timeout) and parses the
+  answer with `CameraHttp.readLine`/`readHeaders`. Don't write another HTTP reader.
+- `FirmwareWebServer`: `POST /api/camera/webrtc`, authenticated and guarded like the other camera
+  POSTs. It is exempt from the 8 KB JSON pre-parse (as `/api/upload` is), takes at most 64 KB (413),
+  and passes the reply's status, type and body through. 503 when `webRtcSignal` returns null.
+- `assets/firmware_web/app.js`, camera tab:
+  - when `cam.webrtc`, play WebRTC in a `<video autoplay muted playsinline>` that is reused across
+    renders like `camImg`. The flow is Mainsail's server-offer flow over the `api()` helper:
+    `request` → offer → `RTCPeerConnection({iceServers: []})` → recvonly video transceiver →
+    trickle `remote_candidate` → answer;
+  - fall back to today's MJPEG `<img>` when WebRTC is off, when the relay answers 404 or 503, on
+    `failed`, or when not connected 10 s after the answer. Stay on MJPEG until the tab is opened
+    again;
+  - `stopStream` closes the peer connection and clears `srcObject`;
+  - `tapFocus` uses `videoWidth`/`videoHeight` for the video;
+  - a small muted label under the view says `WebRTC` or `MJPEG` (protocol names, not translated);
+  - `cam.enabled` false keeps the `cameraOff` box. Enabled but not running (both switches off)
+    shows `CameraStreamsHint`.
+- Settings card: two `switchRow`s after `EnableCamera`, then the hint.
+- `scripts/gen_firmware_web_i18n.py`: add `CameraMjpeg CameraWebRtc CameraStreamsHint` to
+  `FROM_APP`, then run it (the Python tests check the file is current).
+
+## 9. Commits
+
+Rules for every commit:
+
+- Upstream conventional style. Tests ride with the code.
+- No debug logging: no new `Log.d`, `println` or `printStackTrace`.
+- Run `./gradlew :app:testArm64DebugUnitTest` and `./gradlew :app:assembleArm64Debug`, then read
+  `git diff --cached` against this section, before committing.
+- Unit tests follow the existing style: pure rules in plain JUnit (`CameraRulesTest`,
+  `MoonrakerConfigTest`), Prefs readers against `FakeSharedPreferences` (`PrefsTest`), setters under
+  Robolectric (`PrefsSettersTest`). `org.json` is real in unit tests (`testImplementation
+  org.json:json`). Nothing that loads libwebrtc can run in a JVM test; the manager is covered by
+  review and the GATE.
+
+### C0. Baseline (no commit)
+
+Steps:
+
+1. `git switch feat/webrtc-camera`; check it is at `a67453b` and clean.
+2. Set up per `docs/build-app.md` if needed (`./scripts/setup.sh`).
+3. Run `./gradlew :app:testArm64DebugUnitTest` and
+   `python3 -m unittest discover -s app/src/test/python -v`.
+4. Build `assembleArm64Debug`, `assembleArmv7Debug`, `assembleAmd64Debug` and `assembleRelease`.
+   Note each APK's size in bytes (`app/build/outputs/apk/<abi>/<type>/`).
+
+Done: both test suites pass; four builds; sizes noted for §11.
+
+Stop if anything fails, and report it to Ken: the baseline is broken before any change.
+
+### C1. `fix(camera): read each camera request on its own thread`
+
+Files: `service/CameraService.kt` (`ServerThread`, a request task, `REQUEST_POOL`),
+`utils/CameraRules.kt` (`CameraHttp.readLine`, comment on `isSnapshotRequest`),
+`test/.../utils/CameraRulesTest.kt`.
+
+Steps: §8.2 without the `/webrtc` branch. The commit body says that a client which connects and
+sends nothing no longer blocks the server, and that such a client is now closed after 5 s instead of
+getting the stream.
+
+Tests (`CameraHttp.readLine`):
+
+- CRLF and bare LF lines;
+- EOF before any byte returns null; EOF mid-line returns the partial line;
+- longer than the max returns null;
+- **the bytes after the line stay unread** (the next read returns the header bytes);
+- non-ASCII bytes don't throw.
+
+Done: tests pass, arm64 debug builds.
+
+Review: with C2. Stop: no, go on to C2.
+
+### C2. `feat(camera): stream the camera over WebRTC`
+
+Files:
+
+- `app/build.gradle`: `implementation 'com.infobip:google-webrtc:1.0.0035529'`, with the other
+  `implementation` lines.
+- `app/proguard-rules.pro`: `-keep class org.webrtc.** { *; }`, with a comment that libwebrtc calls
+  Java by name over JNI.
+- New `service/WebRTCManager.kt` (§8.4), `service/CameraWebRtcRoute.kt` (§8.2-8.3),
+  `utils/WebRtcRules.kt`.
+- `utils/CameraRules.kt`: `CameraHttp.readHeaders`, `isWebRtcRequest`, and the response builders
+  (JSON, preflight, plain status).
+- `service/CameraService.kt`: the manager's lifecycle, the route branch, the frame feed and buffer
+  pool (§8.5).
+- New `test/.../utils/WebRtcRulesTest.kt`; additions to `CameraRulesTest.kt`.
+
+The manager is always created in this commit; C3 adds the switch.
+
+Commit body: what it does (both flows, H.264 preference, peer limits and timeouts). Provenance:
+"Ported from octo4a: WebRTCManager and the /webrtc signaling, by yulonger
+(github.com/yurhett/octo4a, ed0e3c2, AGPL-3.0), tuned in kagebarton/octo4a (28e6c71 to 0f05604)."
+Last line: `Co-authored-by: yulonger <yulonger@outlook.com>`.
+
+Tests:
+
+- `WebRtcSignal.parse`:
+  - each type;
+  - `request` with `iceServers` and `keepAlive`;
+  - `offer` without `sdp` → null; `answer` without `id` → null;
+  - candidates with a null entry, an empty `candidate`, and a missing `sdpMid`;
+  - unknown type → null; malformed JSON → null;
+  - 30 000 nested `[` → null, without throwing.
+- Replies:
+  - the offer reply has `type`, `sdp`, `id`, and `iceServers` as an empty array (Mainsail and
+    Fluidd only send candidates when it is present);
+  - the answer reply's shape.
+- `preferH264`:
+  - H.264 payload types move to the front of `m=video` in their original order, and the rest keep
+    theirs;
+  - no H.264 → unchanged;
+  - `m=audio` untouched; two `m=video` lines; CRLF kept.
+- `CameraHttp`:
+  - `readHeaders`: lower-cased names; stops at the blank line; over 8 KB → null.
+  - `isWebRtcRequest`: `POST /webrtc`, `OPTIONS /webrtc` and `/webrtc?x=1` match; `/webrtcx` and
+    `/webcam/webrtc` don't.
+  - A `POST /webrtc` line is neither a snapshot nor a torch request.
+  - The JSON response has the CORS header, the content type, a byte-exact `Content-Length` for
+    non-ASCII bodies, and `Connection: close`.
+  - The preflight has the Allow headers and 204.
+
+Done-check, beyond tests and the arm64 build:
+
+1. `assembleRelease` succeeds. In `app/build/outputs/mapping/release/mapping.txt`, `org.webrtc`
+   classes map to themselves (`grep -E '^org\.webrtc\.[^ ]+ -> ' mapping.txt | awk '$1 != $3'` prints
+   nothing). If R8 reports missing classes from `org.webrtc`, add only the matching `-dontwarn`
+   lines.
+2. `unzip -l` each APK: `lib/<abi>/libjingle_peerconnection_so.so` is present for that ABI only, and
+   there is no `.ninja_*` or `libwebrtc.jar`.
+3. Build the three debug flavors and the release, and compute each APK's growth over C0. Record the
+   table in §11 (on aquila).
+
+Review due (C1..C2, concurrency, new native lifecycle). The line, with real hashes filled in:
+
+```
+/code-review high <C1>^..<C2> on feat/webrtc-camera
+Files: service/CameraService.kt, service/CameraWebRtcRoute.kt, service/WebRTCManager.kt, utils/CameraRules.kt, utils/WebRtcRules.kt, app/build.gradle, app/proguard-rules.pro
+Correctness: replies match Mainsail 2.19 / Fluidd 1.37.5 in both flows (preflight, JSON type, id, iceServers, CORS on errors); NV21 size and rotation; each pooled array given back exactly once
+Simplicity: only what KlipPocket uses is ported (no stream-active callback, no octo4a names); one HTTP line/header reader shared by all routes
+Robustness: accept loop never blocks; peerEvents single-thread rule; release() vs pushFrame under frameLock; libwebrtc's late frame release vs the pool; socket timeouts and body caps; nothing escapes a pool thread; a failed native load leaves MJPEG working
+Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
+```
+
+Stop: give the checkpoint (CLAUDE.md, Checkpoints) and wait for Ken.
+
+### C3. `feat(camera): add MJPEG and WebRTC switches`
+
+Files:
+
+- `utils/Prefs.kt`, `utils/CameraRules.kt` (`CameraStreams`).
+- `ui/state/AppState.kt`, `ui/state/SettingsViewModel.kt`, `ui/screens/ConfigScreen.kt`,
+  `ui/NavHost.kt`, `ui/state/PrintMonitorViewModel.kt`.
+- `KlipperInstance.kt`; `service/CameraService.kt` (create the manager only when WebRTC is on; route
+  gating per §8.1); `firmwareweb/AndroidControlBackend.kt` (`openCameraStream` gate only; the rest is
+  C5).
+- `res/values*/strings.xml` (6 locales, §8.6).
+- Tests: `PrefsTest`, `PrefsSettersTest`, `CameraRulesTest`.
+
+Steps: §8.6 and the route gating in §8.1. The loopback check uses `sock.inetAddress.isLoopbackAddress`,
+as `answerTorch` does. With WebRTC off, `/webrtc` answers 404 with CORS.
+
+Tests:
+
+- Defaults: both switches on.
+- Setters store and read back.
+- `isCameraRunning` is false with both off, and false without the camera permission.
+- `shouldRun`: full truth table (8 cases).
+- `servesStream`: 4 cases.
+- `listed`: WebRTC wins when both are on; MJPEG alone; none when not running.
+
+Done: tests and build.
+
+Review: with C4. Stop: no, go on to C4.
+
+### C4. `feat(camera): list the camera in Moonraker for Fluidd and Mainsail`
+
+Files: `assets/moonraker/default.conf`; `service/MoonrakerConfig.kt`; new
+`service/MoonrakerWebcam.kt`; new `utils/LanAddress.kt`; `utils/Prefs.kt` (`lastLanHost`);
+`KlipperInstance.kt` (call before the Moonraker bind); `MoonrakerConfigTest`, new
+`LanAddressTest`, new `MoonrakerWebcamTest` (JUnit `TemporaryFolder`).
+
+Steps: §8.7.
+
+Tests:
+
+- `webcamConfig`: exact text for WebRTC, MJPEG, and none.
+- `withWebcamInclude`:
+  - adds the line once; running it twice changes nothing;
+  - a line with other case or surrounding spaces counts as present;
+  - everything else is kept byte for byte, including text without a trailing newline.
+- The bundled `default.conf` contains the include line.
+- `LanAddress.pick`:
+  - `wlan0` beats `rmnet_data0` and `eth0`;
+  - loopback and link-local are ignored;
+  - cellular only → `lastKnown`; nothing → `127.0.0.1`.
+- `MoonrakerWebcam.write`:
+  - creates the directory and the file;
+  - adds the include to an existing `moonraker.conf`;
+  - leaves a missing `moonraker.conf` missing;
+  - doesn't rewrite an unchanged `moonraker.conf` (modification time kept);
+  - leaves no temp file behind.
+
+Done: tests and build.
+
+Review due (C3..C4, multi-file new logic; a mistake here stops Moonraker from starting):
+
+```
+/code-review medium <C3>^..<C4> on feat/webrtc-camera
+Files: utils/Prefs.kt, utils/CameraRules.kt, utils/LanAddress.kt, service/MoonrakerConfig.kt, service/MoonrakerWebcam.kt, service/CameraService.kt, KlipperInstance.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, ui/NavHost.kt, assets/moonraker/default.conf
+Correctness: the switch truth table holds at every start site, the route gates, the tab and the listed entry; the include file exists before every Moonraker start; host choice
+Simplicity: one CameraStreams rule used everywhere; no second address picker or HTTP reader
+Robustness: Prefs across the main, :camera and :moonraker_N processes; temp-write + fsync + rename; the user's moonraker.conf kept byte for byte apart from the one line; switch changes bounce :camera without double binds
+Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
+```
+
+Stop: checkpoint, wait for Ken.
+
+### C5. `feat(dashboard): play the camera over WebRTC and add the stream switches`
+
+Files: `firmwareweb/ControlBackend.kt`, `firmwareweb/AndroidControlBackend.kt`,
+`firmwareweb/FirmwareWebServer.kt`, `assets/firmware_web/app.js`,
+`scripts/gen_firmware_web_i18n.py`, `assets/firmware_web/i18n.js` (regenerated),
+`test/.../firmwareweb/FirmwareWebServerTest.kt` (its fake `ControlBackend` gains `webRtcSignal`).
+
+Steps: §8.8.
+
+Tests:
+
+- `/api/camera/webrtc` needs the session and the guard header, and passes the body through verbatim.
+- It returns the relayed status, type and body; 503 when the fake returns null; 413 over 64 KB.
+- A 9 KB body is accepted (the JSON cap doesn't apply).
+- `cameraMjpeg` and `cameraWebRtc` settings reach the backend.
+- `python3 -m unittest discover -s app/src/test/python -v` passes (i18n current, `node --check
+  app.js`).
+
+Done: Kotlin and Python tests, build.
+
+Review due (new client logic and a new relay):
+
+```
+/code-review medium <C5> on feat/webrtc-camera
+Files: firmwareweb/AndroidControlBackend.kt, firmwareweb/ControlBackend.kt, firmwareweb/FirmwareWebServer.kt, assets/firmware_web/app.js, scripts/gen_firmware_web_i18n.py
+Correctness: the page's signaling matches §8.3; fallback to MJPEG on 404/503/failed/timeout; tap-to-focus on the video; settings round-trip
+Simplicity: the relay reuses CameraHttp's reader; one stream-start path with a single fallback branch
+Robustness: the relay's timeouts and body cap; the 8 KB JSON pre-parse exemption is limited to this route; stopStream always closes the peer; no leaked retries after leaving the tab
+Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
+```
+
+Stop: checkpoint, wait for Ken.
+
+### C6. `docs(camera): document WebRTC and the stream switches`
+
+Files: `docs/webcam.md` and `docs/{es,pt-br,zh-Hans}/webcam.md`; `docs/dashboard.md` and its three
+translations (one paragraph). Check `docs/obico.md`, `docs/octoeverywhere.md` and
+`docs/timelapse.md` (and their translations) for "add the camera in Fluidd/Mainsail" steps and
+update them.
+
+`webcam.md`:
+
+- A "Streams: MJPEG and WebRTC" section: the two switches, what each serves, MJPEG off (LAN only;
+  the preview tab and the dashboard keep working), both off.
+- "Adding it to Fluidd or Mainsail" becomes "In Fluidd and Mainsail". The app lists the camera as
+  `klippocket`; after updating, delete a camera you added by hand. Changes show after a printer
+  start. The URL uses the phone's address: give the phone a fixed address (DHCP reservation). Adding
+  a camera by hand still works for other URLs.
+- Addresses: add `/webrtc`.
+- Troubleshooting:
+  - WebRTC tile stays black: same LAN, UDP not blocked, VPNs;
+  - camera gone after the phone's address changed: restart the printer;
+  - OctoEverywhere needs MJPEG on for live video.
+- Keep the existing images; don't add new screenshots.
+
+Done: the Markdown links resolve (relative paths exist); every language has the same sections.
+
+Review: Self-Review covers it.
+
+Stop: build the arm64 debug APK at the final HEAD and give its path. Record in §11, on aquila:
+final hashes, sizes, test counts, and "GATE pending". Then give the GATE handoff (§10) to Ken. The
+builder does not run the GATE.
+
+## 10. GATE: on the Redmi Note 4
+
+Ken runs it with the phone. Production profile: one user, the Redmi Note 4 on Kalico wired to the
+Aquila, home LAN. **The PR is held until every item passes**, with results recorded in §11.
+
+**Install without losing the setup.**
+
+1. Check the installed app's signer:
+   `adb shell pm path com.brozinga.klippocket`, `adb pull` the APK, `apksigner verify
+   --print-certs`.
+2. Install only an APK signed with the same key. Either re-sign the builder's arm64 debug APK with
+   Ken's key (the `apksigner sign` command from `.github/workflows/build-aquila-apk.yml`), or build it
+   through that Action from a test branch that has the workflow file.
+3. Never uninstall, which wipes the printer profile. If a reinstall can't be avoided, download
+   `printer.cfg` and `moonraker.conf` through Moonraker first.
+4. Run `adb shell sync` after setup (aquila plan, Phone bring-up).
+5. Logs: `adb logcat -s beam_camera WebRTCManager`.
+
+**Checks.** Rotation 0 unless stated; Low (640×480) unless stated.
+
+| # | Check | Pass when |
+|---|---|---|
+| G1 | Settings after upgrade | Both switches present and on; hint shown; dashboard settings card shows them too |
+| G2 | Generated entry | After a printer start, `config/klippocket_webcam.conf` holds the WebRTC entry with the phone's LAN IP; `moonraker.conf` has the include line once; Moonraker starts |
+| G3 | Mainsail, LAN browser | `klippocket` tile plays; `chrome://webrtc-internals` shows H264 outbound at the camera's resolution; note latency next to MJPEG |
+| G4 | Fluidd | Same as G3 |
+| G5 | Dashboard (4400) | Camera tab shows `WebRTC` and plays; tap-to-focus lands on the tapped spot at rotation 0 and 90; flash works |
+| G6 | MJPEG still works (both on) | `http://<ip>:8889/` streams in a browser; preview tab plays; `/snapshot` returns a JPEG; a timelapse frame is taken; Obico (if enabled) gets snapshots |
+| G7 | WebRTC off | Camera restarts; after a printer start the entry is `mjpegstreamer` and plays in Mainsail and Fluidd; dashboard shows `MJPEG`; `POST /webrtc` → 404 |
+| G8 | MJPEG off, WebRTC on | `http://<ip>:8889/` → 404 from a laptop; preview tab still plays; dashboard still WebRTC; `/snapshot` works |
+| G9 | Both off | Camera notification gone; camera tab hidden; after a printer start the include holds no section and Moonraker starts; both back on restores everything |
+| G10 | Switches hold | Settings survive an app restart and a phone reboot |
+| G11 | Recovery | Laptop Wi-Fi off for 10 s: stream comes back by itself. Closing the tab: "Closing WebRTC peer" in logcat within 30 s. Four viewers: oldest evicted, no crash |
+| G12 | Printer timing under load (added: aquila plan Risk 1) | A soak pass of `gxp_cold_x9.gcode` (or a real print) with Mainsail on WebRTC throughout: no "Timer too close" or "Lost communication", `srtt` in the 2026-12-06 band (7-13 ms), retransmits comparable; note `:camera` CPU from `top` |
+| G13 | Boot | Reboot with autostart: the entry has the LAN IP (not `127.0.0.1`) and Mainsail shows the camera |
+| G14 | Medium (1280×720) | WebRTC and MJPEG pictures upright, not skewed, correct colors |
+
+Not covered on device: the release build's R8 rules (checked statically in C2).
+
+## 11. Results
+
+### Baseline (C0)
+
+| Item | Value |
+|---|---|
+| Kotlin unit tests | |
+| Python tests | |
+
+### APK size
+
+| APK | C0 (bytes) | C2 (bytes) | Growth |
+|---|---|---|---|
+| arm64 debug | | | |
+| armv7 debug | | | |
+| x86_64 debug | | | |
+| arm64 release | | | |
+| armv7 release | | | |
+| x86_64 release | | | |
+
+### Commits
+
+| Commit | Hash | Tests | Review |
+|---|---|---|---|
+| C1 | | | |
+| C2 | | | |
+| C3 | | | |
+| C4 | | | |
+| C5 | | | |
+| C6 | | | |
+
+### GATE (date, app build hash)
+
+| # | Result | Notes |
+|---|---|---|
+| G1-G14 | | |
+
+## 12. Risks
+
+1. **Host timing.** H.264 runs on the hardware encoder, but `:camera` gains libwebrtc's threads.
+   Klippy runs in its own process, so a WebRTC crash can't take it down, but load can. G12 checks.
+2. **Stale address** (§6.2). Mitigated by the last-known address; fully fixed only by a DHCP
+   reservation.
+3. **The 2021 library.** It has known CVEs. The server receives no media, so the attack surface is
+   SDP, ICE, DTLS and RTCP from LAN peers. Outside the production profile; worth a line in the PR.
+4. **Release build.** R8 is verified only statically.
+5. **License** (§5): may block the upstream PR.
+6. **Frontend clients.** The two frontends' clients were read from source, not run against this
+   server. G3, G4 and G7 are the real check; if Mainsail rejects the generated
+   `mjpegstreamer` entry, switch it to `uv4l-mjpeg`, which docs/webcam.md advised for Mainsail and
+   both frontends support.

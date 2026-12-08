@@ -256,25 +256,17 @@ octo4a.
 
 KlipPocket's camera (`service/CameraService.kt`) encodes YUV frames to JPEG and serves MJPEG over
 its own socket server on port 8889. octo4a has a WebRTC camera that is already tuned on this phone.
+The port is planned in [`webrtc-camera-plan.md`](webrtc-camera-plan.md): design, commits, and an
+on-device GATE that holds the PR. Code goes on `feat/webrtc-camera`, cut from `main` at `a67453b`.
 
-- Port `camera/WebRTCManager.kt` (about 360 lines) and the `/webrtc` signaling from octo4a's
-  `MJpegServer.kt`. The signaling already speaks camera-streamer's protocol: both the
-  client-offers flow and the `request` → server offer → `answer` flow.
-- Add it as a route on the existing camera server, beside MJPEG and snapshot, which stay for
-  timelapse, Obico and OctoEverywhere.
-- Register it in the generated Moonraker config, so Mainsail and Fluidd pick it up:
+Decided 2026-12-08:
 
-  ```ini
-  [webcam phone]
-  service: webrtc-camerastreamer
-  stream_url: http://<host>:8889/webrtc
-  snapshot_url: http://<host>:8889/snapshot
-  ```
-
-  Check how `service/MoonrakerConfig.kt` and `service/web/ProxyRules.kt` route the camera. If the
-  frontends' port proxies it, use relative URLs, so a changed phone IP doesn't break it.
-- Dependency: octo4a uses `com.infobip:google-webrtc`. Check that it ships every ABI KlipPocket
-  builds (armeabi-v7a, arm64-v8a, x86_64), and measure the APK size increase.
+- WebRTC is a route on the camera server, next to MJPEG and snapshots.
+- MJPEG and WebRTC switches, both on by default.
+- The app lists one camera in Moonraker through an include file, WebRTC when it is on, with
+  absolute URLs. Relative ones can't reach port 8889.
+- The 4400 dashboard plays WebRTC with MJPEG as the fallback; the preview tab stays on MJPEG.
+- The AGPL-3.0 origin of the octo4a code needs Ken's decision before any PR.
 
 ## 6. The DWIN screen
 
