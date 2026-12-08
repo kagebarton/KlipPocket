@@ -1573,7 +1573,7 @@ class NoticeTests(UiTestCase):
 
 
 class RateTests(unittest.TestCase):
-    def burst(self, count, window=0.19, direction=1, rate=None):
+    def burst(self, count, window=0.09, direction=1, rate=None):
         rate = rate or menu.Rate()
         multiplier = 1
         for i in range(count):
@@ -1584,23 +1584,23 @@ class RateTests(unittest.TestCase):
         rate = menu.Rate()
         self.assertEqual([rate.multiplier(1, t) for t in (0.0, 1.0, 2.0, 3.0)], [1, 1, 1, 1])
 
-    def test_detents_in_the_window_earn_x5_x10_x100(self):
-        self.assertEqual(self.burst(7), 1)
-        self.assertEqual(self.burst(8), 5)
-        self.assertEqual(self.burst(13), 5)
-        self.assertEqual(self.burst(14), 10)
-        self.assertEqual(self.burst(21), 10)
-        self.assertEqual(self.burst(22), 100)
+    def test_detents_in_the_window_earn_x10_x200_x1000(self):
+        self.assertEqual(self.burst(3), 1)
+        self.assertEqual(self.burst(4), 10)
+        self.assertEqual(self.burst(7), 10)
+        self.assertEqual(self.burst(8), 200)
+        self.assertEqual(self.burst(10), 200)
+        self.assertEqual(self.burst(11), 1000)
 
     def test_detents_sharing_one_eventtime_count_as_fast(self):
         rate = menu.Rate()
-        self.assertEqual([rate.multiplier(1, 5.0) for _ in range(8)][-1], 5)
+        self.assertEqual([rate.multiplier(1, 5.0) for _ in range(4)][-1], 10)
 
     def test_old_detents_leave_the_window(self):
         rate = menu.Rate()
         for _ in range(8):
             rate.multiplier(1, 0.0)
-        self.assertEqual(rate.multiplier(1, 0.5), 1)
+        self.assertEqual(rate.multiplier(1, 0.2), 1)
 
     def test_a_change_of_direction_restarts_the_count(self):
         rate = menu.Rate()
@@ -1620,10 +1620,13 @@ class RateInEditsTests(UiTestCase):
 
     def test_a_fast_spin_on_an_accel_item_multiplies_the_step(self):
         self.open_tune(1, speed=100)
-        for _ in range(22):
+        for _ in range(10):
             self.ui.turn(1, 5.0)
-        # Detents 1-7 at x1, 8-13 at x5, 14-21 at x10, the 22nd at x100.
-        self.assertEqual(self.ui.editing.value, 100 + 7 + 6 * 5 + 8 * 10 + 100)
+        # Detents 1-3 at x1, 4-7 at x10, 8-10 at x200.
+        self.assertEqual(self.ui.editing.value, 100 + 3 + 4 * 10 + 3 * 200)
+        # The 11th, at x1000, stops at the limit.
+        self.ui.turn(1, 5.0)
+        self.assertEqual(self.ui.editing.value, 999)
 
     def test_a_non_accel_item_ignores_the_rate(self):
         self.snap = ui_snapshot(z_offset=0.0)
