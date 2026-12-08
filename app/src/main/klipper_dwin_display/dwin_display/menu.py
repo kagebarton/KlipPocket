@@ -8,6 +8,9 @@ import collections
 
 # The base pages, under any open menu or popup.
 MAIN, PRINT = "main", "print"
+# The menus and popups, by name; screens.py draws each as a page of that name.
+FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
+CONFIRM_STOP, CONFIRM_PRINT = "confirm_stop", "confirm_print"
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
 # Tune, Pause/Resume, Stop.
 BUTTON_COUNT = {MAIN: 4, PRINT: 3}
@@ -200,7 +203,7 @@ class Ui:
         return None
 
     def click(self, snap):
-        """The knob's click, on the last drawn snapshot. Returns an Effect or None."""
+        """The knob's click, on a snapshot read for it. Returns an Effect or None."""
         self._notice = None
         top = self.top
         if top is None:
@@ -208,39 +211,41 @@ class Ui:
         if isinstance(top, Popup):
             return self._click_popup(top)
         if self._edit:
-            return self._close_edit()
+            return self._close_edit(snap)
         return self._click_item(top.items[top.selected], snap)
 
+    def notify(self, text, snap):
+        """Show text on the status line until input, or until the printer's
+        message changes from the one in snap."""
+        self.set_notice(text, snap["message"])
+
     def _push(self, page):
-        if isinstance(page, Menu) and page.name == "move":
+        if isinstance(page, Menu) and page.name == MOVE:
             self.e = 0.0
         self._stack.append(page)
-
-    def _notify(self, text, snap):
-        self.set_notice(text, snap["message"])
 
     def _click_base(self, snap):
         if self.base == MAIN:
             if self.button == PRINT_BUTTON:
-                self._push(self._build("files"))
+                self._push(self._build(FILES))
             elif self.button == PREPARE_BUTTON:
-                self._push(self._build("prepare"))
+                self._push(self._build(PREPARE))
             else:
-                self._notify(NOT_AVAILABLE, snap)
+                self.notify(NOT_AVAILABLE, snap)
         elif self.button == TUNE_BUTTON:
-            self._push(self._build("tune"))
+            self._push(self._build(TUNE))
         elif self.button == PAUSE_BUTTON:
             return Effect("resume" if snap["paused"] else "pause")
         else:
-            self._push(Popup("confirm_stop", "Stop Print"))
+            self._push(Popup(CONFIRM_STOP, "Stop Print"))
         return None
 
     def _click_popup(self, popup):
-        if popup.name == "confirm_print" and popup.yes:
+        if popup.name == CONFIRM_PRINT and popup.yes:
             self._stack.clear()
             return Effect("print", popup.text)
         self._stack.pop()
-        if popup.name == "confirm_stop" and popup.yes:
+        if popup.name == CONFIRM_STOP and popup.yes:
             return Effect("cancel")
         return None
 
@@ -258,12 +263,20 @@ class Ui:
             self._open_edit(item, snap)
         return None
 
-    def _open_edit(self, item, snap):
+    @staticmethod
+    def _refusal(item, snap):
+        """The notice for an edit its guard does not allow now, or None."""
         guard = item.guard
         if guard == "extrude" and not snap["can_extrude"]:
-            self._notify(TOO_COLD, snap)
-        elif guard and guard.startswith("homed:") and snap[guard[6:]] is None:
-            self._notify(NOT_HOMED, snap)
+            return TOO_COLD
+        if guard and guard.startswith("homed:") and snap[guard[6:]] is None:
+            return NOT_HOMED
+        return None
+
+    def _open_edit(self, item, snap):
+        refusal = self._refusal(item, snap)
+        if refusal:
+            self.notify(refusal, snap)
         else:
             start = self.e if item.key == "e" else snap[item.key]
             self._edit = Edit(item, start, item.lo, item.hi)
@@ -278,10 +291,16 @@ class Ui:
             return Effect(item.effect, edit.change_from(before))
         return None
 
-    def _close_edit(self):
+    def _close_edit(self, snap):
         edit, self._edit = self._edit, None
         item = edit.item
         if item.live or edit.units == edit.opened:
+            return None
+        # Again: the hotend may have cooled, or the motors gone off, while the
+        # edit was open, and E must not count a move that will be refused.
+        refusal = self._refusal(item, snap)
+        if refusal:
+            self.notify(refusal, snap)
             return None
         if item.key == "e":
             self.e = edit.value

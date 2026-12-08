@@ -4,14 +4,14 @@
 import os
 
 from . import menu, ui
-from .menu import MAIN, PRINT
+from .menu import (
+    CONFIRM_PRINT, CONFIRM_STOP, FILES, MAIN, MOVE, PAUSE_BUTTON, PREPARE, PRINT, TUNE,
+)
 from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
 MACHINE_NAME = "Aquila"
 
-# Pages: the base pages, then one per menu and popup (their menu names).
-FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
-CONFIRM_STOP, CONFIRM_PRINT = "confirm_stop", "confirm_print"
+# Pages: the base pages, then one per menu and popup (their names in menu.py).
 POPUPS = (CONFIRM_STOP, CONFIRM_PRINT)
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
@@ -31,7 +31,6 @@ PRINT_BUTTONS = (
     ("Pause", ui.ICON_PAUSE, 96),
     ("Stop", ui.ICON_STOP, 184),
 )
-PAUSE_BUTTON = 1
 PRINT_BUTTON_Y, PRINT_BUTTON_W, PRINT_BUTTON_H = 232, 80, 100
 
 STAT_W = FONT_SIZE[ui.STAT_FONT][0]
@@ -94,9 +93,11 @@ def build_menu(name, limits, list_files):
                      decimals=2, span=1.0, live=True, guard="homed:z")
 
     def move(caption, icon, axis):
+        # To the number shown, not by the change: the edit opens on a live
+        # position that may be mid-move or outside lo..hi.
         lo, hi = limits[axis]
         return value(caption, icon, axis, "move_" + axis, decimals=1, lo=lo, hi=hi,
-                     accel=True, relative=True, guard="homed:" + axis)
+                     accel=True, guard="homed:" + axis)
 
     if name == FILES:
         items = [back()] + [

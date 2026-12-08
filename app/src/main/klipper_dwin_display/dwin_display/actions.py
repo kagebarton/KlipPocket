@@ -59,9 +59,11 @@ def script(effect):
         axis = name[5:]
         # Inside a saved state, so a print file's G90/G91, M82/M83 and feed
         # rate come back as they were. RESTORE_GCODE_STATE does not move.
+        # X, Y and Z go to the value shown; E, which has no position to show,
+        # moves by the change (menu.Item's `relative`).
         return "\n".join((
             "SAVE_GCODE_STATE NAME=dwin_move",
-            "G91",
+            "G91" if axis == "e" else "G90",
             "G1 %s%.1f F%d" % (axis.upper(), arg, FEEDS[axis]),
             "RESTORE_GCODE_STATE NAME=dwin_move",
         ))
@@ -108,8 +110,11 @@ class Actions:
             self._dispatching = False
 
     def _run_one(self, effect):
-        text = script(effect)
+        # Inside the try: this runs from a reactor callback, where any
+        # exception would shut klippy down.
+        text = effect
         try:
+            text = script(effect)
             self.printer.lookup_object("gcode").run_script(text)
         except self.printer.command_error as e:
             logging.info("dwin_display: %r failed: %s", text, e)

@@ -1103,11 +1103,11 @@ def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
             return menu.Menu('move', 'Move Axis', [
                 back(),
                 value('Move X', 'x', 'move_x', decimals=1, lo=0, hi=220, accel=True,
-                      relative=True, guard='homed:x'),
+                      guard='homed:x'),
                 value('Move Y', 'y', 'move_y', decimals=1, lo=0, hi=220, accel=True,
-                      relative=True, guard='homed:y'),
+                      guard='homed:y'),
                 value('Move Z', 'z', 'move_z', decimals=1, lo=0, hi=250, accel=True,
-                      relative=True, guard='homed:z'),
+                      guard='homed:z'),
                 value('Move Extruder', 'e', 'move_e', decimals=1, span=100, accel=True,
                       relative=True, guard='extrude'),
             ])
@@ -1384,7 +1384,7 @@ class EditTests(UiTestCase):
         self.assertEqual(self.ui.editing.value, 100.0)
         self.turn(-1, 3)
         self.assertEqual(self.ui.editing.value, 99.7)
-        self.assertEqual(self.click(), menu.Effect('move_x', -0.3))
+        self.assertEqual(self.click(), menu.Effect('move_x', 99.7))
 
     def test_turning_in_an_edit_moves_the_value_not_the_row(self):
         self.open_tune(1, speed=120)
@@ -1399,10 +1399,17 @@ class MoveAndETests(UiTestCase):
         self.turn(1, row)
         self.click()
 
-    def test_move_effects_are_relative_to_the_start(self):
+    def test_an_axis_move_goes_to_the_value_shown(self):
         self.open_move(1, x=100.0)
         self.turn(1, 5)
-        self.assertEqual(self.click(), menu.Effect('move_x', 0.5))
+        self.assertEqual(self.click(), menu.Effect('move_x', 100.5))
+
+    def test_an_axis_opened_outside_its_range_still_goes_to_the_value_shown(self):
+        # Z at -0.3 against a 0 minimum opens at 0: 5.0 must mean 5.0, not 4.7.
+        self.open_move(3, z=-0.3)
+        self.assertEqual(self.ui.editing.value, 0.0)
+        self.turn(1, 50)
+        self.assertEqual(self.click(), menu.Effect('move_z', 5.0))
 
     def test_move_up_and_down_back_to_the_start_sends_nothing(self):
         self.open_move(3, z=10.0)
@@ -1500,6 +1507,25 @@ class GuardTests(UiTestCase):
         self.snap = ui_snapshot(y=None)
         self.open_menu(1, 2, 1)
         self.assertIsNotNone(self.ui.editing)
+
+    def test_a_hotend_cooled_during_the_edit_refuses_it_and_keeps_e(self):
+        self.open_menu(1, 2, 4)
+        self.turn(1, 5)
+        self.assertIsNone(self.click(ui_snapshot(can_extrude=False)))
+        self.assertIsNone(self.ui.editing)
+        self.assertEqual(self.ui.e, 0.0)
+        self.assertEqual(self.ui.status(''), menu.TOO_COLD)
+
+    def test_motors_off_during_the_edit_refuses_it(self):
+        self.open_menu(1, 2, 1)
+        self.turn(1, 5)
+        self.assertIsNone(self.click(ui_snapshot(x=None)))
+        self.assertEqual(self.ui.status(''), menu.NOT_HOMED)
+
+    def test_an_unchanged_edit_closes_quietly_whatever_the_guard(self):
+        self.open_menu(1, 2, 4)
+        self.assertIsNone(self.click(ui_snapshot(can_extrude=False)))
+        self.assertEqual(self.ui.status(''), '')
 
 
 class ResetTests(UiTestCase):
@@ -1738,7 +1764,13 @@ class BuildMenuTests(unittest.TestCase):
         move = {i.caption: i for i in real_build()('move').items[1:]}
         self.assertEqual((move['Move Z'].lo, move['Move Z'].hi), (-2.0, 250.0))
         self.assertEqual(move['Move Extruder'].span, 100.0)
-        self.assertTrue(all(i.relative and i.accel for i in move.values()))
+        self.assertTrue(all(i.accel for i in move.values()))
+        # Only E moves by the change: X, Y and Z go to the value shown.
+        self.assertEqual([c for c, i in move.items() if i.relative], ['Move Extruder'])
+
+    def test_button_counts_match_the_drawn_buttons(self):
+        self.assertEqual(menu.BUTTON_COUNT,
+                         {menu.MAIN: len(screens.BUTTONS), menu.PRINT: len(screens.PRINT_BUTTONS)})
 
     def test_files_are_shown_without_extension_cut_at_24(self):
         build = real_build(('benchy.gcode', 'dir/cube.gcode', 'x' * 40 + '.gcode'))
@@ -2199,10 +2231,13 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.script('fan', 100), 'M106 S255')
         self.assertEqual(self.script('fan', 30), 'M106 S77')
 
-    def test_a_move_runs_inside_a_saved_gcode_state(self):
-        self.assertEqual(self.script('move_x', -0.3).split('\n'), [
-            'SAVE_GCODE_STATE NAME=dwin_move', 'G91', 'G1 X-0.3 F3600',
+    def test_an_axis_move_is_absolute_inside_a_saved_gcode_state(self):
+        self.assertEqual(self.script('move_x', 99.7).split('\n'), [
+            'SAVE_GCODE_STATE NAME=dwin_move', 'G90', 'G1 X99.7 F3600',
             'RESTORE_GCODE_STATE NAME=dwin_move'])
+
+    def test_an_extruder_move_is_relative(self):
+        self.assertEqual(self.script('move_e', -0.5).split('\n')[1:3], ['G91', 'G1 E-0.5 F120'])
 
     def test_each_axis_has_its_feed(self):
         for axis, feed in (('x', 3600), ('y', 3600), ('z', 600), ('e', 120)):
@@ -2298,6 +2333,14 @@ class RunnerTests(unittest.TestCase):
         # And the next job still gets a dispatch of its own.
         self.runner.run(menu.Effect('home'))
         self.assertEqual(len(self.printer.reactor.callbacks), 1)
+
+    def test_an_effect_with_no_script_is_logged_and_the_runner_goes_on(self):
+        with self.assertLogs(level='ERROR'):
+            self.runner.run(menu.Effect('format_disk'))
+            self.runner.run(menu.Effect('home'))
+            self.dispatch()
+        self.assertEqual(self.notices, [actions.SCRIPT_FAILED])
+        self.assertEqual(self.gcode.scripts, ['G28'])
 
     def test_clear_drops_jobs_not_started_but_not_the_running_one(self):
         self.gcode.on_run = lambda text: self.runner.clear()
@@ -2487,6 +2530,32 @@ class InputRulesTests(KnobCase):
         self.assertTrue(self.display._stopped)
         self.assertEqual(self.tick(), self.printer.reactor.NEVER)
 
+    def test_input_acts_under_the_mutex_and_fails_under_it(self):
+        held = []
+
+        def click(snap):
+            held.append(self.printer.reactor.draw_mutex.held)
+            raise ValueError
+
+        with mock.patch.object(self.display._ui, 'click', side_effect=click), \
+                self.assertLogs(level='ERROR'):
+            self.press()
+        self.assertEqual(held, [True])
+        self.assertIsNone(self.display._page)
+
+    def test_no_draw_once_the_screen_is_given_up_on(self):
+        self.display._stopped = True
+        mark = len(self.mcu.screen_bytes)
+        self.display._redraw(self.now)
+        self.assertEqual(self.sent_since(mark), b'')
+
+    def test_input_reads_the_printer_now_not_at_the_receive_time(self):
+        received = self.now
+        self.printer.reactor.now = received + 0.5
+        with mock.patch.object(state, 'read', wraps=state.read) as read:
+            self.buttons.pushes[0][1](received)
+        self.assertEqual({call.args[1] for call in read.call_args_list}, {received + 0.5})
+
     def test_a_good_tick_clears_the_count(self):
         with mock.patch.object(self.display._ui, 'click', side_effect=ValueError), \
                 self.assertLogs(level='ERROR'):
@@ -2551,6 +2620,28 @@ class PrintStartEndTests(KnobCase):
         self.set_status('print_stats', state='paused')
         self.tick()
         self.assertEqual(self.display._page, 'tune')
+
+    def test_a_click_after_a_print_started_but_before_the_tick_is_dropped(self):
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 3)               # Disable Steppers
+        self.set_status('print_stats', state='printing')
+        self.press()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_a_turn_after_a_print_ended_but_before_the_tick_is_dropped(self):
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.press()                                  # Tune
+        self.spin((3,) + CLOCKWISE)                   # Speed
+        self.press()                                  # edit
+        self.set_status('print_stats', state='complete')
+        self.spin(CLOCKWISE)
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.editing)
 
 
 class RunnerNoticeTests(KnobCase):

@@ -14,3 +14,16 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   ahead of the nozzle by the planner's buffer during a print, which Marlin's display does not.
 - **If it matters later:** use `toolhead.position` only while no print is active, or hold the previous Z for one
   tick after the origin changes.
+
+## DWIN screen: the Move menu's E counts an extrusion Klipper refused
+
+- **Where:** `app/src/main/klipper_dwin_display/dwin_display/menu.py`, `Ui._close_edit` (sets `Ui.e`), and
+  `actions.py`, `Actions._run_one` (where the refusal arrives).
+- **What:** the E value is set when the edit closes, before its script runs. Closing re-checks the extrude guard
+  on a fresh snapshot, which catches a hotend that cooled during the edit. A script that fails later (a cold
+  extrude still slipping past, or any other `command_error`) leaves E at the value sent. Found by the
+  `8ab0f61~1..7b0e38d` review, finding 6.
+- **Why not fixed:** E moves nothing by itself: the next E edit sends only its own change, so the cost is a wrong
+  number until Move is opened again, which resets E to 0. Fixing it properly means Actions reporting each
+  job's outcome back to the menu model, a new path for one display counter.
+- **If it matters later:** give `Effect` an `on_done` the runner calls on success, and set `Ui.e` there.

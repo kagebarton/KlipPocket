@@ -52,7 +52,11 @@ class DwinDisplay:
         # Read at the first tick; the menus clamp to them.
         self._limits = None
         self._ui = menu.Ui(self._build_menu)
-        self._actions = Actions(self.printer, self._notify)
+        # A failed script's notice. Jobs come only from input, which waits
+        # for the first snapshot.
+        self._actions = Actions(
+            self.printer, lambda text: self._ui.notify(text, self._snap)
+        )
         self._beeper = None
         self._beep_end = 0.0
         self._setup_knob(config)
@@ -103,19 +107,25 @@ class DwinDisplay:
         return self.reactor.NEVER if self._stopped else eventtime + TICK
 
     def _redraw(self, eventtime):
-        """Bring the screen up to date. Called by the timer and by the knob,
-        so what the knob did is drawn at once."""
         with self._mutex:
-            # Any exception, not just command_error: one that reaches the
-            # reactor shuts the printer down, and a screen is not worth a
-            # failed print.
-            try:
-                if not self._greeted:
-                    self._greet()
-                self._refresh(Screen(), eventtime)
-                self._failures = 0
-            except Exception:
-                self._failed()
+            self._draw(eventtime)
+
+    def _draw(self, eventtime):
+        """Bring the screen up to date, holding the mutex. Called by the timer
+        and by the knob, so what the knob did is drawn at once."""
+        # Input that waited on the mutex can arrive after the stop.
+        if self._stopped:
+            return
+        # Any exception, not just command_error: one that reaches the
+        # reactor shuts the printer down, and a screen is not worth a
+        # failed print.
+        try:
+            if not self._greeted:
+                self._greet()
+            self._refresh(Screen(), eventtime)
+            self._failures = 0
+        except Exception:
+            self._failed()
 
     def _failed(self):
         """Count a failure, from inside an except block."""
@@ -139,25 +149,38 @@ class DwinDisplay:
         )
 
     def _on_turn(self, eventtime, direction):
-        self._on_input(eventtime, lambda: self._ui.turn(direction, eventtime))
+        # The receive time, not now: the encoder rate counts detents by it.
+        self._on_input(lambda snap: self._ui.turn(direction, eventtime))
 
-    def _on_click(self, eventtime):
-        self._on_input(eventtime, lambda: self._ui.click(self._snap), beep=True)
+    def _on_click(self, _eventtime):
+        self._on_input(self._ui.click, beep=True)
 
-    def _on_input(self, eventtime, act, beep=False):
-        if not self._accepts_input():
-            return
-        # An exception in a reactor callback would shut klippy down.
-        try:
-            if beep:
-                self._beep()
-            effect = act()
-            if effect:
-                self._actions.run(effect)
-        except Exception:
-            self._failed()
-            return
-        self._redraw(eventtime)
+    def _on_input(self, act, beep=False):
+        """Apply `act(snap)` to the UI, run its effect, and draw the result.
+
+        Under the mutex, so the UI does not change under a draw, and on a
+        snapshot read now: the drawn one can be a tick old.
+        """
+        with self._mutex:
+            if not self._accepts_input():
+                return
+            now = self.reactor.monotonic()
+            # An exception in a reactor callback would shut klippy down.
+            try:
+                if beep:
+                    self._beep()
+                snap = state.read(self.printer, now)
+                # A print started or ended since the last draw: the input was
+                # meant for the old page, where a click can be G28 or a move.
+                # Dropped; the draw below resets the UI and the queued jobs.
+                if screens.base_page(snap) == self._ui.base:
+                    effect = act(snap)
+                    if effect:
+                        self._actions.run(effect)
+            except Exception:
+                self._failed()
+                return
+            self._draw(now)
 
     def _beep(self):
         if self._beeper is None:
@@ -171,10 +194,6 @@ class DwinDisplay:
         self._beep_end = start + BEEP_TIME
         self._beeper.set_digital(start, 1)
         self._beeper.set_digital(self._beep_end, 0)
-
-    def _notify(self, text):
-        """Show text on the status line until input or a new message."""
-        self._ui.set_notice(text, under=self._snap["message"])
 
     def _greet(self):
         # The screen may still be booting: raised, so the next tick retries.
