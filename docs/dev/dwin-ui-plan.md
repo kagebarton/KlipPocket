@@ -237,10 +237,12 @@ multiplies by 5, 10 or 100 above 40, 70 or 110 detents a second (`Configuration_
 `lcd/dwin/common/encoder.cpp` L95-118). It reads the pins only from its main loop and not for 10 ms after a detent
 (`ENCODER_WAIT_MS`, `encoder.h` L48-60), and takes the rate as the detents of one read over the time since the
 previous read. Here a gap is unreliable: detents batched into one `buttons_state` message share one receive
-time, and a USB stall on the phone bunches them. So `Rate` counts the detents in the last `RATE_WINDOW = 0.1` s in
-the same direction, this one included: ≥ 11 → ×1000, ≥ 8 → ×200, ≥ 4 → ×10, else ×1. A change of direction
-starts the count again. The multipliers are larger than ProUI's (Ken, 2026-12-07, "option 2", to be fine-tuned);
-first built as 8/14/22 detents in 0.2 s for ×5/×10/×100. See "Encoder rate on fast spins" in the C2 PC results.
+time, and a USB stall on the phone bunches them. So `Rate` counts the detents in the last `RATE_WINDOW = 0.15` s
+in the same direction, this one included: ≥ 12 → ×1000, ≥ 9 → ×200, ≥ 6 → ×50, ≥ 4 → ×10, ≥ 3 → ×5, else ×1. A
+change of direction starts the count again. It starts lower than ProUI (×5 from about 20 detents a second, not 40)
+and climbs past its ×100 (Ken, 2026-12-13, "ladder G"). Earlier builds: 8/14/22 detents in 0.2 s for ×5/×10/×100,
+then 4/8/11 in 0.1 s for ×10/×200/×1000 ("option 2"). See "Encoder rate on fast spins" and "Encoder ladder G" in
+the C2 PC results.
 
 **The menus** (built in `screens.py`; captions from `language_en.h`, icons from `common/dwin_set.h`; a new icon
 ID goes in `ui.py` beside the others):
@@ -834,7 +836,7 @@ Whole-page sizes (bytes, update frame included): files 679, prepare 883, move 86
 |---|---|
 | Menu, Navigation, Print page, Files | As "Unit tests (step C)": scroll window, clamping, base buttons, Stop popup both ways, file confirm and its Cancel keeping the row |
 | Edit, Move and E, Babystep, Guards | Scaled-integer edits (0.1 x 3 is exactly 0.3), range and clamp, relative moves, E counter, live and never-accelerated babystep from 7.15, refusal notices |
-| Reset, Notice, Rate, Rate in edits | Reset clears everything; notice cleared by input and superseded by a new message; 8/14/22 detents in 0.2 s give x5/x10/x100 (now 4/8/11 in 0.1 s give x10/x200/x1000, see "Encoder rate on fast spins"), direction change restarts, only `accel` edits use it |
+| Reset, Notice, Rate, Rate in edits | Reset clears everything; notice cleared by input and superseded by a new message; 8/14/22 detents in 0.2 s give x5/x10/x100 (then 4/8/11 in 0.1 s for x10/x200/x1000, now 3/4/6/9/12 in 0.15 s for x5/x10/x50/x200/x1000; see "Encoder rate on fast spins" and "Encoder ladder G"), direction change restarts, only `accel` edits use it |
 | Menu pages, Menu changes, Popups | Titles, six rows, cursor, rules, value cells ending at x 250, every page clean and on screen and under 2000 B; field-level diffs for cursor, scroll, value, edit grey, buttons, popup highlight, dashboard under popups, notice |
 | Build menu, State | The four menus as the plan lists them, ranges from the limits, file names without extension cut at 24, `can_extrude`, `limits` |
 | Scripts, Runner | One script per effect (fan 0/50/100/30, move with a negative change and per-axis feed, refused characters); order, one dispatch, merged babysteps, both error kinds, `clear` |
@@ -960,9 +962,68 @@ instruction, except the two sensor checks below.
   - Python unit tests after the change: 459, OK, 8 skipped. `./gradlew :app:testArm64DebugUnitTest` not run (no JDK
     on this PC; it runs the Kotlin tests only).
 
+- **Encoder ladder G** (2026-12-13, Move X edit open, printer cold). Ken: option 2's middle speeds still slow. The
+  2026-12-07 raw logs were lost (scratchpad), so candidates were compared on modelled evenly paced spins at that
+  entry's speeds, which read low against the real spins (option 2 on 16 detents at 50 a second: 13 mm modelled,
+  88 mm logged). Candidates, window and detents for each step:
+  - option 2: 0.1 s, 4/8/11 → ×10/×200/×1000
+  - B: 0.1 s, 2/4/6/8 → ×2/×10/×50/×200
+  - C: 0.15 s, 3/5/7/9/11 → ×2/×5/×20/×100/×500
+  - D: 0.1 s, 2/3/5/7/9 → ×2/×5/×20/×100/×500
+  - E: 0.1 s, 2/3/5/7/9 → ×5/×10/×50/×200/×1000
+  - F: 0.1 s, 3/4/6/8/10 → ×5/×10/×50/×200/×1000
+  - G: 0.15 s, 3/4/6/9/12 → ×5/×10/×50/×200/×1000
+
+  Modelled Move X mm (largest detent in brackets), mean of 20 runs, gaps jittered ±40 %:
+
+  | Spin | option 2 | E | F | G |
+  |---|---|---|---|---|
+  | 5 detents, 8/s | 0.5 (0.1) | 0.9 (0.5) | 0.5 (0.1) | 0.5 (0.1) |
+  | 8 detents, 11/s | 0.8 (0.1) | 2.5 (0.5) | 0.8 (0.1) | 1.2 (0.5) |
+  | 8 detents, 15/s | 0.8 (0.1) | 3.8 (1) | 0.9 (0.5) | 2.7 (1) |
+  | 8 detents, 20/s | 0.8 (0.1) | 5.2 (1) | 2.1 (0.5) | 4.7 (1) |
+  | 8 detents, 25/s | 1.3 (1) | 6.4 (1) | 3.4 (1) | 5.6 (1) |
+  | 10 detents, 35/s | 6.8 (1) | 12.0 (5) | 7.4 (1) | 23.3 (5) |
+  | 12 detents, 54/s | 9.3 (1) | 55.4 (20) | 33.5 (5) | 81.2 (20) |
+  | 16 detents, 50/s | 13.3 (1) | 70.2 (20) | 41.1 (5) | 86.2 (20) |
+  | 19 detents, 74/s | 201.6 (20) | 452.6 (100) | 234.9 (100) | 661.7 (100) |
+
+  B, C and D in the same model, 8 detents at 15 and at 25 a second: B 1.5 and 1.9 mm, C 1.3 and 1.8, D 1.6 and 3.2.
+  - Claude proposed G over E (E gave occasional ×5 detents at 8 a second); Ken: yes.
+  - Ken's feel test on the kit, general spins: "this is much better". Logged with temporary `RATEDBG` (detent time,
+    direction, detents in the window, multiplier) in the kit's `menu.py` and `BTNDBG` in its `buttons.py`; the
+    detent lines are in `docs/dev/test-data/2026-12-13-encoder-rate.log`. 243 detents in 18 spins (split at gaps
+    over 0.25 s or a change of direction), 15 to 53 a second; ×1000 never reached. Replayed by
+    `docs/dev/pc-harness/rate_replay.py` (units of 0.1 mm, before the 0 to 220 clamp; largest multiplier in
+    brackets):
+
+    | Spin | Detents | Per second | option 2 | G |
+    |---|---|---|---|---|
+    | 1 | 17 | 27 | 89 (x10) | 367 (x50) |
+    | 2 | 7 | 27 | 34 (x10) | 47 (x10) |
+    | 3 | 25 | 21 | 88 (x10) | 359 (x50) |
+    | 4 | 15 | 53 | 503 (x200) | 1277 (x200) |
+    | 5 | 6 | 17 | 6 (x1) | 27 (x10) |
+    | 6 | 11 | 35 | 74 (x10) | 287 (x50) |
+    | 7 | 18 | 23 | 54 (x10) | 207 (x50) |
+    | 8 | 18 | 20 | 45 (x10) | 184 (x50) |
+    | 9 | 11 | 23 | 29 (x10) | 64 (x10) |
+    | 10 | 6 | 16 | 6 (x1) | 23 (x10) |
+    | 11 | 5 | 22 | 5 (x1) | 22 (x10) |
+    | 12 | 19 | 44 | 154 (x10) | 2037 (x200) |
+    | 13 | 25 | 22 | 25 (x1) | 194 (x10) |
+    | 14 | 20 | 19 | 38 (x10) | 135 (x10) |
+    | 15 | 10 | 33 | 37 (x10) | 157 (x50) |
+    | 16 | 10 | 28 | 55 (x10) | 197 (x50) |
+    | 17 | 11 | 31 | 65 (x10) | 282 (x50) |
+    | 18 | 9 | 18 | 36 (x10) | 98 (x50) |
+
+  - Python unit tests after the change: 459, OK, 8 skipped.
+
 Still open: Move Extruder apply, Hotend Temp and Bed Temp edits with the rate steps at a fast spin (the GATE repeats
-the rate steps on the phone; now ×10/×200/×1000, so a fast spin on Hotend Temp jumps to its 285 limit), Cooldown,
-the Tune scroll feel, and fine-tuning the encoder rate.
+the rate steps on the phone; ladder G gives ×5 to ×50 at middle speeds, 5 to 50 degrees a detent on Hotend Temp),
+Cooldown, the Tune scroll feel, and slow single-detent turning and a hard spin with ladder G (not tried
+separately).
 
 ## Scope worksheet (Ken, 2026-12-07)
 

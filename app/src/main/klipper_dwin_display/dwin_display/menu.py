@@ -27,10 +27,11 @@ NOT_HOMED = "Home axes first"
 TOO_COLD = "Hotend too cold"
 
 # Detents in the last RATE_WINDOW seconds, in one direction, and the
-# multiplier they earn. Larger than ProUI's x5, x10 and x100: on Move X
-# (0.1 mm a unit) a hard spin should cross the bed.
-RATE_WINDOW = 0.1
-RATE_STEPS = ((11, 1000), (8, 200), (4, 10))
+# multiplier they earn. Starts lower than ProUI (x5 from about 20 detents a
+# second, not 40) so middle-speed spins move, and climbs past its x100: on
+# Move X (0.1 mm a unit) a hard spin should cross the bed.
+RATE_WINDOW = 0.15
+RATE_STEPS = ((12, 1000), (9, 200), (6, 50), (4, 10), (3, 5))
 
 Effect = collections.namedtuple("Effect", "name arg", defaults=(None,))
 

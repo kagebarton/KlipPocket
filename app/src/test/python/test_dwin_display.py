@@ -1584,17 +1584,20 @@ class RateTests(unittest.TestCase):
         rate = menu.Rate()
         self.assertEqual([rate.multiplier(1, t) for t in (0.0, 1.0, 2.0, 3.0)], [1, 1, 1, 1])
 
-    def test_detents_in_the_window_earn_x10_x200_x1000(self):
-        self.assertEqual(self.burst(3), 1)
+    def test_detents_in_the_window_earn_x5_to_x1000(self):
+        self.assertEqual(self.burst(2), 1)
+        self.assertEqual(self.burst(3), 5)
         self.assertEqual(self.burst(4), 10)
-        self.assertEqual(self.burst(7), 10)
-        self.assertEqual(self.burst(8), 200)
-        self.assertEqual(self.burst(10), 200)
-        self.assertEqual(self.burst(11), 1000)
+        self.assertEqual(self.burst(5), 10)
+        self.assertEqual(self.burst(6), 50)
+        self.assertEqual(self.burst(8), 50)
+        self.assertEqual(self.burst(9), 200)
+        self.assertEqual(self.burst(11), 200)
+        self.assertEqual(self.burst(12), 1000)
 
     def test_detents_sharing_one_eventtime_count_as_fast(self):
         rate = menu.Rate()
-        self.assertEqual([rate.multiplier(1, 5.0) for _ in range(4)][-1], 10)
+        self.assertEqual([rate.multiplier(1, 5.0) for _ in range(3)][-1], 5)
 
     def test_old_detents_leave_the_window(self):
         rate = menu.Rate()
@@ -1620,11 +1623,11 @@ class RateInEditsTests(UiTestCase):
 
     def test_a_fast_spin_on_an_accel_item_multiplies_the_step(self):
         self.open_tune(1, speed=100)
-        for _ in range(10):
+        for _ in range(11):
             self.ui.turn(1, 5.0)
-        # Detents 1-3 at x1, 4-7 at x10, 8-10 at x200.
-        self.assertEqual(self.ui.editing.value, 100 + 3 + 4 * 10 + 3 * 200)
-        # The 11th, at x1000, stops at the limit.
+        # Detents 1-2 at x1, 3 at x5, 4-5 at x10, 6-8 at x50, 9-11 at x200.
+        self.assertEqual(self.ui.editing.value, 100 + 2 + 5 + 2 * 10 + 3 * 50 + 3 * 200)
+        # The 12th, at x1000, stops at the limit.
         self.ui.turn(1, 5.0)
         self.assertEqual(self.ui.editing.value, 999)
 
