@@ -1020,10 +1020,22 @@ instruction, except the two sensor checks below.
 
   - Python unit tests after the change: 459, OK, 8 skipped.
 
-Still open: Move Extruder apply, Hotend Temp and Bed Temp edits with the rate steps at a fast spin (the GATE repeats
-the rate steps on the phone; ladder G gives ×5 to ×50 at middle speeds, 5 to 50 degrees a detent on Hotend Temp),
-Cooldown, the Tune scroll feel, and slow single-detent turning and a hard spin with ladder G (not tried
-separately).
+- **Move Extruder and Cooldown at 100 C** (2026-12-13, kit at 60b2368, filament unloaded). Ken asked to test both
+  without heating to melt temperature: the kit's `printer.cfg` had `min_extrude_temp: 90` (repo: 180) for the run,
+  restored after; the screen's guard reads Klipper's `can_extrude`, so it followed. `M104 S100` from `gcode.py`:
+  90 C reached 36 s after the command, peak 104.4 C, then 99.8 to 101.3 C.
+  - Cold (about 21 C): Move Extruder refused with "Hotend too cold" (Ken).
+  - At 100 C: Ken set about -23, clicked, then about +15, clicked. Drive gear turned back then forward, screen
+    numbers as expected (Ken). `GET_POSITION` afterwards: toolhead and gcode E 15.5, the value shown (the second
+    edit opened at the first's value and sent the change).
+  - Cooldown from Prepare: extruder target 100 to 0 in the stats line, temperature falling (86.6 C at the last line
+    read); bed target stayed 0. Ken: "it went to 0 and is cooling now".
+  - Kit `menu.py` matched the repo's (the `RATEDBG` lines were gone by this run).
+
+Still open: Hotend Temp and Bed Temp edits not run on PC (same rate code as Move X with a 1-degree unit; ladder G
+gives ×5 to ×50 at middle speeds, 5 to 50 degrees a detent on Hotend Temp; the GATE uses Tune), the Tune scroll
+feel (menus take no rate: one row a detent), and slow single-detent turning and a hard spin with ladder G (not
+tried separately). Ken, 2026-12-13: "if it's all the same spin feel we can just move on".
 
 ## Scope worksheet (Ken, 2026-12-07)
 
