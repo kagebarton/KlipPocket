@@ -698,3 +698,26 @@ runs inside klippy or through the MCU. Sizes and licences read from shallow clon
   shows `en_spreadcycle=0` (StealthChop on) and `tpwmthrs=0` (no switch to SpreadCycle). Then a
   fast move should stay quiet. Marlin ran this way on the same machine, so skipped steps are not
   expected, but print a fast test before trusting it.
+
+### Homing and probe-dock speeds matched to Marlin (2026-12-13)
+
+- `voxelab-aquila-kalico.cfg` moved to Marlin's speeds. Marlin values are from
+  `~/projects/Marlin/Marlin/Configuration.h` and `Configuration_adv.h`.
+
+  | Move | Marlin | Before | Now |
+  |---|---|---|---|
+  | X/Y homing, first pass | `HOMING_FEEDRATE_MM_M` 60 mm/s | 50 | 60 |
+  | X/Y homing, second pass | 60 / `HOMING_BUMP_DIVISOR` 2 = 30 mm/s, after a 5 mm backoff | 25 (default) | 30 |
+  | Move to the Z-homing point | `XY_PROBE_FEEDRATE` 180 mm/s | 100 | 180 |
+  | Probe attach/detach | `PROBE_DEPLOY/STOW_FEEDRATE` 133 mm/s | 70 | 133 |
+  | Dock Z lifts (`pre/post_detach_gcode`) | Z capped at `max_z_velocity` 18 | F600 (10 mm/s) | F1080 (18 mm/s) |
+
+  Z homing (9 / 2.5 mm/s) and the 10 mm Z hop at 8 mm/s already matched. The dock `travel_speed`
+  (150) was left alone.
+- **Not matched: `QUICK_HOME`.** Marlin homes X and Y together on a diagonal at about 85 mm/s.
+  Klipper homes each axis on its own, and `[homing_override]` cannot change that (it also competes
+  with `[safe_z_home]` for G28). Homing XY stays sequential.
+- **Tested on the printer 2026-12-13 (PC harness, Auto home from the screen):** the whole
+  sequence ran fine. The probe attached and detached at 133 mm/s with no trouble at the dock, and
+  X/Y homing and the 180 mm/s move to the bed centre were normal. Separate attach and detach
+  commands were not run on their own.
