@@ -1121,17 +1121,76 @@ wizard** is the most missed. Not now.
 - **Bed tramming wizard** (Ken, 2026-12-07; the feature he misses most). ProUI's Prepare > Bed Tramming (Tramming
   Wizard, Manual Tramming, the four corners and Center) has no Klipper twin. Start from `SCREWS_TILT_CALCULATE` or
   `BED_SCREWS_ADJUST` with a guided screen; the Aquila's probe is magnetic and docks, so the macro has to attach it.
+  Do it while the printer is next to the PC (Ken, 2026-12-13), as step E after D. Open questions below.
 
 - **MPC dwell time** (Ken, 2026-12-07; a missed feature). Not in Kalico's MPC (see the `voxelab-aquila-kalico.cfg`
   header, where Marlin's MPC dead-time and side-mass are listed as values that do not carry over). Not worked out yet.
+  Remote work over Mainsail, so it can wait for the garage (Ken, 2026-12-13).
 
-- **Knob fast-spin acceleration** (Ken, 2026-12-07; a missed feature). In the PC test (step 6) a fast spin on the
+- ~~**Knob fast-spin acceleration** (Ken, 2026-12-07; a missed feature). In the PC test (step 6) a fast spin on the
   babystep stayed at 0.01 a detent. That is the design (babystep is live and never accelerated, see the babystep
   rule above), so Ken misses acceleration there. The x5, x10, x100 rate steps for `accel` items (temperatures) were
-  not run at a fast spin (heating). Decide whether babystep gets a gentler acceleration, and keep the 1.00 limit.
+  not run at a fast spin (heating). Decide whether babystep gets a gentler acceleration, and keep the 1.00 limit.~~
+  Dropped (Ken, 2026-12-13): 0.01 a detent stays, since the babystep should never change by much at once.
 
-- **Faster refresh, if the bandwidth is there.** The status tick is 1 s (`TICK`) and the screen link runs at
-  115200 baud (`baud:` option, about 11.5 KB/s). Once step B's bytes per tick are measured idle and while
-  printing, test higher screen baud rates (the DWIN firmware's supported rates, the MCU's USART3, and a shorter
+- **Faster refresh, if the bandwidth is there.** Not before the printer moves to the garage (Ken, 2026-12-13).
+  The status tick is 1 s (`TICK`) and the screen link runs at 115200 baud (`baud:` option, about 11.5 KB/s). Once
+  step B's bytes per tick are measured idle and while printing, test higher screen baud rates (the DWIN firmware's supported rates, the MCU's USART3, and a shorter
   `TICK`) and keep the fastest that draws cleanly. The measured update sizes (28 to 71 B) say a faster tick fits
   easily at today's rate; the open question is whether a menu redraw feels better at a higher baud rate.
+
+### Tramming wizard: open questions (Claude Opus 5.5, 2026-12-13)
+
+Not yet answered by Ken. Each has a recommendation; the answers become the step E design.
+
+What ProUI does (`KT-Oct-2026` `Marlin/src/lcd/dwin/proui/dwin.cpp` 2667-2835, menu 3430-3467):
+
+- **Wizard** (`runTrammingWizard`): `M420 S0`, `G28 O`, probes the four corners keeping the probe deployed
+  between them, zeroes readings within 0.015 (`TRAM_ZERO_TOLERANCE`), draws a 2x2 mesh viewer, subtracts the
+  average ("Calculate Average", on by default). Spread < 0.05 (`BED_TRAMMING_PROBE_TOLERANCE`): "Corners leveled /
+  Tolerance achieved!". Otherwise it names only the worst corner: "Raise" or "Lower" plus its name. No turn amounts.
+  Input is locked while probing; Continue button at the end.
+- **Corner items** (`tram(point)`): with "Manual Tramming" off (`BED_TRAMMING_USE_PROBE` on), each probes that one
+  point, stows after it, and shows `X: Y: Z:` on the status line. With it on: nozzle to the point at Z0 (paper test).
+- **Points:** `BED_TRAMMING_INSET_LFRB {35,35,35,35}` on a 235 bed, clamped to the mesh bounds: probe at (35,35),
+  (200,35), (200,200), (35,200), i.e. nozzle at about (30.5,8.5) to (195.5,173.5) with offsets {4.5, 26.5}. All
+  reachable. `BED_TRAMMING_INCLUDE_CENTER` adds the centre. Order LF, RF, RB, LB.
+- Menu: Back, Tramming Wizard, Manual Tramming (checkbox), Calculate Average (checkbox), Front-Left, Front-Right,
+  Back-Right, Back-Left, Center.
+
+What Kalico gives: `SCREWS_TILT_CALCULATE` (`klippy/extras/screws_tilt_adjust.py`), with turn amounts per screw
+against a base screw, `screw_thread` (default `CW-M3`), and the results in `get_status` (`results`, `error`,
+`max_deviation`), so the screen reads them without parsing responses. With `auto_attach_detach: True` the probe is
+attached once for all points, so no attach macro is needed (the entry above is superseded on that point).
+
+1. **What the wizard tells you.** ProUI: worst corner only, raise or lower, against the average. Kalico: a turn
+   amount for every screw ("CW 00:15"), one screw fixed as base. *Recommended:* Kalico's, with front-left as base;
+   drop "Calculate Average". A fixed base keeps the bed height from drifting between rounds.
+2. **Screw positions.** Turn amounts are right only with the probe over the screw; 35 mm was ProUI's inset, not a
+   measurement. *Recommended:* measure the four screw centres on the bed while it is next to the PC; fall back to
+   35 mm.
+3. **Screw thread.** Marlin's `TRAMMING_SCREW_THREAD M4_CW` sits under `ASSISTED_TRAMMING`, which is off, so it was
+   never exercised. *Recommended:* `CW-M4`, then check the direction on the printer: turn as shown and the next run
+   must show the gap closing.
+4. **Menu items** (Prepare > Bed Tramming). *Recommended:* the wizard; the four corners and centre as paper-test
+   moves (nozzle to the point at Z0), a check when probe and paper disagree, with no probe trip each; no checkboxes,
+   no inset edit (positions in `printer.cfg`). Alternative: ProUI's one-point probe per corner, a dock trip each.
+5. **Adjust-and-repeat loop.** *Recommended:* the results page has Again (re-run all four, one probe trip) and Done,
+   instead of ProUI's walk back through the menu. All within tolerance: ProUI's "Corners leveled / Tolerance
+   achieved!".
+6. **Tolerance.** *Recommended:* 0.05 mm from the base screw, as ProUI, an option under `[dwin_display]`; a screw
+   within it shows OK instead of a turn.
+7. **Results layout.** *Recommended:* four text blocks placed as the screws sit on the bed (front-left at bottom
+   left), each CW/CCW and the turn, red out of tolerance, green within, the base labelled "base". No 2x2 mesh
+   viewer (the package has none).
+8. **While probing.** `SCREWS_TILT_CALCULATE` is one command with results only at the end. *Recommended:* a
+   "Probing..." page, knob ignored, as ProUI. No per-corner progress (that needs four separate probes and our own
+   maths, against 1). Nothing but an emergency stop interrupts it, as in ProUI.
+9. **Before it starts.** *Recommended:* refuse while printing; home only if not homed (ProUI's `G28 O`); clear the
+   bed mesh (ProUI's `M420 S0`; the mesh is unverified and stale after tramming anyway); don't heat the bed, as
+   ProUI. **Ken's call:** tram hot? If so, wait for a bed temperature set in `printer.cfg`.
+10. **Confirm popup.** *Recommended:* keep ProUI's "Start Tramming Wizard?", since the head travels to the dock and
+    across the bed.
+
+Scope: step E, after D. The fork-only DWIN package plus `[screws_tilt_adjust]` in `voxelab-aquila-kalico.cfg`;
+nothing upstream. Add the tramming items to the scope worksheet once decided.
