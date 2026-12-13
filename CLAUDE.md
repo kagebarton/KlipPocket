@@ -19,6 +19,14 @@ JUnit unit tests in `app/src/test` (no device needed); Compose UI tests in `app/
 
 While building, run only the tests for the classes you change (`--tests '<pattern>' --fail-fast`). Before each commit and at a gate run the full unit suite without `--fail-fast`, so every failure shows, and show only its tail.
 
+## Test Data
+
+For work that drives the printer (firmware, `printer.cfg`, the DWIN display, PC-harness and printer runs), on this PC. The scratchpad holds nothing worth keeping: it is wiped on reboot.
+
+- **While working:** logs, kits and experiments go in `.local/` at the repo root (ignored via `.git/info/exclude`, this checkout only).
+- **When a plan entry cites it:** trim the raw data to the lines that matter into `docs/dev/test-data/<date>-<topic>.log` and commit it with the entry, which names the file. Replay or model scripts go in `docs/dev/pc-harness/`. Both are fork-only, like the plans.
+- App work done elsewhere keeps its usual habits; `.local/` may not exist there.
+
 ## Self-Review
 
 Before calling a change done, review your own diff:
