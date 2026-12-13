@@ -437,6 +437,56 @@ mutex that records whether it is held (B3 removed the old one).
 Each commit runs `python3 -m unittest discover -s app/src/test/python` clean. After each, set the worksheet status
 of the items it finished (see "Scope worksheet").
 
+### Screen timeout (step D; Claude Opus 5.5, 2026-12-13)
+
+ProUI's `LCD_BACKLIGHT_TIMEOUT_MINS` (10 in `KT-Oct-2026` `Configuration_adv.h`). The screen goes dark after a set
+time with no knob input. ProUI blanks it with the brightness command at 0 (`dwinLCDBrightness`, frame `0x30`),
+resets the timer on every turn or click (`marlinui.cpp` `refresh_backlight_timeout`), and swallows the input that
+wakes the screen (`dwin.cpp` `hmiWaitForUser`: `!ui.backlight` restores brightness and returns). The page goes on
+updating while dark.
+
+Decided (Ken, 2026-12-13):
+
+- **Set in `printer.cfg` only.** `screen_timeout` under `[dwin_display]`, in minutes, default 10, 0 = never,
+  0 to 99 as ProUI. No menu item and nothing saved at runtime (ProUI's edit item and M255 are left out).
+- **The input that wakes the screen does nothing else**, as in ProUI. Only that one event is swallowed: the next
+  detents of a spin act as usual.
+- **What wakes it:** the knob, and a print starting or ending (the base page changing between main and print).
+  Pause does not change the base page, so it does not wake the screen.
+- **Brightness:** `brightness` under `[dwin_display]`, 1 to 250 (ProUI's `LCD_BRIGHTNESS_MIN`/`_MAX`), default 127
+  (ProUI's `LCD_BRIGHTNESS_DEFAULT`). It is sent at startup and on every wake. Today nothing sends it, and the
+  screen runs at its power-on level.
+
+Design:
+
+- **`screen.py`:** `brightness(level)` adds `AA 30 <level> CC 33 C3 3C` (`CMD_BRIGHTNESS = 0x30`).
+- **`__init__`:** reads both options. It keeps `_dark` and `_dark_at`, the monotonic deadline (`None` when
+  `screen_timeout` is 0). The handshake arms the deadline, and so does every input that `_accepts_input` lets
+  through.
+- **One value, sent when it differs.** The wanted level is 0 while dark, `brightness` otherwise. `_draw_whole`
+  sends it with every whole page, next to portrait and for the same reason (it fixes the level after a lost
+  write). A delta adds it only when it differs from `_level_sent`, which `_refresh` records with the page. A
+  failed flush redraws the whole page, so the level is resent.
+- **Going dark** happens in `_refresh`. Once the deadline has passed, `_dark` is set and that tick's delta carries
+  `brightness(0)`. Ticks go on while dark (as ProUI), so a wake shows the current page at once. Skipping them
+  would save link bytes during a print and cost a whole-page redraw on every wake.
+- **Waking:** `_wake()` clears `_dark` and re-arms the deadline. `_refresh` calls it when the base page changes,
+  so a print starting or ending lights the screen with its whole page. `_on_input` calls it when dark, after the
+  beep: the click beeps as in ProUI, whose encoder buzzes before the page sees the click. Then it draws and
+  returns without calling `act`.
+- One INFO line on going dark and one on waking: a few per hour, and they show in `klippy.log` next to input.
+- No `printer.cfg` change: the defaults are ProUI's.
+
+Unit tests, group **Screen timeout**: the frame bytes for 127; the first whole page carries `brightness(127)`; with
+a 1-minute timeout a tick at 59 s sends no brightness frame and a tick at 61 s sends `brightness(0)` and nothing
+else that is unchanged; later dark ticks carry no brightness frame; a turn while dark sends `brightness(127)` and
+leaves the selection where it was; a click while dark beeps, gives no effect and opens nothing; the next turn
+moves the selection; an input at 50 s moves going dark to 110 s; `screen_timeout: 0` never goes dark; a print
+starting, then ending, while dark redraws the whole page with `brightness(127)`; a failed flush while dark resends
+the whole page with `brightness(0)`; options out of range are config errors.
+
+One commit, fork-only (plain sentence), with the `addons_version` bump.
+
 ## Steps
 
 Each step is one commit with its tests, and its result goes in this file. Each APK build bumps
@@ -467,10 +517,19 @@ menu (static, no state).
   a fast spin on a temperature reaches ×10 and ×100, and the bunching on the phone doesn't trigger them at a
   normal turn (the GATE repeats this on the phone).
 
+**D. Screen timeout.** Design and unit tests: "Screen timeout" under "Code changes".
+- PC, with `screen_timeout: 1` in the kit's `printer.cfg`: the screen goes fully dark after a minute idle (Ken: dark,
+  not dimmed). A turn lights it with the selection unmoved, and a click on a main-menu button lights it without
+  opening anything. A print started from Mainsail while dark lights the screen on the print page, and cancelling
+  it while dark lights it on the main page. `brightness: 127` looks as it did under ProUI (Ken; if it doesn't, the
+  level he picks becomes the default). Record the INFO lines and the brightness frames from `klippy.log`.
+
 **GATE: a real print from the phone with the screen active** (Opus). A print of an hour or more started from
 the knob, with Tune used during it. Pass: the print completes, and `srtt`, `bytes_retransmit` and `bytes_invalid`
 growth stay as in the soak run (memory `aquila-phone-soak-test`; `aquila-plan.md` "Phone bring-up"), with no
 `Timer too close` or lost-communication errors. Record bytes per tick while printing next to the link's use.
+With the default `screen_timeout` the screen goes dark during the print, a turn lights it for Tune, and the end of
+the print lights it on the main page.
 
 ## Risks
 
