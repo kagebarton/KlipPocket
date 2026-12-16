@@ -26,3 +26,8 @@
 # but its class name is also referenced by the static JNI binding
 # (Java_ru_ytkab0bp_beamklipper_serial_SerialNative_*), so keep it explicit.
 -keep class ru.ytkab0bp.beamklipper.serial.SerialNative { *; }
+
+# libwebrtc calls its Java classes, methods and fields by name over JNI (from
+# libjingle_peerconnection_so.so), and its AAR ships no consumer rules, so R8
+# would rename them and the first PeerConnection would abort the process.
+-keep class org.webrtc.** { *; }
