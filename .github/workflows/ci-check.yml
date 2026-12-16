@@ -1,0 +1,65 @@
+name: CI check
+
+# Throwaway: runs the unit suites and all builds on any ci/* branch, so the
+# dev VM needs no Android toolchain. Results are written as ::notice::
+# annotations (readable through the public check-runs API without a login).
+on:
+  push:
+    branches: ['ci/**']
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.10'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;23.2.8568313" "cmake;3.22.1"
+
+      - name: Write local.properties
+        run: |
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
+          } > local.properties
+
+      - name: Kotlin unit tests
+        run: ./gradlew :app:testArm64DebugUnitTest --no-daemon
+
+      - name: Python tests
+        run: python3 -m unittest discover -s app/src/test/python -v
+
+      - name: Builds
+        run: >
+          ./gradlew :app:assembleArm64Debug :app:assembleArmv7Debug
+          :app:assembleAmd64Debug :app:assembleRelease --no-daemon
+
+      - name: Report
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          t = f = s = 0
+          for p in glob.glob("app/build/test-results/testArm64DebugUnitTest/*.xml"):
+              r = ET.parse(p).getroot()
+              t += int(r.get("tests", 0)); f += int(r.get("failures", 0)) + int(r.get("errors", 0)); s += int(r.get("skipped", 0))
+          print(f"::notice title=kotlin-tests::tests={t} failed={f} skipped={s}")
+          for p in sorted(glob.glob("app/build/outputs/apk/**/*.apk", recursive=True)):
+              print(f"::notice title=apk::{os.path.relpath(p, 'app/build/outputs/apk')} {os.path.getsize(p)}")
+          PY
