@@ -2,6 +2,7 @@ package ru.ytkab0bp.beamklipper.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -390,5 +391,132 @@ class CameraHttpTest {
         assertNull(CameraHttp.parseTorchState(null))
         val sent = CameraHttp.torchResponse(200, true, true).substringAfter("\r\n\r\n")
         assertEquals(true, CameraHttp.parseTorchState(sent))
+    }
+
+    @Test
+    fun `headers are read up to the blank line with lower-cased names`() {
+        val input = "Content-Length: 2\r\nContent-Type:  application/json \r\nno colon here\r\n\r\n{}".byteInputStream()
+        val headers = CameraHttp.readHeaders(input)
+        assertEquals(mapOf("content-length" to "2", "content-type" to "application/json"), headers)
+        // the body is still there
+        assertEquals("{}", CameraHttp.readLine(input))
+    }
+
+    @Test
+    fun `headers over the limit are refused`() {
+        val line = "X-Pad: " + "a".repeat(1000) + "\r\n"
+        assertNull(CameraHttp.readHeaders((line.repeat(9) + "\r\n").byteInputStream()))
+        assertNotNull(CameraHttp.readHeaders((line.repeat(8) + "\r\n").byteInputStream()))
+    }
+
+    @Test
+    fun `headers cut off before the blank line are refused`() {
+        assertNull(CameraHttp.readHeaders("Content-Length: 2\r\n".byteInputStream()))
+        assertNull(CameraHttp.readHeaders("".byteInputStream()))
+    }
+
+    @Test
+    fun `the webrtc route matches by path whatever the method`() {
+        assertTrue(CameraHttp.isWebRtcRequest("POST /webrtc HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("OPTIONS /webrtc HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("POST /webrtc?x=1 HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("GET /webrtc HTTP/1.0"))
+        assertFalse(CameraHttp.isWebRtcRequest("POST /webrtcx HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest("POST /webcam/webrtc HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest("GET /snapshot HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest(null))
+        assertFalse(CameraHttp.isWebRtcRequest("hello"))
+    }
+
+    @Test
+    fun `the request method is read from the request line`() {
+        assertEquals("POST", CameraHttp.requestMethod("POST /webrtc HTTP/1.1"))
+        assertEquals("OPTIONS", CameraHttp.requestMethod("OPTIONS /webrtc HTTP/1.1"))
+        assertNull(CameraHttp.requestMethod("hello"))
+        assertNull(CameraHttp.requestMethod(null))
+    }
+
+    @Test
+    fun `a webrtc request is neither a snapshot nor a torch request`() {
+        assertFalse(CameraHttp.isSnapshotRequest("POST /webrtc HTTP/1.1"))
+        assertNull(CameraHttp.torchAction("POST /webrtc HTTP/1.1"))
+    }
+
+    private fun text(bytes: ByteArray) = String(bytes, Charsets.ISO_8859_1)
+
+    @Test
+    fun `a json answer has cors, its type and the exact byte length`() {
+        val body = "{\"sdp\":\"caf\u00E9 \u4E2D\"}"
+        val bytes = CameraHttp.jsonResponse(body)
+        val answer = text(bytes)
+        assertTrue(answer.startsWith("HTTP/1.0 200 OK\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Content-Type: application/json\r\n"))
+        assertTrue(answer.contains("Connection: close\r\n"))
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        assertTrue(bodyBytes.size > body.length)
+        assertTrue(answer.contains("Content-Length: ${bodyBytes.size}\r\n\r\n"))
+        assertEquals(bodyBytes.toList(), bytes.takeLast(bodyBytes.size))
+    }
+
+    @Test
+    fun `an error answer still has cors`() {
+        val answer = text(CameraHttp.statusResponse(500))
+        assertTrue(answer.startsWith("HTTP/1.0 500 Internal Server Error\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Content-Type: text/plain\r\n"))
+        assertTrue(answer.endsWith("\r\n\r\nInternal Server Error"))
+        assertTrue(text(CameraHttp.statusResponse(405)).startsWith("HTTP/1.0 405 Method Not Allowed\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(404)).startsWith("HTTP/1.0 404 Not Found\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(411)).startsWith("HTTP/1.0 411 Length Required\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(413)).startsWith("HTTP/1.0 413 Payload Too Large\r\n"))
+    }
+
+    @Test
+    fun `the preflight is a 204 that allows the signaling POST`() {
+        val answer = text(CameraHttp.preflightResponse())
+        assertTrue(answer.startsWith("HTTP/1.0 204 No Content\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Methods: POST, OPTIONS\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Headers: *\r\n"))
+        assertTrue(answer.contains("Content-Length: 0\r\n\r\n"))
+        assertTrue(answer.endsWith("\r\n\r\n"))
+    }
+}
+
+class FrameBufferPoolTest {
+    @Test
+    fun `a given array of the right size comes back`() {
+        val pool = FrameBufferPool()
+        val a = pool.take(10)
+        pool.give(a)
+        assertTrue(pool.take(10) === a)
+    }
+
+    @Test
+    fun `an empty pool allocates`() {
+        val pool = FrameBufferPool()
+        assertEquals(10, pool.take(10).size)
+    }
+
+    @Test
+    fun `arrays of another size are dropped, not handed out`() {
+        val pool = FrameBufferPool()
+        val old = ByteArray(10)
+        pool.give(old)
+        val fresh = pool.take(20)
+        assertEquals(20, fresh.size)
+        assertFalse(fresh === old)
+        // the old one is gone for good
+        assertFalse(pool.take(10) === old)
+    }
+
+    @Test
+    fun `it keeps at most the limit`() {
+        val pool = FrameBufferPool(max = 2)
+        val arrays = List(3) { ByteArray(10) }
+        arrays.forEach { pool.give(it) }
+        val taken = List(3) { pool.take(10) }
+        assertEquals(2, taken.count { t -> arrays.any { it === t } })
     }
 }

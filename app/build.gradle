@@ -244,6 +244,7 @@ dependencies {
     implementation 'com.github.androidmads:QRGenerator:1.0.5'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1'
+    implementation 'com.infobip:google-webrtc:1.0.0035529'
 
     def composeBom = platform('androidx.compose:compose-bom:2024.09.03')
     implementation composeBom
