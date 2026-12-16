@@ -69,13 +69,15 @@ jobs:
           PY
           python3 - <<'PY'
           import glob, os, re, zipfile
+          out = []
           for p in sorted(glob.glob("app/build/outputs/apk/**/*.apk", recursive=True)):
               names = zipfile.ZipFile(p).namelist()
               abis = sorted({n.split("/")[1] for n in names if re.fullmatch(r"lib/[^/]+/libjingle_peerconnection_so\.so", n)})
               junk = [n for n in names if ".ninja_" in n or n.endswith("libwebrtc.jar")]
-              print(f"::notice title=pkg::{os.path.relpath(p, 'app/build/outputs/apk')} webrtc_abis={abis} junk={junk}")
-          m = "app/build/outputs/mapping/release/mapping.txt"
-          if os.path.exists(m):
+              out.append(f"{os.path.relpath(p, 'app/build/outputs/apk')} webrtc_abis={abis} junk={junk}")
+          print("::notice title=pkg::" + " ; ".join(out))
+          res = []
+          for m in sorted(glob.glob("app/build/outputs/mapping/**/mapping.txt", recursive=True)):
               total = bad = 0
               sample = []
               for line in open(m):
@@ -85,7 +87,6 @@ jobs:
                       if g.group(1) != g.group(2):
                           bad += 1
                           sample.append(line.strip())
-              print(f"::notice title=r8-webrtc::classes={total} renamed={bad} {sample[:3]}")
-          else:
-              print("::notice title=r8-webrtc::no mapping.txt")
+              res.append(f"{os.path.relpath(m, 'app/build/outputs/mapping')} classes={total} renamed={bad} {sample[:3]}")
+          print("::notice title=r8-webrtc::" + (" ; ".join(res) or "no mapping.txt"))
           PY
