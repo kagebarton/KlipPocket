@@ -45,6 +45,7 @@ import ru.ytkab0bp.beamklipper.utils.CameraZoom
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
+import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
@@ -98,6 +99,9 @@ class CameraService : Service() {
 
     private var notificationManager: NotificationManager? = null
     private var serverThread: ServerThread? = null
+    private var webRtc: WebRTCManager? = null
+    // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
+    private val framePool = FrameBufferPool()
     private lateinit var cameraManager: CameraManager
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -365,7 +369,9 @@ class CameraService : Service() {
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
-        serverThread = ServerThread().also { it.start() }
+        // Before the server, so a /webrtc request never finds it half made.
+        webRtc = WebRTCManager(applicationContext).also { it.init() }
+        serverThread = ServerThread(webRtc).also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
@@ -506,9 +512,25 @@ class CameraService : Service() {
         imageReader = null
     }
 
+    // The frame's planes as one array: Y, then V, then U. Taken from the pool;
+    // whoever ends up done with it gives it back.
+    private fun nv21Of(img: Image): ByteArray {
+        val yBuffer = img.planes[0].buffer
+        val uBuffer = img.planes[1].buffer
+        val vBuffer = img.planes[2].buffer
+
+        val ySize = yBuffer.remaining()
+        val uSize = uBuffer.remaining()
+        val vSize = vBuffer.remaining()
+
+        val buffer = framePool.take(ySize + uSize + vSize)
+        yBuffer.get(buffer, 0, ySize)
+        vBuffer.get(buffer, ySize, vSize)
+        uBuffer.get(buffer, ySize + vSize, uSize)
+        return buffer
+    }
+
     private inner class CaptureStateCallback : CameraDevice.StateCallback() {
-        private val bufferStack = java.util.Stack<ByteArray>()
-        private var bufferSize = 0
         // At most one frame is encoded at a time. Encoding a full-size YUV frame
         // is slower than the sensor delivers them, so queueing every image on
         // IO_POOL left all of the reader's buffers held by pending tasks and the
@@ -553,53 +575,47 @@ class CameraService : Service() {
                         Log.w(TAG, "Image buffers exhausted, dropping frame", e)
                         null
                     } ?: return@setOnImageAvailableListener
-                    if (handlerThreads.isEmpty() || !encoding.compareAndSet(false, true)) {
+                    // Frames nobody watches are not encoded.
+                    val toWebRtc = webRtc?.isStreaming == true
+                    val toJpeg = handlerThreads.isNotEmpty()
+                    if ((!toWebRtc && !toJpeg) || !encoding.compareAndSet(false, true)) {
                         img.close()
                         return@setOnImageAvailableListener
                     }
                     try {
                         IO_POOL.submit {
                           try {
-                        val yBuffer = img.planes[0].buffer
-                        val uBuffer = img.planes[1].buffer
-                        val vBuffer = img.planes[2].buffer
-
-                        val ySize = yBuffer.remaining()
-                        val uSize = uBuffer.remaining()
-                        val vSize = vBuffer.remaining()
-
-                        val bufSize = ySize + uSize + vSize
-                        if (bufferSize < bufSize) {
-                            bufferStack.clear()
-                            bufferSize = bufSize
+                        // WebRTC first: the picture should not wait for a JPEG.
+                        // libwebrtc gives its array back when it is done with it.
+                        if (toWebRtc) {
+                            val nv21 = nv21Of(img)
+                            webRtc?.pushFrame(nv21, img.width, img.height, Prefs.cameraRotation) { framePool.give(nv21) }
                         }
-                        val buffer = if (bufferStack.isEmpty()) ByteArray(bufferSize) else bufferStack.pop()
+                        if (toJpeg) {
+                            val buffer = nv21Of(img)
+                            val yuvImage = YuvImage(buffer, ImageFormat.NV21, img.width, img.height, null)
+                            val conv = ByteArrayOutputStream()
+                            // Base quality 75 rather than 85: this feed can be
+                            // relayed through OctoEverywhere's cloud connection,
+                            // not just served over LAN — see the
+                            // cameraWidth/cameraHeight comment in Prefs.kt for
+                            // the measured bandwidth reasoning. jpegQuality can
+                            // drop further (down to MIN_JPEG_QUALITY) on its own
+                            // when a viewer's network is struggling — see
+                            // onFrameWriteTiming().
+                            yuvImage.compressToJpeg(Rect(0, 0, img.width, img.height), jpegQuality, conv)
+                            framePool.give(buffer)
 
-                        yBuffer.get(buffer, 0, ySize)
-                        vBuffer.get(buffer, ySize, vSize)
-                        uBuffer.get(buffer, ySize + vSize, uSize)
-
-                        val yuvImage = YuvImage(buffer, ImageFormat.NV21, img.width, img.height, null)
-                        val conv = ByteArrayOutputStream()
-                        // Base quality 75 rather than 85: this feed can be
-                        // relayed through OctoEverywhere's cloud connection,
-                        // not just served over LAN — see the
-                        // cameraWidth/cameraHeight comment in Prefs.kt for
-                        // the measured bandwidth reasoning. jpegQuality can
-                        // drop further (down to MIN_JPEG_QUALITY) on its own
-                        // when a viewer's network is struggling — see
-                        // onFrameWriteTiming().
-                        yuvImage.compressToJpeg(Rect(0, 0, img.width, img.height), jpegQuality, conv)
-                        bufferStack.push(buffer)
-
-                        // Rotation is the uncommon case (mounting-dependent),
-                        // so it's an extra decode/re-encode pass only when
-                        // actually configured — the 0° fast path (nearly
-                        // every user) is untouched.
-                        val converted = Prefs.cameraRotation.let { deg ->
-                            if (deg == 0) conv.toByteArray() else rotateJpeg(conv.toByteArray(), deg)
+                            // Rotation is the uncommon case (mounting-dependent),
+                            // so it's an extra decode/re-encode pass only when
+                            // actually configured — the 0° fast path (nearly
+                            // every user) is untouched. WebRTC carries the
+                            // rotation as frame metadata instead.
+                            val converted = Prefs.cameraRotation.let { deg ->
+                                if (deg == 0) conv.toByteArray() else rotateJpeg(conv.toByteArray(), deg)
+                            }
+                            deliverFrame(converted, converted.size) {}
                         }
-                        deliverFrame(converted, converted.size) {}
                           } catch (e: Exception) {
                               Log.e(TAG, "Frame encode failed", e)
                           } finally {
@@ -690,6 +706,9 @@ class CameraService : Service() {
         closeActiveCamera()
         for (h in handlerThreads) h.quit()
         handlerThreads.clear()
+        // The process is killed below before this finishes, and does not need
+        // to; it is here so the code stays right if the kill ever goes.
+        webRtc?.release()
         serverThread?.interrupt()
         cameraThread?.quit()
         cameraHandler = null
@@ -700,7 +719,7 @@ class CameraService : Service() {
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    private class ServerThread : Thread() {
+    private class ServerThread(private val webRtc: WebRTCManager?) : Thread() {
         init {
             name = "beam_camera_server"
             isDaemon = true
@@ -722,8 +741,9 @@ class CameraService : Service() {
             }
         }
 
-        // Reads the request line and routes the socket: a /torch request is
-        // answered here, anything else becomes a stream or snapshot handler.
+        // Reads the request line and routes the socket: a /torch or /webrtc
+        // request is answered here, anything else becomes a stream or snapshot
+        // handler.
         // A client that sends no line within REQUEST_TIMEOUT_MS, or closes
         // first, is just closed. Nothing may escape: an uncaught throwable on
         // a pool thread would kill the whole :camera process.
@@ -740,6 +760,8 @@ class CameraService : Service() {
                 val torch = CameraHttp.torchAction(requestLine)
                 if (torch != null) {
                     answerTorch(sock, torch)
+                } else if (CameraHttp.isWebRtcRequest(requestLine)) {
+                    answerWebRtc(sock, requestLine, webRtc)
                 } else {
                     CameraHandlerThread(sock, requestLine)
                     handedOver = true
