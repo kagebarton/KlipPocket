@@ -765,19 +765,20 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 
 | Item | Value |
 |---|---|
-| Kotlin unit tests | |
-| Python tests | |
+| Kotlin unit tests | 588 run, 0 failed, 4 skipped |
+| Python tests | pass (count not captured) |
+| Where | GitHub Actions, `ci/webrtc-baseline` = `main` at `a67453b` + a CI workflow commit (run 49866718154, 2026-12-16). The first run failed in the Kotlin test step before any test ran; the log was unreadable and the identical rerun passed, cause unknown |
 
 ### APK size
 
 | APK | C0 (bytes) | C2 (bytes) | Growth |
 |---|---|---|---|
-| arm64 debug | | | |
-| armv7 debug | | | |
-| x86_64 debug | | | |
-| arm64 release | | | |
-| armv7 release | | | |
-| x86_64 release | | | |
+| arm64 debug | 62,557,571 | | |
+| armv7 debug | 61,379,358 | | |
+| x86_64 debug | 65,787,783 | | |
+| arm64 release | 49,436,051 | | |
+| armv7 release | 48,389,513 | | |
+| x86_64 release | 52,585,476 | | |
 
 ### Commits
 
