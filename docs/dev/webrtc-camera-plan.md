@@ -773,23 +773,28 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 
 | APK | C0 (bytes) | C2 (bytes) | Growth |
 |---|---|---|---|
-| arm64 debug | 62,557,571 | | |
-| armv7 debug | 61,379,358 | | |
-| x86_64 debug | 65,787,783 | | |
-| arm64 release | 49,436,051 | | |
-| armv7 release | 48,389,513 | | |
-| x86_64 release | 52,585,476 | | |
+| arm64 debug | 62,557,571 | 67,228,813 | +4,671,242 (7.5%) |
+| armv7 debug | 61,379,358 | 65,313,957 | +3,934,599 (6.4%) |
+| x86_64 debug | 65,787,783 | 71,160,446 | +5,372,663 (8.2%) |
+| arm64 release | 49,436,051 | 53,777,681 | +4,341,630 (8.8%) |
+| armv7 release | 48,389,513 | 52,130,965 | +3,741,452 (7.7%) |
+| x86_64 release | 52,585,476 | 57,473,271 | +4,887,795 (9.3%) |
 
 ### Commits
 
 | Commit | Hash | Tests | Review |
 |---|---|---|---|
 | C1 | 4b51d05 | 594 run, 0 failed, 4 skipped (588 + 6 new); Python pass; six APKs build (CI run on `ci/webrtc-c1`, 2026-12-16; two earlier runs failed on a compile slip and a test slip of mine, one on a Maven Central 429) | with C2 |
-| C2 | | | |
+| C2 | cb2aaa0 | 625 run, 0 failed, 4 skipped (594 + 31 new); six APKs build; each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no `.ninja_*` or `libwebrtc.jar` (CI run on `ci/webrtc-c2`, 2026-12-16; one compile slip of mine, then green; four reruns for Maven Central 429s, two of them Robolectric's android-all download failing 96 tests) | due: C1^..C2 |
 | C3 | | | |
 | C4 | | | |
 | C5 | | | |
 | C6 | | | |
+
+### C2 notes
+
+- R8 (`assembleRelease`, all three ABIs): 420 `org.webrtc` classes in each mapping; 30 map to a new name. The three sampled are compiler-generated (`Camera1Session$$ExternalSyntheticLambda0`, `CameraSession$-CC`), which the keep rule cannot match because they do not exist until desugaring. The other 27 were not inspected. No missing-class errors, so no `-dontwarn` lines.
+- The sizes are from the green run; a rerun of the same code differed by a few KB.
 
 ### GATE (date, app build hash)
 
