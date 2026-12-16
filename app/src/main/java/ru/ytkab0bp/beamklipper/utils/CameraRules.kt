@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper.utils
 
+import java.io.InputStream
 import kotlin.math.sqrt
 
 // Camera choices and math, free of Camera2 types so they can be unit-tested.
@@ -133,9 +134,28 @@ object CameraHttp {
     fun framePartHeader(size: Int): String =
         "--camera-frame\r\nContent-Type: image/jpeg\r\nContent-Length: $size\r\n\r\n"
 
+    const val MAX_LINE = 2048
+
+    // One line of the request, read a byte at a time so nothing past it is
+    // consumed: the headers and body stay in the socket for whoever handles
+    // the request. Bytes map to chars one to one. Null for end of stream
+    // before any byte, or a line longer than [MAX_LINE]; a stalled or broken
+    // socket throws its IOException.
+    fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString().trimEnd('\r')
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            if (sb.length >= MAX_LINE) return null
+            sb.append(c.toChar())
+        }
+    }
+
     // One frame is requested by "GET /snapshot ..." or by the webcam-style
     // "GET /webcam/?action=snapshot"; anything else ("/", "/webcam/?action=stream",
-    // a missing request line, ...) gets the stream.
+    // ...) gets the stream. A request with no line at all is closed before it
+    // gets here.
     fun isSnapshotRequest(requestLine: String?): Boolean {
         if (requestLine == null) return false
         val target = PATH.find(requestLine)?.groupValues?.get(1) ?: return false

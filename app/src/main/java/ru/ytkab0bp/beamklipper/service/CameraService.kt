@@ -49,9 +49,8 @@ import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
 import java.io.BufferedOutputStream
-import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
-import java.io.InputStreamReader
+import java.io.IOException
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -81,6 +80,12 @@ class CameraService : Service() {
         private const val ID = 400000
         private const val WRITE_TIMEOUT_MS = 4000L
         private val IO_POOL = Executors.newSingleThreadExecutor()
+        private const val REQUEST_TIMEOUT_MS = 5000
+        // One task per connection, so a client that stalls while sending its
+        // request line holds only its own thread, not the accept loop.
+        private val REQUEST_POOL = Executors.newCachedThreadPool { r ->
+            Thread(r, "beam_camera_request").apply { isDaemon = true }
+        }
         // Only used to force-close a socket whose write() has been blocking
         // past WRITE_TIMEOUT_MS (a client on a bad/dead connection) — plain
         // java.net.Socket has no write timeout of its own, and without this a
@@ -707,27 +712,47 @@ class CameraService : Service() {
                 val socket = ServerSocket(PORT)
                 while (!isInterrupted) {
                     val sock = socket.accept()
-                    // Nagle's algorithm batches small writes to wait for an
-                    // ACK, adding latency to every single frame (headers +
-                    // JPEG body are separate write() calls below) — not
-                    // needed on a streaming connection like this one.
-                    try { sock.tcpNoDelay = true } catch (_: Exception) {}
-                    // Same blocking read the handler always did, moved here
-                    // so a /torch request can be answered without a stream.
-                    val requestLine = try {
-                        BufferedReader(InputStreamReader(sock.getInputStream())).readLine()
-                    } catch (_: Exception) { null }
-                    val torch = CameraHttp.torchAction(requestLine)
-                    if (torch != null) answerTorch(sock, torch) else CameraHandlerThread(sock, requestLine)
+                    // Reading the request line blocks on a silent client, so
+                    // it happens off the accept loop.
+                    REQUEST_POOL.execute { handleRequest(sock) }
                 }
                 socket.close()
             } catch (e: Exception) {
                 throw RuntimeException(e)
             }
         }
+
+        // Reads the request line and routes the socket: a /torch request is
+        // answered here, anything else becomes a stream or snapshot handler.
+        // A client that sends no line within REQUEST_TIMEOUT_MS, or closes
+        // first, is just closed. Nothing may escape: an uncaught throwable on
+        // a pool thread would kill the whole :camera process.
+        private fun handleRequest(sock: Socket) {
+            var handedOver = false
+            try {
+                // Nagle's algorithm batches small writes to wait for an ACK,
+                // adding latency to every single frame (headers + JPEG body
+                // are separate write() calls) — not needed on a streaming
+                // connection like this one.
+                sock.tcpNoDelay = true
+                sock.soTimeout = REQUEST_TIMEOUT_MS
+                val requestLine = CameraHttp.readLine(sock.getInputStream()) ?: return
+                val torch = CameraHttp.torchAction(requestLine)
+                if (torch != null) {
+                    answerTorch(sock, torch)
+                } else {
+                    CameraHandlerThread(sock, requestLine)
+                    handedOver = true
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Dropped a camera request: $e")
+            } finally {
+                if (!handedOver) try { sock.close() } catch (_: IOException) {}
+            }
+        }
     }
 
-    private class CameraHandlerThread(sock: Socket, requestLine: String?) : HandlerThread("beam_camera_handler", -10) {
+    private class CameraHandlerThread(sock: Socket, requestLine: String) : HandlerThread("beam_camera_handler", -10) {
         val socket: Socket = sock
         // Buffered so the boundary/headers/JPEG-body writes for one frame
         // coalesce into a single flush() instead of 3-4 separate small
