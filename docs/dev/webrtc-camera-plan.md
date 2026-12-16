@@ -784,14 +784,16 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 
 | Commit | Hash | Tests | Review |
 |---|---|---|---|
-| C1 | 4b51d05 | 594 run, 0 failed, 4 skipped (588 + 6 new); Python pass; six APKs build (CI run on `ci/webrtc-c1`, 2026-12-16; two earlier runs failed on a compile slip and a test slip of mine, one on a Maven Central 429) | with C2 |
-| C2 | cb2aaa0 | 625 run, 0 failed, 4 skipped (594 + 31 new); six APKs build; each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no `.ninja_*` or `libwebrtc.jar` (CI run on `ci/webrtc-c2`, 2026-12-16; one compile slip of mine, then green; four reruns for Maven Central 429s, two of them Robolectric's android-all download failing 96 tests) | due: C1^..C2 |
+| C1 | 4b51d05 | 594 run, 0 failed, 4 skipped (588 + 6 new); Python pass; six APKs build (CI run on `ci/webrtc-c1`, 2026-12-16; two earlier runs failed on a compile slip and a test slip of mine, one on a Maven Central 429) reviewed with C2 |
+| C2 | cb2aaa0 | 625 run, 0 failed, 4 skipped (594 + 31 new); six APKs build; each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no `.ninja_*` or `libwebrtc.jar` (CI run on `ci/webrtc-c2`, 2026-12-16; one compile slip of mine, then green; four reruns for Maven Central 429s, two of them Robolectric's android-all download failing 96 tests) `/code-review high` C1^..C2 (Opus): 2 findings, both fixed in c2aed47 (rewind the frame planes before each copy, so a JPEG after WebRTC no longer reads empty buffers; read the request headers on every route, so snapshot and torch replies don't reset the connection) |
 | C3 | | | |
 | C4 | | | |
 | C5 | | | |
 | C6 | | | |
 
 ### C2 notes
+
+- Review fix `c2aed47` (on top of cb2aaa0): 625 run, 0 failed, 4 skipped; six APKs build; packaging and R8 results as for cb2aaa0 (CI run on `ci/webrtc-c2b`, 2026-12-16; two reruns for Maven Central 429s). The APK table above is from cb2aaa0; sizes with the fix differ by a few KB.
 
 - R8 (`assembleRelease`, all three ABIs): 420 `org.webrtc` classes in each mapping; 30 map to a new name. The three sampled are compiler-generated (`Camera1Session$$ExternalSyntheticLambda0`, `CameraSession$-CC`), which the keep rule cannot match because they do not exist until desugaring. The other 27 were not inspected. No missing-class errors, so no `-dontwarn` lines.
 - The sizes are from the green run; a rerun of the same code differed by a few KB.
