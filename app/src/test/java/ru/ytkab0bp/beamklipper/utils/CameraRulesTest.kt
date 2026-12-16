@@ -263,7 +263,44 @@ class CameraHttpTest {
     }
 
     @Test
-    fun `a missing or malformed request line gets the stream`() {
+    fun `a request line ends at LF or CRLF`() {
+        assertEquals("GET / HTTP/1.1", CameraHttp.readLine("GET / HTTP/1.1\r\n".byteInputStream()))
+        assertEquals("GET / HTTP/1.1", CameraHttp.readLine("GET / HTTP/1.1\n".byteInputStream()))
+    }
+
+    @Test
+    fun `no bytes at all is no request line`() {
+        assertNull(CameraHttp.readLine("".byteInputStream()))
+    }
+
+    @Test
+    fun `a line cut off by the end of the stream is returned as it is`() {
+        assertEquals("GET /sn", CameraHttp.readLine("GET /sn".byteInputStream()))
+    }
+
+    @Test
+    fun `a line longer than the limit is refused`() {
+        assertNull(CameraHttp.readLine("G".repeat(CameraHttp.MAX_LINE + 1).plus("\n").byteInputStream()))
+        assertEquals("G".repeat(CameraHttp.MAX_LINE), CameraHttp.readLine("G".repeat(CameraHttp.MAX_LINE).plus("\n").byteInputStream()))
+    }
+
+    @Test
+    fun `the bytes after the request line stay unread`() {
+        val input = "POST /x HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}".byteInputStream()
+        assertEquals("POST /x HTTP/1.1", CameraHttp.readLine(input))
+        assertEquals("Content-Length: 2", CameraHttp.readLine(input))
+        assertEquals("", CameraHttp.readLine(input))
+        assertEquals("{}", CameraHttp.readLine(input))
+    }
+
+    @Test
+    fun `non-ascii bytes do not throw`() {
+        val line = CameraHttp.readLine(byteArrayOf(0x47, 0xC3.toByte(), 0xA9.toByte(), 0xFF.toByte(), 0x0A).inputStream())
+        assertEquals("G\u00C3\u00A9\u00FF", line)
+    }
+
+    @Test
+    fun `no request line is not a snapshot`() {
         assertFalse(CameraHttp.isSnapshotRequest(null))
         assertFalse(CameraHttp.isSnapshotRequest(""))
         assertFalse(CameraHttp.isSnapshotRequest("hello"))
