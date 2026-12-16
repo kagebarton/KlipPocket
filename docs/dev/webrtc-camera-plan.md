@@ -784,7 +784,7 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 
 | Commit | Hash | Tests | Review |
 |---|---|---|---|
-| C1 | | | |
+| C1 | 4b51d05 | 594 run, 0 failed, 4 skipped (588 + 6 new); Python pass; six APKs build (CI run on `ci/webrtc-c1`, 2026-12-16; two earlier runs failed on a compile slip and a test slip of mine, one on a Maven Central 429) | with C2 |
 | C2 | | | |
 | C3 | | | |
 | C4 | | | |
