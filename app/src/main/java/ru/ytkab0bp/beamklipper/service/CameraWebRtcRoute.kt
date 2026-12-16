@@ -15,12 +15,12 @@ private const val MAX_BODY_BYTES = 64 * 1024
 // Answers one /webrtc request (the signaling in WebRtcSignal) on the request's
 // own thread, which may block for the seconds a WebRTC setup takes. [webRtc] is
 // null when WebRTC is not available, which makes the route a 404. The caller
-// closes the socket. The request line has been read; the headers and body are
-// still in the socket.
-internal fun answerWebRtc(sock: Socket, requestLine: String, webRtc: WebRTCManager?) {
+// closes the socket. The request line and [headers] have been read (null if
+// they were cut off or too long); the body is still in the socket.
+internal fun answerWebRtc(sock: Socket, requestLine: String, headers: Map<String, String>?, webRtc: WebRTCManager?) {
     val out = sock.getOutputStream()
     val reply = try {
-        signalingAnswer(sock, requestLine, webRtc)
+        signalingAnswer(sock, requestLine, headers, webRtc)
     } catch (e: Throwable) {
         // A native failure or a broken socket must not escape the pool thread:
         // an uncaught throwable would kill the whole :camera process.
@@ -35,11 +35,9 @@ internal fun answerWebRtc(sock: Socket, requestLine: String, webRtc: WebRTCManag
     }
 }
 
-private fun signalingAnswer(sock: Socket, requestLine: String, webRtc: WebRTCManager?): ByteArray {
+private fun signalingAnswer(sock: Socket, requestLine: String, headers: Map<String, String>?, webRtc: WebRTCManager?): ByteArray {
     val input = sock.getInputStream()
-    // Always read the headers: closing a socket with request bytes unread
-    // resets the connection, and the browser may then never see the answer.
-    val headers = CameraHttp.readHeaders(input) ?: return CameraHttp.statusResponse(400)
+    if (headers == null) return CameraHttp.statusResponse(400)
     if (webRtc == null) return CameraHttp.statusResponse(404)
     when (CameraHttp.requestMethod(requestLine)) {
         "OPTIONS" -> return CameraHttp.preflightResponse()

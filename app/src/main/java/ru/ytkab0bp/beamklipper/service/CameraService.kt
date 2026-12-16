@@ -514,10 +514,16 @@ class CameraService : Service() {
 
     // The frame's planes as one array: Y, then V, then U. Taken from the pool;
     // whoever ends up done with it gives it back.
+    // getPlanes() hands back the same buffers every time and get() moves their
+    // position, so they are rewound first: WebRTC and the JPEG each copy the
+    // same image, and the second copy would otherwise read empty buffers.
     private fun nv21Of(img: Image): ByteArray {
         val yBuffer = img.planes[0].buffer
         val uBuffer = img.planes[1].buffer
         val vBuffer = img.planes[2].buffer
+        yBuffer.rewind()
+        uBuffer.rewind()
+        vBuffer.rewind()
 
         val ySize = yBuffer.remaining()
         val uSize = uBuffer.remaining()
@@ -741,9 +747,11 @@ class CameraService : Service() {
             }
         }
 
-        // Reads the request line and routes the socket: a /torch or /webrtc
-        // request is answered here, anything else becomes a stream or snapshot
-        // handler.
+        // Reads the request line and headers and routes the socket: a /torch
+        // or /webrtc request is answered here, anything else becomes a stream
+        // or snapshot handler. The headers are read for every route: closing a
+        // socket with request bytes unread resets the connection, which throws
+        // away any reply still being sent, such as a snapshot's JPEG.
         // A client that sends no line within REQUEST_TIMEOUT_MS, or closes
         // first, is just closed. Nothing may escape: an uncaught throwable on
         // a pool thread would kill the whole :camera process.
@@ -756,12 +764,16 @@ class CameraService : Service() {
                 // connection like this one.
                 sock.tcpNoDelay = true
                 sock.soTimeout = REQUEST_TIMEOUT_MS
-                val requestLine = CameraHttp.readLine(sock.getInputStream()) ?: return
+                val input = sock.getInputStream()
+                val requestLine = CameraHttp.readLine(input) ?: return
+                // Null when they are cut off or too long: only /webrtc needs
+                // them, the other routes are served as before.
+                val headers = CameraHttp.readHeaders(input)
                 val torch = CameraHttp.torchAction(requestLine)
                 if (torch != null) {
                     answerTorch(sock, torch)
                 } else if (CameraHttp.isWebRtcRequest(requestLine)) {
-                    answerWebRtc(sock, requestLine, webRtc)
+                    answerWebRtc(sock, requestLine, headers, webRtc)
                 } else {
                     CameraHandlerThread(sock, requestLine)
                     handedOver = true
