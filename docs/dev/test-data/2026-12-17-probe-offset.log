@@ -1,0 +1,24 @@
+# Step E, probe offset check, 2026-12-17. Printer on /dev/ttyUSB0, PC kit .local/step-e-kit, probe offset
+# in the config at the start: x_offset 4.5, y_offset 26.5. M114 replies and Ken's judgments, hand-trimmed.
+# Machine X0 is 2.5 mm left of the plate corner, so the plate's back-right corner is (237.5, 235).
+
+== Probe check at the back-right corner (ATTACH_PROBE, pin looked down on by Ken) ==
+G1 X233 Y208.5 Z5 (pin should be at 237.5, 235 if the offset is 4.5, 26.5)
+  M114  X:233.000 Y:208.500 Z:5.000
+G1 Z4 -> pin about 1 mm over the plate; Ken: raise 1 mm
+G1 Z5 ; Ken: move left 1 mm
+G1 X232 -> M114  X:232.000 Y:208.500 Z:5.000 ; Ken: another 1 mm
+G1 X231 -> M114  X:231.000 Y:208.500 Z:5.000 ; Ken: pin on the corner
+  Y: on the edge, "a bit more fuzzy since the Klack probe's pin is longer in Y than in X"
+=> x_offset = 237.5 - 231 = 6.5 (was 4.5, 2 mm off); y_offset 26.5 holds (235 - 208.5).
+Back-left probe check not run: Ken replaced it with the nozzle on all four corners.
+
+== Nozzle on the plate corners (probe detached), Z2 above the plate ==
+G1 X237.5 Y235 Z2 -> M114  X:237.500 Y:235.000 Z:2.000 ; Ken: on the corner (back-right)
+G1 X2.5   Y235 Z2 -> M114  X:2.500   Y:235.000 Z:2.000 ; Ken: on (back-left)
+G1 X237.5 Y0   Z2 -> M114  X:237.500 Y:0.000   Z:2.000 ; Ken: on (front-right)
+G1 X2.5   Y0   Z2 -> M114  X:2.500   Y:0.000   Z:2.000 ; Ken: on (front-left)
+
+== Config after ==
+x_offset 6.5; screw1..4 (nozzle positions) = screw centre in machine coordinates (34.5 or 205.5, 32 or 203)
+minus {6.5, 26.5}: (28, 5.5), (199, 5.5), (199, 176.5), (28, 176.5). klippy RESTART loaded them without error.

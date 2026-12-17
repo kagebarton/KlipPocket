@@ -1183,7 +1183,7 @@ Rulings:
    Pitch from the M4 thread (0.7 mm a turn); handedness doesn't matter. `screw_thread: CW-M4` in the config.
 3. **Screw positions** (Ken): screw centres 32 mm from each adjacent edge of the 235 bed: (32,32), (203,32),
    (203,203), (32,203), order FL, FR, BR, BL. Config (nozzle = screw - probe offset {4.5, 26.5}): (27.5,5.5),
-   (198.5,5.5), (198.5,176.5), (27.5,176.5); all within travel. **Verify with a printer move first** (nozzle over
+   (198.5,5.5), (198.5,176.5), (27.5,176.5); all within travel (the offset turned out {6.5, 26.5}, below). **Verify with a printer move first** (nozzle over
    each screw centre, then the probe offset at a plate corner: Ken, 2026-12-17, since the probe can't be sighted
    over a screw and the offset is the only unknown, the same for all four). The numbers here
    are the Marlin-origin guess; the printer move found the machine's own, in the E entry below.
@@ -1225,17 +1225,21 @@ position by eye, nozzle at Z2 to Z6, to about 0.5 mm. Nothing committed yet.
 - **Probe dock moved with the scale.** Dock and insert 247 to 249.1, approach, extract and detach 200 to 201.7
   (`(old + 2) * 1.0086 - 2`). Ken checked the pick-up point by moving there at Z20 ("as it was"); `G28` then ran the
   attach and detach cycle clean (probe DOCKED, no error). Ken has not yet said how the detach looked.
-- Config now (uncommitted): `rotation_distance` 40.34, the dock positions, and `[screws_tilt_adjust]` at screw minus the
-  probe offset {4.5, 26.5}: (30, 5.5), (201, 5.5), (201, 176.5), (30, 176.5). **Provisional**: the probe is not yet
-  checked over the screws.
-- Not done: the probe offset check (replaces probe over each screw, Ken 2026-12-17): `ATTACH_PROBE`, nozzle to
-  (233, 208.5) at Z5, lower until the pin is about 1 mm over the plate; the pin should sit on the back-right corner
-  (237.5, 235). Back-left, nozzle (-2, 208.5), is a second check at the X limit; the front corners are out of reach.
-  Off by more than about 1 mm: correct `x_offset`/`y_offset` and shift the four `screw` entries the same. Then the
-  menu and wizard code (step 3).
-- Follow-ups for `open-issues.md`: `safe_z_home` `home_xy_position` 113, 91 wants about 114.0 on the new scale and
-  ignores the 2.5 mm origin; `[bed_mesh]` `mesh_min` and `mesh_max` assume X0 is the plate corner.
+- **Probe offset check (2026-12-17, Ken watching; `docs/dev/test-data/2026-12-17-probe-offset.log`).** With the probe
+  attached and the nozzle at (233, 208.5), the pin was 2 mm short of the back-right corner (237.5, 235) in X; it sat on
+  the corner at nozzle X231. So **`x_offset` is 6.5, not Marlin's 4.5**. Y held at 26.5 (a fuzzy read: the Klack pin is
+  longer in Y than in X). Ken then put the bare nozzle over all four plate corners, (2.5, 0), (237.5, 0), (237.5, 235),
+  (2.5, 235): on each, which confirms the X scale and the 2.5 mm origin. The back-left probe check was dropped for
+  that.
+- Config now: `rotation_distance` 40.34, the dock positions, `x_offset` 6.5, and `[screws_tilt_adjust]` at
+  screw (machine 34.5 or 205.5, 32 or 203) minus {6.5, 26.5}: (28, 5.5), (199, 5.5), (199, 176.5), (28, 176.5). klippy
+  restarts on it clean. Not yet shown to put the probe over a screw: that is gate E's wizard run, where the readings
+  agree or they don't.
+- Not done: the menu and wizard code (step 3).
+- Follow-ups for `open-issues.md`: `safe_z_home` `home_xy_position` 113, 91: the plate centre is (120, 117.5), so with
+  offset {6.5, 26.5} the nozzle wants (113.5, 91), half a millimetre off, and its comment still says 4.5; `[bed_mesh]`
+  `mesh_min` and `mesh_max` assume X0 is the plate corner.
 
 Guessed: the back screws at Y203 (Ken's eye said 202 at Z2); the dock values from the 0.86% scale, not measured; the
-probe offset taken as {4.5, 26.5} for the provisional screw positions; `horizontal_move_z: 5` and `speed: 150` in
+Y offset kept at 26.5 on a fuzzy pin read; `horizontal_move_z: 5` and `speed: 150` in
 `[screws_tilt_adjust]`.
