@@ -10,6 +10,11 @@ from .menu import Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
+# A tramming move's feeds, mm/min (ProUI tram()): Z slowly, so the nozzle
+# meets the bed gently; XY quickly, at a height clear of it.
+TRAM_Z_FEED, TRAM_XY_FEED, TRAM_CLEAR_Z = 300, 5000, 5
+# Effects that need the axes homed first, as ProUI's "G28 O".
+NEEDS_HOME = ("tram", "tram_move")
 
 NAME_REFUSED = "File name not supported"
 SCRIPT_FAILED = "Error, see klippy.log"
@@ -35,8 +40,9 @@ def printable(path):
     return not any(c in _UNSAFE_NAME or ord(c) < 0x20 for c in path)
 
 
-def script(effect):
-    """The G-code script for an effect."""
+def script(effect, homed=True):
+    """The G-code script for an effect. `homed`: all of X, Y and Z are, which
+    the tramming effects check (their G28 is only if not)."""
     name, arg = effect
     if name in _FIXED:
         return _FIXED[name]
@@ -53,6 +59,20 @@ def script(effect):
     if name == "fan":
         # The part fan is [fan], so M106, not SET_FAN_SPEED. Half rounds up.
         return "M106 S%d" % int(arg * 255 / 100 + 0.5) if arg else "M107"
+    if name in NEEDS_HOME:
+        # The active mesh would bend what the probe and the paper feel; the
+        # saved profile is untouched (plan, step E ruling 10).
+        lines = ["BED_MESH_CLEAR"] + ([] if homed else ["G28"])
+        if name == "tram":
+            return "\n".join(lines + ["SCREWS_TILT_CALCULATE"])
+        return "\n".join(lines + [
+            "SAVE_GCODE_STATE NAME=dwin_move",
+            "G90",
+            "G1 Z%d F%d" % (TRAM_CLEAR_Z, TRAM_Z_FEED),
+            "G1 X%.1f Y%.1f F%d" % (arg[0], arg[1], TRAM_XY_FEED),
+            "G1 Z0 F%d" % TRAM_Z_FEED,
+            "RESTORE_GCODE_STATE NAME=dwin_move",
+        ])
     if name == "babystep":
         return "SET_GCODE_OFFSET Z_ADJUST=%.2f MOVE=1" % arg
     if name.startswith("move_"):
@@ -73,14 +93,17 @@ def script(effect):
 class Actions:
     """A queue of effects run in order, one at a time, from a reactor callback.
 
-    `notify(text)` shows a failure on the status line. run_script takes the
-    gcode mutex, so a Tune change during a print slots in between file lines.
+    `notify(text)` shows a failure on the status line. The tramming wizard's
+    run reports to `on_tram(results, message)` instead: Kalico's results, or
+    None and the failure. run_script takes the gcode mutex, so a Tune change
+    during a print slots in between file lines.
     """
 
-    def __init__(self, printer, notify):
+    def __init__(self, printer, notify, on_tram):
         self.printer = printer
         self.reactor = printer.get_reactor()
         self._notify = notify
+        self._on_tram = on_tram
         self._jobs = collections.deque()
         self._dispatching = False
 
@@ -109,17 +132,30 @@ class Actions:
         finally:
             self._dispatching = False
 
+    def _homed(self):
+        homed = self.printer.lookup_object("toolhead").get_status(
+            self.reactor.monotonic())["homed_axes"]
+        return all(axis in homed for axis in "xyz")
+
     def _run_one(self, effect):
         # Inside the try: this runs from a reactor callback, where any
         # exception would shut klippy down.
         text = effect
+        results = failure = None
         try:
-            text = script(effect)
+            text = script(effect, self._homed() if effect.name in NEEDS_HOME else True)
             self.printer.lookup_object("gcode").run_script(text)
+            if effect.name == "tram":
+                results = self.printer.lookup_object("screws_tilt_adjust").get_status(
+                    self.reactor.monotonic())["results"]
         except self.printer.command_error as e:
             logging.info("dwin_display: %r failed: %s", text, e)
             lines = str(e).splitlines()
-            self._notify(lines[0] if lines else SCRIPT_FAILED)
+            failure = lines[0] if lines else SCRIPT_FAILED
         except Exception:
             logging.exception("dwin_display: %r raised", text)
-            self._notify(SCRIPT_FAILED)
+            failure = SCRIPT_FAILED
+        if effect.name == "tram":
+            self._on_tram(results, failure)
+        elif failure:
+            self._notify(failure)

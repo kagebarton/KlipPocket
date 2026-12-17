@@ -3,6 +3,8 @@
 # Values are rounded the way they are drawn, so two snapshots differ in a key
 # exactly when that field would look different on the screen.
 
+from . import tram
+
 PRINTING_STATES = ("printing", "paused")
 # Remaining time is extrapolated from progress, which means nothing at first.
 MIN_PROGRESS = 0.01
@@ -89,7 +91,9 @@ def read(printer, eventtime):
 
 def limits(printer, eventtime):
     """What the menus clamp to, read once: temperature tops, each axis's
-    (minimum, maximum), and the longest single extruder move."""
+    (minimum, maximum), the longest single extruder move and, if
+    [screws_tilt_adjust] has the four screws, the nozzle positions of the
+    tramming moves (tram.nozzle_positions), else None."""
     heaters = printer.lookup_object("heaters")
     toolhead = printer.lookup_object("toolhead").get_status(eventtime)
     found = {
@@ -99,4 +103,9 @@ def limits(printer, eventtime):
     }
     for i, axis in enumerate("xyz"):
         found[axis] = (toolhead["axis_minimum"][i], toolhead["axis_maximum"][i])
+    screws = printer.lookup_object("screws_tilt_adjust", None)
+    found["tram"] = None
+    if screws is not None and len(screws.screws) == len(tram.CORNERS):
+        found["tram"] = tram.nozzle_positions(
+            screws.screws, printer.lookup_object("probe").get_offsets())
     return found

@@ -6,7 +6,7 @@
 import logging
 import time
 
-from . import menu, screens, state
+from . import menu, screens, state, tram
 from .actions import Actions
 from .link import Link
 from .screen import TAIL, Screen
@@ -42,6 +42,9 @@ class DwinDisplay:
         # its _MIN/_MAX; 0 minutes never darkens the screen.
         self._timeout = config.getint("screen_timeout", 10, minval=0, maxval=99) * 60
         self._brightness = config.getint("brightness", 127, minval=1, maxval=250)
+        # ProUI's BED_TRAMMING_PROBE_TOLERANCE: a screw this close to the
+        # base (mm) needs no turn.
+        self._tolerance = config.getfloat("tramming_tolerance", 0.05, above=0.0)
         # Dark after the monotonic time _dark_at (None: never). _level_sent is
         # the backlight level the screen was last given.
         self._dark = False
@@ -64,7 +67,7 @@ class DwinDisplay:
         # A failed script's notice. Jobs come only from input, which waits
         # for the first snapshot.
         self._actions = Actions(
-            self.printer, lambda text: self._ui.notify(text, self._snap)
+            self.printer, lambda text: self._ui.notify(text, self._snap), self._on_tram
         )
         self._beeper = None
         self._beep_end = 0.0
@@ -190,6 +193,28 @@ class DwinDisplay:
                     effect = act(snap)
                     if effect:
                         self._actions.run(effect)
+            except Exception:
+                self._failed()
+                return
+            self._draw(now)
+
+    def _on_tram(self, results, message):
+        """The wizard's probing ended: show Kalico's results, or the failure."""
+        with self._mutex:
+            # Not _accepts_input: after a shutdown this is how the wizard
+            # learns it failed.
+            if not self._greeted or self._stopped:
+                return
+            now = self.reactor.monotonic()
+            self._wake(now)
+            try:
+                if message is None:
+                    try:
+                        self._ui.tram_done(tram.evaluate(results, self._tolerance))
+                    except ValueError as e:
+                        message = str(e)
+                if message is not None:
+                    self._ui.tram_failed(message)
             except Exception:
                 self._failed()
                 return

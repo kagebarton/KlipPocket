@@ -6,11 +6,16 @@
 # Marlin/src/lcd/dwin/proui/ (menus.cpp, dwin.cpp) and common/encoder.cpp.
 import collections
 
+from . import tram
+
 # The base pages, under any open menu or popup.
 MAIN, PRINT = "main", "print"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
-CONFIRM_STOP, CONFIRM_PRINT = "confirm_stop", "confirm_print"
+TRAMMING = "tramming"
+CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM = "confirm_stop", "confirm_print", "confirm_tram"
+# The tramming wizard's pages, in the order it passes through them.
+TRAM_PROBING, TRAM_RESULT, TRAM_FAILED = "tram_probing", "tram_result", "tram_failed"
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
 # Tune, Pause/Resume, Stop.
 BUTTON_COUNT = {MAIN: 4, PRINT: 3}
@@ -99,6 +104,18 @@ class Popup:
         self.yes = False
 
 
+class Wizard:
+    """The tramming wizard's page. `name` is the page it is on: probing (the
+    knob does nothing), the result (`corners`, with Again or Done selected by
+    `again`), or the failure (`message`)."""
+
+    def __init__(self):
+        self.name = TRAM_PROBING
+        self.corners = ()
+        self.message = ""
+        self.again = False
+
+
 class Rate:
     """Encoder rate: the multiplier a run of detents has earned.
 
@@ -170,7 +187,7 @@ class Ui:
 
     @property
     def top(self):
-        """The open Menu or Popup, or None on the base page."""
+        """The open Menu, Popup or Wizard, or None on the base page."""
         return self._stack[-1] if self._stack else None
 
     @property
@@ -198,6 +215,10 @@ class Ui:
         elif isinstance(top, Popup):
             # ProUI hmiPopup: clockwise is Cancel, the other way is Confirm.
             top.yes = direction < 0
+        elif isinstance(top, Wizard):
+            if top.name == TRAM_RESULT:
+                # Again is on the left, as a popup's Confirm.
+                top.again = direction < 0
         elif self._edit:
             return self._turn_edit(direction, eventtime)
         else:
@@ -212,6 +233,8 @@ class Ui:
             return self._click_base(snap)
         if isinstance(top, Popup):
             return self._click_popup(top)
+        if isinstance(top, Wizard):
+            return self._click_wizard(top)
         if self._edit:
             return self._close_edit(snap)
         return self._click_item(top.items[top.selected], snap)
@@ -220,6 +243,21 @@ class Ui:
         """Show text on the status line until input, or until the printer's
         message changes from the one in snap."""
         self.set_notice(text, snap["message"])
+
+    def tram_done(self, corners):
+        """The wizard's probing finished with `corners`. Ignored if the
+        wizard is gone (a print started) or not probing."""
+        wizard = self.top
+        if isinstance(wizard, Wizard) and wizard.name == TRAM_PROBING:
+            wizard.name, wizard.corners = TRAM_RESULT, corners
+            # Done is the likely click once the corners are level.
+            wizard.again = not tram.leveled(corners)
+
+    def tram_failed(self, message):
+        """The wizard's probing failed with `message`; see tram_done."""
+        wizard = self.top
+        if isinstance(wizard, Wizard) and wizard.name == TRAM_PROBING:
+            wizard.name, wizard.message = TRAM_FAILED, message
 
     def _push(self, page):
         if isinstance(page, Menu) and page.name == MOVE:
@@ -249,6 +287,18 @@ class Ui:
         self._stack.pop()
         if popup.name == CONFIRM_STOP and popup.yes:
             return Effect("cancel")
+        if popup.name == CONFIRM_TRAM and popup.yes:
+            self._stack.append(Wizard())
+            return Effect("tram")
+        return None
+
+    def _click_wizard(self, wizard):
+        if wizard.name == TRAM_PROBING:
+            return None
+        if wizard.name == TRAM_RESULT and wizard.again:
+            wizard.name, wizard.corners = TRAM_PROBING, ()
+            return Effect("tram")
+        self._stack.pop()
         return None
 
     def _click_item(self, item, snap):

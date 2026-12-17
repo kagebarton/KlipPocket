@@ -1243,3 +1243,37 @@ position by eye, nozzle at Z2 to Z6, to about 0.5 mm. Nothing committed yet.
 Guessed: the back screws at Y203 (Ken's eye said 202 at Z2); the dock values from the 0.86% scale, not measured; the
 Y offset kept at 26.5 on a fuzzy pin read; `horizontal_move_z: 5` and `speed: 150` in
 `[screws_tilt_adjust]`.
+
+### E2. Tramming menu and wizard code (2026-12-17, Claude Sonnet 5.5)
+
+Step 3 of step E: the code for rulings 1 to 11, on the PC only. Nothing run on the printer's motion yet: that is gate E.
+
+- **New `tram.py`:** the four corner names, the nozzle positions (each `[screws_tilt_adjust]` screw plus the probe
+  offset, then their middle, read once into `state.limits["tram"]`, so the paper-test points follow the config: with
+  offset {6.5, 26.5} they are (34.5, 32), (205.5, 32), (205.5, 203), (34.5, 203) and the centre (120, 117.5)), and
+  `evaluate`: per screw the height against the base's, "Lower" when higher, "Raise" when lower, OK within
+  `tramming_tolerance` (new `[dwin_display]` option, default 0.05), the turn text being Kalico's own `adjust`.
+- **Menu:** Prepare gains Bed Tramming (only when `[screws_tilt_adjust]` has four screws) after Disable Steppers:
+  Back, Tramming Wizard, Front-Left, Front-Right, Back-Right, Back-Left, Center. Tramming Wizard asks "Start
+  Tramming Wizard?" in the stop popup's style (own title and icon), Cancel selected.
+- **Wizard** (`menu.Wizard`, a stack entry like a popup): `tram_probing` ("Probing...", knob ignored), then
+  `tram_result` (four blocks as the screws sit, Again and Done, Done selected when all are level) or `tram_failed`
+  (Kalico's first error line wrapped to six lines of 32, Back). Again runs it again with no popup; Done and Back
+  return to the Bed Tramming menu. A report arriving after a print reset the UI is ignored.
+- **Actions:** `tram` is `BED_MESH_CLEAR`, `G28` only if X, Y and Z are not all homed, `SCREWS_TILT_CALCULATE`, then
+  the results read from `screws_tilt_adjust`'s status and reported to the display; an error reports its first line
+  (never the previous run's results). `tram_move` is `BED_MESH_CLEAR`, homing if needed, then in a saved gcode state
+  Z5, X and Y, Z0 at ProUI's feeds (F300, F5000, F300).
+- Tests: 525 pass (the 48 new ones cover the arithmetic, scripts, runner, menu walk, wizard pages and the display
+  receiving a result, a failure, a shutdown, a late report and a dark screen). Writing them found a bug: the two
+  pages with nothing to diff fell into the menu diff and crashed the draw. `addons_version` 18. Klippy started on
+  the kit (`.local/step-e-kit`, package synced) loads it under Kalico and draws the main menu; no printer move.
+- Not done: the scope worksheet (the tramming items are not in it yet); Gate E's wizard run.
+
+Guessed: the paper-test moves clear the active mesh, as ProUI's do (`M420 S0`), since a mesh would bend what the paper
+feels; Z5 first and Z0 last at F300, ProUI's; icons from the standard set (Step for the wizard and the menu entry,
+Axis for the corners, Leveling for the popup) since the custom corner icons may not be on the screen's card; the
+result colours are plain red 0xF800 and green 0x07E0; the layout (blocks 120 wide at y 44 and 128, buttons at y 300,
+the Back button centred as ProUI's Continue) is my own, never seen on the screen; a screw is OK at exactly the
+tolerance; Done is selected when all four are level, else Again; a shutdown during probing still reaches the wizard
+as a failure.

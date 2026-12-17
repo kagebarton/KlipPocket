@@ -2,17 +2,20 @@
 # fields that changed since the last view are redrawn. A view is the snapshot
 # (state.read) plus what the menu model (menu.Ui) puts on screen.
 import os
+import textwrap
 
-from . import menu, ui
+from . import menu, tram, ui
 from .menu import (
-    CONFIRM_PRINT, CONFIRM_STOP, FILES, MAIN, MOVE, PAUSE_BUTTON, PREPARE, PRINT, TUNE,
+    CONFIRM_PRINT, CONFIRM_STOP, CONFIRM_TRAM, FILES, MAIN, MOVE, PAUSE_BUTTON, PREPARE,
+    PRINT, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
 )
 from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
 MACHINE_NAME = "Aquila"
 
 # Pages: the base pages, then one per menu and popup (their names in menu.py).
-POPUPS = (CONFIRM_STOP, CONFIRM_PRINT)
+# POPUPS are the pages with a pair of buttons to highlight.
+POPUPS = (CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, TRAM_RESULT)
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
 # position. ProUI's 110x100 cells in a 2x2 grid.
@@ -60,9 +63,31 @@ NO_VALUE = "---"
 
 # Popup geometry (ProUI dwinPopupConfirmCancel, Preview::drawFromSD).
 STOP_WINDOW = (14, 60, 258, 330)
-STOP_BUTTON_Y, PRINT_CONFIRM_BUTTON_Y = 280, 290
 CONFIRM_X, CANCEL_X = 26, 146
 PRINT_NAME_Y = 240
+# The confirm pages in the stop popup's style: title and icon.
+WINDOW_POPUPS = {
+    CONFIRM_STOP: ("Printing...", ui.ICON_BLTOUCH),
+    CONFIRM_TRAM: ("Bed Tramming", ui.ICON_LEVELING),
+}
+# Each page's pair of buttons: their top and the color around them.
+BUTTON_ROWS = {
+    CONFIRM_STOP: (280, ui.POPUP_BG),
+    CONFIRM_TRAM: (280, ui.POPUP_BG),
+    CONFIRM_PRINT: (290, ui.BACKGROUND),
+    TRAM_RESULT: (300, ui.BACKGROUND),
+}
+
+# The tramming result: a block per screw where it sits on the bed (column,
+# row; the back row is the top one), then the verdict below.
+TRAM_TITLE = "Bed Tramming"
+TRAM_SLOTS = ((0, 1), (1, 1), (1, 0), (0, 0))
+TRAM_BLOCK_X, TRAM_BLOCK_W = (12, 140), 120
+TRAM_BLOCK_Y = (44, 128)
+TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 222, 20
+# A single centered button, as ProUI's Continue.
+TRAM_BACK_X, TRAM_BACK_Y = 86, 300
+TRAM_MESSAGE_Y, TRAM_MESSAGE_CHARS, TRAM_MESSAGE_LINES = 130, 32, 6
 
 
 def base_page(snap):
@@ -107,13 +132,27 @@ def build_menu(name, limits, list_files):
         ]
         return menu.Menu(name, "SD Card Print", items)
     if name == PREPARE:
-        return menu.Menu(name, "Prepare", [
+        items = [
             back(),
             action("Auto Home", ui.ICON_HOMING, "home"),
             menu.Item(menu.SUBMENU, "Move Axis", ui.ICON_AXIS, target=MOVE),
             action("Disable Steppers", ui.ICON_CLOSE_MOTOR, "motors_off"),
+        ]
+        if limits["tram"]:
+            items.append(menu.Item(menu.SUBMENU, "Bed Tramming", ui.ICON_STEP, target=TRAMMING))
+        return menu.Menu(name, "Prepare", items + [
             babystep(),
             action("Cooldown", ui.ICON_COOL, "cooldown"),
+        ])
+    if name == TRAMMING:
+        # Each corner's item is a paper-test move to its screw.
+        return menu.Menu(name, TRAM_TITLE, [
+            back(),
+            menu.Item(menu.ACTION, "Tramming Wizard", ui.ICON_STEP, effect="tram",
+                      confirm=CONFIRM_TRAM, arg="Start Tramming Wizard?"),
+        ] + [
+            menu.Item(menu.ACTION, caption, ui.ICON_AXIS, effect="tram_move", arg=point)
+            for caption, point in zip(tram.CORNERS + (tram.CENTER,), limits["tram"])
         ])
     if name == MOVE:
         return menu.Menu(name, "Move Axis", [
@@ -144,7 +183,8 @@ def view(page, snap, model):
 
     `button` is the selected button of a base page; `rows`, one tuple per
     visible menu row (icon, caption, has submenu, value text, editing), and
-    `cursor`, the visible row selected; `popup_yes` and `popup_text`; and
+    `cursor`, the visible row selected; `popup_yes` and `popup_text`; the
+    tramming wizard's `corners` (its failure message is the `popup_text`); and
     `message`, the status line, which may be a notice. Every key is always
     present, so two views of any pages compare key by key.
     """
@@ -153,7 +193,7 @@ def view(page, snap, model):
     shown.update(
         message=model.status(snap["message"]),
         button=model.button if page in (MAIN, PRINT) else None,
-        title=None, rows=(), cursor=None, popup_yes=None, popup_text=None,
+        title=None, rows=(), cursor=None, popup_yes=None, popup_text=None, corners=(),
     )
     if isinstance(top, menu.Menu):
         shown["title"] = top.title
@@ -166,6 +206,11 @@ def view(page, snap, model):
         shown["cursor"] = top.selected - top.top
     elif isinstance(top, menu.Popup):
         shown["popup_yes"], shown["popup_text"] = top.yes, top.text
+    elif isinstance(top, menu.Wizard):
+        shown["corners"] = top.corners
+        shown["popup_text"] = top.message
+        if top.name == TRAM_RESULT:
+            shown["popup_yes"] = top.again
     return shown
 
 
@@ -187,10 +232,17 @@ def draw_page(screen, page, view):
         _main_frame(screen, view)
     elif page == PRINT:
         _print_frame(screen, view)
-    elif page == CONFIRM_STOP:
-        _confirm_stop_frame(screen)
+    elif page in WINDOW_POPUPS:
+        _window_popup_frame(screen, page, view)
     elif page == CONFIRM_PRINT:
         _confirm_print_frame(screen)
+    elif page == TRAM_PROBING:
+        ui.title_bar(screen, TRAM_TITLE)
+        _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 150, "Probing...")
+    elif page == TRAM_RESULT:
+        _tram_result_frame(screen, view)
+    elif page == TRAM_FAILED:
+        _tram_failed_frame(screen, view)
     else:
         _menu_frame(screen, view)
     _dashboard_frame(screen)
@@ -213,7 +265,8 @@ def changes(screen, page, view, prev):
         _button_changes(screen, page, view, prev)
     elif page in POPUPS:
         _popup_changes(screen, page, view, prev)
-    else:
+    elif page not in (TRAM_PROBING, TRAM_FAILED):
+        # Those two are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
 
 
@@ -371,24 +424,74 @@ def _menu_changes(screen, view, prev):
         ui.menu_cursor(screen, view["cursor"], ui.CURSOR)
 
 
-def _confirm_stop_frame(screen):
-    ui.title_bar(screen, "Printing...")
+def _window_popup_frame(screen, page, view):
+    title, icon = WINDOW_POPUPS[page]
+    ui.title_bar(screen, title)
     screen.rectangle(RECT_FILL, ui.POPUP_BG, *STOP_WINDOW)
     screen.rectangle(RECT_FRAME, ui.WHITE, *STOP_WINDOW)
-    screen.icon(ui.ICON_BLTOUCH, 100, 107)
-    for text, y in (("Please confirm", 210), ("Stop Print", 240)):
+    screen.icon(icon, 100, 107)
+    for text, y in (("Please confirm", 210), (view["popup_text"], 240)):
         screen.string(
             ui.MENU_FONT, ui.POPUP_TEXT, ui.POPUP_BG,
             ui.centered_x(text, ui.MENU_FONT), y, text,
         )
-    ui.popup_button(screen, CONFIRM_X, STOP_BUTTON_Y, "Confirm")
-    ui.popup_button(screen, CANCEL_X, STOP_BUTTON_Y, "Cancel")
+    _confirm_buttons(screen, BUTTON_ROWS[page][0], "Confirm")
+
+
+def _confirm_buttons(screen, y, confirm, cancel="Cancel"):
+    ui.popup_button(screen, CONFIRM_X, y, confirm)
+    ui.popup_button(screen, CANCEL_X, y, cancel)
+
+
+def _centered(screen, font, color, x, w, y, text):
+    """Text centered in the span x to x + w."""
+    left = x + (w - len(text) * FONT_SIZE[font][0]) // 2
+    screen.string(font, color, ui.BACKGROUND, max(x, left), y, text)
+
+
+def _tram_result_frame(screen, view):
+    ui.title_bar(screen, TRAM_TITLE)
+    corners = view["corners"]
+    for corner, (col, row) in zip(corners, TRAM_SLOTS):
+        _tram_block(screen, corner, TRAM_BLOCK_X[col], TRAM_BLOCK_Y[row])
+    lines = (
+        ("Corners leveled", "Tolerance achieved!", "Re-run bed mesh")
+        if tram.leveled(corners) else ()
+    )
+    for i, text in enumerate(lines):
+        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_VERDICT_Y + i * TRAM_VERDICT_STEP, text)
+    _confirm_buttons(screen, BUTTON_ROWS[TRAM_RESULT][0], "Again", "Done")
+
+
+def _tram_block(screen, corner, x, y):
+    """A corner's name, then what to do to its screw."""
+    verdict = corner.verdict
+    word, color = {
+        tram.BASE: ("base", ui.TEXT), tram.OK: ("OK", ui.GREEN),
+        tram.RAISE: ("Raise", ui.RED), tram.LOWER: ("Lower", ui.RED),
+    }[verdict]
+    _centered(screen, ui.MENU_FONT, ui.TEXT, x, TRAM_BLOCK_W, y, corner.name)
+    _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 22, word)
+    if verdict in (tram.RAISE, tram.LOWER):
+        _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
+
+
+def _tram_failed_frame(screen, view):
+    ui.title_bar(screen, TRAM_TITLE)
+    _centered(screen, ui.HEAD_FONT, ui.RED, 0, WIDTH, 90, "Tramming failed")
+    lines = textwrap.wrap(view["popup_text"], TRAM_MESSAGE_CHARS)
+    if len(lines) > TRAM_MESSAGE_LINES:
+        lines = lines[:TRAM_MESSAGE_LINES]
+        lines[-1] = lines[-1][:TRAM_MESSAGE_CHARS - 3] + "..."
+    for i, text in enumerate(lines):
+        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_MESSAGE_Y + 20 * i, text)
+    ui.popup_button(screen, TRAM_BACK_X, TRAM_BACK_Y, "Back")
+    ui.select_highlight(screen, TRAM_BACK_X, TRAM_BACK_Y, True, ui.BACKGROUND)
 
 
 def _confirm_print_frame(screen):
     screen.icon(ui.ICON_INFO, 81, 115)
-    ui.popup_button(screen, CONFIRM_X, PRINT_CONFIRM_BUTTON_Y, "Print")
-    ui.popup_button(screen, CANCEL_X, PRINT_CONFIRM_BUTTON_Y, "Cancel")
+    _confirm_buttons(screen, BUTTON_ROWS[CONFIRM_PRINT][0], "Print")
 
 
 def _popup_changes(screen, page, view, prev):
@@ -405,9 +508,6 @@ def _popup_changes(screen, page, view, prev):
             ui.centered_x(name, ui.MENU_FONT), PRINT_NAME_Y, name,
         )
     if _differs(view, prev, "popup_yes"):
-        y, background = (
-            (STOP_BUTTON_Y, ui.POPUP_BG) if page == CONFIRM_STOP
-            else (PRINT_CONFIRM_BUTTON_Y, ui.BACKGROUND)
-        )
+        y, background = BUTTON_ROWS[page]
         ui.select_highlight(screen, CONFIRM_X, y, view["popup_yes"], background)
         ui.select_highlight(screen, CANCEL_X, y, not view["popup_yes"], background)

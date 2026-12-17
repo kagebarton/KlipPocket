@@ -16,6 +16,7 @@ CURSOR = SPLIT_LINE = HIGHLIGHT = WHITE
 SELECTED = 0x8430
 POPUP_BG = 0x31E8
 POPUP_TEXT = 0xD6BA
+RED, GREEN = 0xF800, 0x07E0
 
 # Layout.
 TITLE_HEIGHT = 30
@@ -37,6 +38,9 @@ ICON_BACK, ICON_FILE, ICON_MORE, ICON_AXIS = 13, 14, 26, 27
 ICON_CLOSE_MOTOR, ICON_HOMING, ICON_COOL = 28, 29, 33
 ICON_MOVE_X, ICON_MOVE_Y, ICON_MOVE_Z, ICON_EXTRUDER = 35, 36, 37, 38
 ICON_BLTOUCH, ICON_INFO = 78, 90
+# Standard-set icons only: the custom ones (Marlin's ICON_AxisBL and the like)
+# may not be on the screen's card.
+ICON_LEVELING, ICON_STEP = 8, 54
 
 # Menu geometry (ProUI dwinui.h): row L's top is MYPOS(L).
 MLINE = 53

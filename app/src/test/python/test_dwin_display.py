@@ -115,7 +115,9 @@ class FakePrinter:
     def register_event_handler(self, event, callback):
         self.handlers[event] = callback
 
-    def lookup_object(self, name):
+    def lookup_object(self, name, *default):
+        if default and name not in self.objects:
+            return default[0]
         return self.objects[name]
 
     def is_shutdown(self):
@@ -128,6 +130,19 @@ class FakeProbe:
 
     def get_offsets(self):
         return 4.5, 26.5, self.z_offset
+
+
+class FakeScrews:
+    """[screws_tilt_adjust] as step E set it for the Aquila: probe positions,
+    the probe offset away from where the nozzle sits over each screw centre."""
+
+    def __init__(self, results=None):
+        self.screws = [((28.0, 5.5), 'screw at 28,5.5'), ((199.0, 5.5), 'b'),
+                       ((199.0, 176.5), 'c'), ((28.0, 176.5), 'd')]
+        self.results = results or {}
+
+    def get_status(self, eventtime):
+        return {'error': False, 'max_deviation': None, 'results': self.results}
 
 
 class FakeObject:
@@ -180,6 +195,7 @@ def idle_objects():
         'probe': FakeProbe(2.85),
         'heaters': FakeHeaters(),
         'virtual_sdcard': FakeSdcard(),
+        'screws_tilt_adjust': FakeScrews(),
     }
 
 
@@ -856,6 +872,9 @@ class DisplayTests(unittest.TestCase):
                 return self.printer
 
             def get(inner, name, default):
+                return default
+
+            def getfloat(inner, name, default, above=None):
                 return default
 
             def getint(inner, name, default, minval=None, maxval=None):
@@ -1740,7 +1759,18 @@ class StateLimitsTests(unittest.TestCase):
         printer.objects.update(idle_objects())
         self.assertEqual(state.limits(printer, 0.0), {
             'hotend': 285, 'bed': 110, 'max_e': 100.0,
-            'x': (0.0, 220.0), 'y': (0.0, 220.0), 'z': (-2.0, 250.0)})
+            'x': (0.0, 220.0), 'y': (0.0, 220.0), 'z': (-2.0, 250.0),
+            'tram': [(32.5, 32.0), (203.5, 32.0), (203.5, 203.0), (32.5, 203.0),
+                     (118.0, 117.5)]})
+
+    def test_no_tramming_positions_without_the_screws(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        del printer.objects['screws_tilt_adjust']
+        self.assertIsNone(state.limits(printer, 0.0)['tram'])
+        printer.objects['screws_tilt_adjust'] = FakeScrews()
+        printer.objects['screws_tilt_adjust'].screws.pop()
+        self.assertIsNone(state.limits(printer, 0.0)['tram'])
 
 
 class BuildMenuTests(unittest.TestCase):
@@ -1754,7 +1784,8 @@ class BuildMenuTests(unittest.TestCase):
         names = {name: [i.caption for i in build(name).items]
                  for name in ('prepare', 'move', 'tune')}
         self.assertEqual(names['prepare'], [
-            'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Babystep Probe Z', 'Cooldown'])
+            'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Bed Tramming',
+            'Babystep Probe Z', 'Cooldown'])
         self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Move Extruder'])
         self.assertEqual(names['tune'], [
             'Back', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'Babystep Probe Z'])
@@ -1838,7 +1869,8 @@ class MenuPageTests(unittest.TestCase):
     def test_submenus_have_the_more_icon(self):
         data = self.draw('prepare')
         self.assertEqual([i for i in icons(data) if i[2] == ui.ICON_MORE],
-                         [(226, ui.row_y(2) + 15, ui.ICON_MORE)])
+                         [(226, ui.row_y(2) + 15, ui.ICON_MORE),
+                          (226, ui.row_y(4) + 15, ui.ICON_MORE)])
 
     def test_value_cells_end_at_x_250(self):
         data = self.draw('tune', speed=120)
@@ -2151,6 +2183,12 @@ class KnobCase(unittest.TestCase):
             def get(inner, name, default):
                 return options.get(name, default)
 
+            def getfloat(inner, name, default, above=None):
+                value = options.get(name, default)
+                if above is not None and value <= above:
+                    raise ConfigError(name)
+                return value
+
             def getint(inner, name, default, minval=None, maxval=None):
                 value = options.get(name, default)
                 if minval is not None and value < minval or maxval is not None and value > maxval:
@@ -2273,7 +2311,9 @@ class RunnerTests(unittest.TestCase):
         self.gcode = FakeGcode()
         self.printer.objects['gcode'] = self.gcode
         self.notices = []
-        self.runner = actions.Actions(self.printer, self.notices.append)
+        self.trams = []
+        self.runner = actions.Actions(
+            self.printer, self.notices.append, lambda *report: self.trams.append(report))
 
     def dispatch(self):
         self.printer.reactor.run_callbacks()
@@ -2845,3 +2885,467 @@ class ScreenTimeoutTests(KnobCase):
                 with self.assertRaises(ConfigError):
                     KnobCase.setUp(self)
 
+
+
+# The tramming wizard (step E).
+from dwin_display import tram  # noqa: E402
+
+
+def screw_results(zs, adjusts=('00:00', '00:15', '00:30', '00:45')):
+    """screws_tilt_adjust's status results for four heights, screw1 the base."""
+    return {'screw%d' % (i + 1): {'z': z, 'sign': 'CW', 'adjust': adjust, 'is_base': i == 0}
+            for i, (z, adjust) in enumerate(zip(zs, adjusts))}
+
+
+class TramMathTests(unittest.TestCase):
+    def test_the_nozzle_goes_the_probe_offset_from_each_screw_position(self):
+        points = tram.nozzle_positions(FakeScrews().screws, (6.5, 26.5, -2.0))
+        self.assertEqual(points, [(34.5, 32.0), (205.5, 32.0), (205.5, 203.0),
+                                  (34.5, 203.0), (120.0, 117.5)])
+
+    def test_a_higher_screw_is_lowered_a_lower_one_raised(self):
+        corners = tram.evaluate(screw_results((1.0, 1.2, 0.8, 1.0)), 0.05)
+        self.assertEqual([c.verdict for c in corners],
+                         [tram.BASE, tram.LOWER, tram.RAISE, tram.OK])
+        self.assertEqual([c.name for c in corners], list(tram.CORNERS))
+
+    def test_the_turn_is_kalicos(self):
+        corners = tram.evaluate(screw_results((1.0, 1.2, 0.8, 1.0)), 0.05)
+        self.assertEqual([c.turn for c in corners], ['00:00', '00:15', '00:30', '00:45'])
+
+    def test_within_the_tolerance_is_ok_past_it_is_not(self):
+        corners = tram.evaluate(screw_results((1.0, 1.04, 0.96, 1.06)), 0.05)
+        self.assertEqual([c.verdict for c in corners],
+                         [tram.BASE, tram.OK, tram.OK, tram.LOWER])
+
+    def test_leveled_means_no_turns(self):
+        self.assertTrue(tram.leveled(tram.evaluate(screw_results((1.0, 1.02, 0.97, 1.0)), 0.05)))
+        self.assertFalse(tram.leveled(tram.evaluate(screw_results((1.0, 1.2, 1.0, 1.0)), 0.05)))
+
+    def test_results_that_are_not_four_screws_are_an_error(self):
+        for results in ({}, dict(list(screw_results((1, 1, 1, 1)).items())[:3])):
+            with self.assertRaises(ValueError):
+                tram.evaluate(results, 0.05)
+
+
+class TramScriptTests(unittest.TestCase):
+    def test_the_wizard_clears_the_mesh_then_probes(self):
+        self.assertEqual(actions.script(menu.Effect('tram')).split('\n'),
+                         ['BED_MESH_CLEAR', 'SCREWS_TILT_CALCULATE'])
+
+    def test_it_homes_first_only_if_it_must(self):
+        self.assertEqual(actions.script(menu.Effect('tram'), homed=False).split('\n'),
+                         ['BED_MESH_CLEAR', 'G28', 'SCREWS_TILT_CALCULATE'])
+
+    def test_a_paper_test_move_goes_up_across_and_down_in_a_saved_state(self):
+        text = actions.script(menu.Effect('tram_move', (34.5, 32.0)))
+        self.assertEqual(text.split('\n'), [
+            'BED_MESH_CLEAR', 'SAVE_GCODE_STATE NAME=dwin_move', 'G90', 'G1 Z5 F300',
+            'G1 X34.5 Y32.0 F5000', 'G1 Z0 F300', 'RESTORE_GCODE_STATE NAME=dwin_move'])
+        self.assertEqual(
+            actions.script(menu.Effect('tram_move', (34.5, 32.0)), homed=False).split('\n')[:3],
+            ['BED_MESH_CLEAR', 'G28', 'SAVE_GCODE_STATE NAME=dwin_move'])
+
+
+class TramRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.printer = FakePrinter()
+        self.printer.objects.update(idle_objects())
+        self.gcode = self.printer.objects['gcode'] = FakeGcode()
+        self.results = screw_results((1.0, 1.2, 0.8, 1.0))
+        self.printer.objects['screws_tilt_adjust'] = FakeScrews(self.results)
+        self.set_homed('xyz')
+        self.notices, self.reports = [], []
+        self.runner = actions.Actions(
+            self.printer, self.notices.append, lambda *report: self.reports.append(report))
+
+    def set_homed(self, axes):
+        self.printer.objects['toolhead'].status['homed_axes'] = axes
+
+    def run_effect(self, *effect):
+        self.runner.run(menu.Effect(*effect))
+        self.printer.reactor.run_callbacks()
+
+    def test_the_results_are_reported_after_the_probing(self):
+        self.run_effect('tram')
+        self.assertEqual(self.gcode.scripts, ['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'])
+        self.assertEqual(self.reports, [(self.results, None)])
+        self.assertEqual(self.notices, [])
+
+    def test_an_unhomed_printer_is_homed_first(self):
+        self.set_homed('xy')
+        self.run_effect('tram')
+        self.assertEqual(self.gcode.scripts, ['BED_MESH_CLEAR\nG28\nSCREWS_TILT_CALCULATE'])
+
+    def test_a_command_error_reports_its_first_line_not_the_stale_results(self):
+        self.gcode.fail['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'] = CommandError(
+            'Probe failed\nmore')
+        with self.assertLogs(level='INFO'):
+            self.run_effect('tram')
+        self.assertEqual(self.reports, [(None, 'Probe failed')])
+        self.assertEqual(self.notices, [])
+
+    def test_another_exception_reports_the_generic_failure(self):
+        self.gcode.fail['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'] = RuntimeError('boom')
+        with self.assertLogs(level='ERROR'):
+            self.run_effect('tram')
+        self.assertEqual(self.reports, [(None, actions.SCRIPT_FAILED)])
+
+    def test_a_move_failing_is_a_notice_not_a_report(self):
+        self.gcode.fail['BED_MESH_CLEAR\nSAVE_GCODE_STATE NAME=dwin_move\nG90\nG1 Z5 F300\n'
+                        'G1 X34.5 Y32.0 F5000\nG1 Z0 F300\nRESTORE_GCODE_STATE NAME=dwin_move'
+                        ] = CommandError('Move out of range')
+        with self.assertLogs(level='INFO'):
+            self.run_effect('tram_move', (34.5, 32.0))
+        self.assertEqual((self.notices, self.reports), (['Move out of range'], []))
+
+    def test_other_effects_do_not_look_at_the_homed_axes(self):
+        del self.printer.objects['toolhead']
+        self.run_effect('home')
+        self.assertEqual(self.gcode.scripts, ['G28'])
+
+
+def tram_ui(snap=None):
+    """A Ui on the real menus, walked from the main page to the Bed Tramming menu."""
+    model = menu.Ui(real_build())
+    snap = snap or ui_snapshot()
+    model.turn(1, 0.0)
+    model.click(snap)                                   # Prepare
+    for t in range(4):
+        model.turn(1, 1.0 + t)
+    model.click(snap)                                   # Bed Tramming
+    assert screens.page_for(model) == 'tramming'
+    return model
+
+
+def start_wizard(model, snap=None):
+    """Click Tramming Wizard and Confirm; the effect."""
+    snap = snap or ui_snapshot()
+    model.turn(1, 10.0)
+    model.click(snap)
+    assert screens.page_for(model) == 'confirm_tram'
+    model.turn(-1, 11.0)
+    return model.click(snap)
+
+
+LEVEL_CORNERS = tram.evaluate(screw_results((1.0, 1.0, 1.0, 1.0)), 0.05)
+OFF_CORNERS = tram.evaluate(screw_results((1.0, 1.2, 0.8, 1.0)), 0.05)
+
+
+class TramMenuTests(unittest.TestCase):
+    def test_the_tramming_menu_of_the_plan(self):
+        menu_ = real_build()('tramming')
+        self.assertEqual([i.caption for i in menu_.items], [
+            'Back', 'Tramming Wizard', 'Front-Left', 'Front-Right', 'Back-Right',
+            'Back-Left', 'Center'])
+        self.assertEqual(menu_.title, 'Bed Tramming')
+
+    def test_each_corner_moves_to_its_screw(self):
+        items = real_build()('tramming').items[2:]
+        self.assertEqual([(i.effect, i.arg) for i in items], [
+            ('tram_move', (32.5, 32.0)), ('tram_move', (203.5, 32.0)),
+            ('tram_move', (203.5, 203.0)), ('tram_move', (32.5, 203.0)),
+            ('tram_move', (118.0, 117.5))])
+
+    def test_a_printer_without_the_screws_has_no_such_item(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        del printer.objects['screws_tilt_adjust']
+        limits = state.limits(printer, 0.0)
+        prepare = screens.build_menu('prepare', limits, lambda: [])
+        self.assertNotIn('Bed Tramming', [i.caption for i in prepare.items])
+
+    def test_a_corner_click_returns_the_move(self):
+        model = tram_ui()
+        model.turn(1, 10.0)
+        model.turn(1, 11.0)
+        self.assertEqual(model.click(ui_snapshot()), menu.Effect('tram_move', (32.5, 32.0)))
+        self.assertEqual(screens.page_for(model), 'tramming')
+
+
+class TramWizardTests(unittest.TestCase):
+    def setUp(self):
+        self.ui = tram_ui()
+        self.snap = ui_snapshot()
+
+    def test_the_wizard_asks_first_with_cancel_selected(self):
+        self.ui.turn(1, 10.0)
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'confirm_tram')
+        self.assertFalse(self.ui.top.yes)
+        self.assertEqual(self.ui.top.text, 'Start Tramming Wizard?')
+
+    def test_cancel_goes_back_to_the_menu(self):
+        self.ui.turn(1, 10.0)
+        self.ui.click(self.snap)
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'tramming')
+
+    def test_confirm_starts_the_probing(self):
+        self.assertEqual(start_wizard(self.ui), menu.Effect('tram'))
+        self.assertEqual(screens.page_for(self.ui), 'tram_probing')
+
+    def test_the_knob_does_nothing_while_probing(self):
+        start_wizard(self.ui)
+        for direction in (1, -1):
+            self.assertIsNone(self.ui.turn(direction, 20.0))
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'tram_probing')
+
+    def test_results_open_on_again_unless_all_are_ok(self):
+        start_wizard(self.ui)
+        self.ui.tram_done(OFF_CORNERS)
+        self.assertEqual(screens.page_for(self.ui), 'tram_result')
+        self.assertTrue(self.ui.top.again)
+        self.ui.reset(menu.MAIN)
+        self.ui = tram_ui()
+        start_wizard(self.ui)
+        self.ui.tram_done(LEVEL_CORNERS)
+        self.assertFalse(self.ui.top.again)
+
+    def test_again_probes_without_a_popup(self):
+        start_wizard(self.ui)
+        self.ui.tram_done(OFF_CORNERS)
+        self.assertEqual(self.ui.click(self.snap), menu.Effect('tram'))
+        self.assertEqual(screens.page_for(self.ui), 'tram_probing')
+        self.assertEqual(self.ui.top.corners, ())
+
+    def test_done_goes_back_to_the_tramming_menu(self):
+        start_wizard(self.ui)
+        self.ui.tram_done(OFF_CORNERS)
+        self.ui.turn(1, 30.0)
+        self.assertFalse(self.ui.top.again)
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'tramming')
+        self.assertEqual(self.ui.top.selected, 1)
+
+    def test_the_knob_moves_between_again_and_done(self):
+        start_wizard(self.ui)
+        self.ui.tram_done(OFF_CORNERS)
+        self.ui.turn(1, 30.0)
+        self.ui.turn(-1, 31.0)
+        self.assertTrue(self.ui.top.again)
+
+    def test_a_failure_shows_and_back_returns_to_the_menu(self):
+        start_wizard(self.ui)
+        self.ui.tram_failed('Probe failed')
+        self.assertEqual(screens.page_for(self.ui), 'tram_failed')
+        self.assertEqual(self.ui.top.message, 'Probe failed')
+        self.ui.turn(1, 30.0)
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'tramming')
+
+    def test_a_late_report_after_a_reset_or_off_the_probing_page_is_ignored(self):
+        start_wizard(self.ui)
+        self.ui.reset(menu.PRINT)
+        self.ui.tram_done(OFF_CORNERS)
+        self.ui.tram_failed('late')
+        self.assertIsNone(self.ui.top)
+        ui_ = tram_ui()
+        start_wizard(ui_)
+        ui_.tram_done(OFF_CORNERS)
+        ui_.tram_failed('again')
+        self.assertEqual(screens.page_for(ui_), 'tram_result')
+
+
+class TramPageTests(unittest.TestCase):
+    def view(self, model):
+        page = screens.page_for(model)
+        return page, make_view(page, ui_snapshot(), model=model)
+
+    def wizard_at(self, phase):
+        model = tram_ui()
+        start_wizard(model)
+        if phase == 'result':
+            model.tram_done(OFF_CORNERS)
+        elif phase == 'level':
+            model.tram_done(LEVEL_CORNERS)
+        elif phase == 'failed':
+            model.tram_failed(
+                'Probe triggered prior to movement, which is a long message that must be '
+                'cut to fit the page, however long Kalico makes it, and then some more')
+        return self.view(model)
+
+    def test_the_confirm_page_is_the_stop_popups_with_its_own_words(self):
+        model = tram_ui()
+        model.turn(1, 10.0)
+        model.click(ui_snapshot())
+        page, view = self.view(model)
+        data = draw_view(page, view)
+        self.assertEqual(string_frames(data)[0][2], 'Bed Tramming')
+        self.assertIn((100, 107, ui.ICON_LEVELING), icons(data))
+        self.assertEqual({(s[1], s[2]) for s in string_frames(data) if s[1] in (210, 240)},
+                         {(210, 'Please confirm'), (240, 'Start Tramming Wizard?')})
+        self.assertIn((1, ui.TITLE_BG, 26, 280, 125, 317), rects(data))
+
+    def test_the_probing_page_says_so(self):
+        page, view = self.wizard_at('probing')
+        data = draw_view(page, view)
+        self.assertEqual([s[2] for s in string_frames(data)][:2], ['Bed Tramming', 'Probing...'])
+        self.assertLess(len(data), 2000)
+
+    def test_the_result_blocks_sit_as_the_screws_do_on_the_bed(self):
+        page, view = self.wizard_at('result')
+        text = {s[2]: s for s in string_frames(draw_view(page, view))}
+        left, right = 12, 140
+        # Front-Left below Back-Left, Front-Right below Back-Right; left of right.
+        self.assertGreater(text['Front-Left'][1], text['Back-Left'][1])
+        self.assertEqual(text['Front-Left'][1], text['Front-Right'][1])
+        self.assertEqual(text['Back-Left'][1], text['Back-Right'][1])
+        self.assertLess(text['Front-Left'][0], text['Front-Right'][0])
+        self.assertLess(text['Back-Left'][0], text['Back-Right'][0])
+        self.assertLess(text['Front-Left'][0], left + 120)
+        self.assertGreaterEqual(text['Front-Right'][0], right)
+
+    def test_each_block_says_what_to_do_in_its_color(self):
+        page, view = self.wizard_at('result')
+        words = [(s[2], s[3]) for s in string_frames(draw_view(page, view))
+                 if s[4] == ui.BACKGROUND and s[2] not in tram.CORNERS]
+        self.assertIn(('base', ui.TEXT), words)
+        self.assertIn(('Lower', ui.RED), words)
+        self.assertIn(('00:15', ui.RED), words)
+        self.assertIn(('Raise', ui.RED), words)
+        self.assertIn(('00:30', ui.RED), words)
+        self.assertIn(('OK', ui.GREEN), words)
+        self.assertNotIn('00:45', [w[0] for w in words])
+
+    def test_leveled_corners_say_so_and_remind_about_the_mesh(self):
+        page, view = self.wizard_at('level')
+        texts = [s[2] for s in string_frames(draw_view(page, view))]
+        for line in ('Corners leveled', 'Tolerance achieved!', 'Re-run bed mesh'):
+            self.assertIn(line, texts)
+        self.assertEqual(texts.count('OK'), 3)
+        page, view = self.wizard_at('result')
+        self.assertNotIn('Corners leveled', [s[2] for s in string_frames(draw_view(page, view))])
+
+    def test_again_and_done_are_the_buttons_with_the_selection_lit(self):
+        page, view = self.wizard_at('result')
+        data = draw_view(page, view)
+        texts = {s[2] for s in string_frames(data) if s[1] == 300 + 11}
+        self.assertEqual(texts, {'Again', 'Done'})
+        lit = [r for r in rects(data) if r[0] == 0 and r[1] == ui.HIGHLIGHT and r[3] in (299, 298)]
+        self.assertEqual({r[2] for r in lit}, {25, 24})
+
+    def test_the_selection_change_redraws_only_the_highlight(self):
+        model = tram_ui()
+        start_wizard(model)
+        model.tram_done(OFF_CORNERS)
+        page, before = self.view(model)
+        model.turn(1, 30.0)
+        _, after = self.view(model)
+        data = change_view(page, after, before)
+        self.assertEqual(len(rects(data)), 4)
+        self.assertLess(len(data), 80)
+
+    def test_a_failure_shows_the_message_cut_to_fit(self):
+        page, view = self.wizard_at('failed')
+        data = draw_view(page, view)
+        strings_ = string_frames(data)
+        self.assertIn('Tramming failed', [s[2] for s in strings_])
+        lines = [s for s in strings_ if 130 <= s[1] < 130 + 20 * 6]
+        self.assertTrue(lines)
+        self.assertTrue(all(len(s[2]) <= 32 and s[0] >= 0 for s in lines))
+        self.assertIn('Back', [s[2] for s in strings_])
+        self.assertEqual(lines[0][2], 'Probe triggered prior to')
+
+    def test_a_very_long_message_ends_in_dots(self):
+        model = tram_ui()
+        start_wizard(model)
+        model.tram_failed('word ' * 100)
+        page, view = self.view(model)
+        lines = [s for s in string_frames(draw_view(page, view)) if s[1] >= 130 and s[1] < 250]
+        self.assertEqual(len(lines), 6)
+        self.assertTrue(lines[-1][2].endswith('...'))
+
+    def test_every_page_fits_the_budget(self):
+        for phase in ('probing', 'result', 'level', 'failed'):
+            page, view = self.wizard_at(phase)
+            self.assertLess(len(draw_view(page, view)), 2000, phase)
+
+    def test_the_menu_page_is_a_menu(self):
+        model = tram_ui()
+        page, view = self.view(model)
+        self.assertEqual(len(view['rows']), 6)
+        self.assertEqual(view['rows'][1][1], 'Tramming Wizard')
+
+
+class TramDisplayTests(KnobCase):
+    """The wizard's result arriving at the display, from the runner."""
+
+    def start(self):
+        self.printer.objects['toolhead'].status['homed_axes'] = 'xyz'
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 4)
+        self.press()                                  # Bed Tramming
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Tramming Wizard
+        self.spin((3,) + COUNTER_CLOCKWISE)
+        self.press()                                  # Confirm
+        self.assertEqual(self.display._ui.top.name, 'tram_probing')
+
+    def finish(self, zs):
+        self.printer.objects['screws_tilt_adjust'].results.update(screw_results(zs))
+        self.printer.reactor.run_callbacks()
+
+    def test_the_results_are_drawn_when_the_probing_ends(self):
+        self.start()
+        self.assertEqual(self.display._page, 'tram_probing')
+        self.assertEqual(self.gcode.scripts, [])
+        mark = len(self.mcu.screen_bytes)
+        self.finish((1.0, 1.2, 0.8, 1.0))
+        self.assertEqual(self.gcode.scripts, ['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'])
+        self.assertEqual(self.display._page, 'tram_result')
+        self.assertIn('Lower', [s[2] for s in string_frames(self.sent_since(mark))])
+
+    def test_the_tolerance_is_the_config_option(self):
+        self.options = dict(KNOB, tramming_tolerance=0.3)
+        KnobCase.setUp(self)
+        self.start()
+        self.finish((1.0, 1.2, 0.8, 1.0))
+        self.assertTrue(tram.leveled(self.display._ui.top.corners))
+        self.options = dict(KNOB, tramming_tolerance=0.0)
+        with self.assertRaises(ConfigError):
+            KnobCase.setUp(self)
+
+    def test_a_failed_probing_shows_kalicos_message(self):
+        self.start()
+        self.gcode.fail['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'] = CommandError('Probe failed')
+        mark = len(self.mcu.screen_bytes)
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tram_failed')
+        self.assertIn('Probe failed', [s[2] for s in string_frames(self.sent_since(mark))])
+
+    def test_results_that_are_not_four_screws_are_a_failure(self):
+        self.start()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tram_failed')
+        self.assertEqual(self.display._ui.top.message, 'No results from Kalico')
+
+    def test_a_klippy_shutdown_still_ends_the_probing(self):
+        self.start()
+        self.printer.shutdown = True
+        self.gcode.fail['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'] = CommandError('Shutdown')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._ui.top.name, 'tram_failed')
+
+    def test_a_print_starting_during_the_probing_drops_the_wizard_and_its_late_report(self):
+        self.start()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.finish((1.0, 1.2, 0.8, 1.0))
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_the_result_lights_a_dark_screen(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.start()
+        self.display._dark = True
+        self.finish((1.0, 1.2, 0.8, 1.0))
+        self.assertFalse(self.display._dark)
+        self.assertEqual(self.display._ui.top.name, 'tram_result')
