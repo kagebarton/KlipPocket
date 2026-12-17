@@ -528,9 +528,25 @@ menu (static, no state).
 step E (the tramming wizard) is built, and the phone then gets steps D and E together. A print of an hour or more started from
 the knob, with Tune used during it. Pass: the print completes, and `srtt`, `bytes_retransmit` and `bytes_invalid`
 growth stay as in the soak run (memory `aquila-phone-soak-test`; `aquila-plan.md` "Phone bring-up"), with no
-`Timer too close` or lost-communication errors. Record bytes per tick while printing next to the link's use.
+`Timer too close` or lost-communication errors. (Bytes per tick while printing: moved to "Later", Ken 2026-12-17.)
 With the default `screen_timeout` the screen goes dark during the print, a turn lights it for Tune, and the end of
-the print lights it on the main page.
+the print lights it on the main page. **Not passed** (Ken, 2026-12-17): the first start shut the MCU down; see
+Results, "GATE". Re-gate after F.
+
+**F. Screen writes at background priority** (Claude Sonnet 5.5; ruled by Ken 2026-12-17 after the GATE). One
+commit, fork-only. In `link.py`, every `dwin_write` and `dwin_query` is sent with
+`reqclock=BACKGROUND_PRIORITY_CLOCK` (`0x7FFFFFFF00000000`, defined in the module as Klipper's and Kalico's
+`display/st7920.py` and `neopixel.py` define it; both hosts' `send` take `reqclock`), so the serial queue sends
+every timed message (beeper, steppers, heaters, homing) before screen bytes. Nothing else changes: credit, chunking,
+order on the one command queue, `BEEP_TIME` and `BEEP_LEAD`. `addons_version` 20.
+- Unit test: the fake MCU's commands record the `reqclock` of each send; a flush's writes and its query all carry
+  the background value. Run the Python suite.
+- Self-Review covers it (two calls and a constant).
+- **Re-gate** (Ken, 2026-12-17), on the phone with F's APK: ten prints of the cold file started from the knob, each
+  stopped from the print page after its first `G28` (Stop with confirm); none may end in `Timer too close`. Then one
+  cold print longer than the 10-minute `screen_timeout`, the knob left alone from start to end: the screen goes dark
+  and the end of the print lights it on the main page. Record `srtt`, `bytes_retransmit` and `bytes_invalid` as for
+  the GATE.
 
 ## Risks
 
@@ -1160,6 +1176,8 @@ wizard** is the most missed. Not now.
   step B's bytes per tick are measured idle and while printing, test higher screen baud rates (the DWIN firmware's supported rates, the MCU's USART3, and a shorter
   `TICK`) and keep the fastest that draws cleanly. The measured update sizes (28 to 71 B) say a faster tick fits
   easily at today's rate; the open question is whether a menu redraw feels better at a higher baud rate.
+  Measure bytes per tick while printing first (moved here from the GATE, Ken 2026-12-17: the lines log only at
+  DEBUG, so measure on the PC).
 
 ### Tramming wizard: step E design (rulings, Ken, 2026-12-16)
 
@@ -1347,3 +1365,47 @@ Average, Bed Screw Inset, and the toolbar entry.
 
 Guessed: the corners and Center are `printer` on the strength of "paper-test move: fine"; their drag was not reported
 separately.
+
+### GATE. The print from the phone (2026-12-17, Claude Opus 5.5)
+
+Printer run by Ken from the phone (APK `da8b2d1`, addons_version 19); logs in `.local/gate/`, the lines that matter in
+`docs/dev/test-data/2026-12-17-gate-timer-too-close.log`.
+
+- **Second start: completed.** `GXP chainring spacer v1_KLIPPER-COLD-x6.gcode`, 57 min cold, started from the knob, no
+  errors. `srtt` 6 to 12 ms; `bytes_invalid` flat at 483 (all of it before the print); `bytes_retransmit` 1109 of
+  10.5 MB written (soak: 595 of 15.3 MB). The screen went dark twice after 10 min and lit on a turn; Tune drew.
+  Not seen: the end of the print lighting the screen (Ken turned the knob first). Bytes per tick: not measured
+  (DEBUG-only lines); moved to "Later".
+- **First start: MCU shutdown, `Timer too close`,** 0.14 s after the confirm click, as the print's first `G28` began.
+  `srtt` 9 ms, no retransmits: the link was healthy.
+
+**Cause: the click's beep-off message reached the MCU after its time, held back by screen writes.** From the send and
+receive dumps (clock converted to host time):
+
+- The click at 357.77 queued the beep: on at 357.876, off at 357.896 (`BEEP_LEAD` 0.1 s, `BEEP_TIME` 0.02 s). Klipper's
+  `set_digital` gives the off message a `minclock` of the on time, so it may leave the host only in the 20 ms between
+  357.876 and 357.896.
+- In that window the link was full of screen writes: the click's main-page redraw (682 bytes in 15 writes, 357.78 to
+  357.85) and, from 357.868, the print-page redraw (877 bytes; 10 of its 19 writes went first). `dwin_write` goes out with `reqclock` 0, and Klipper's serial queue
+  always sends the lowest `reqclock` first, so every screen write went ahead of the beep-off. Its window was the busy
+  part of the second redraw; it left at 357.904, 8 ms late, and the MCU shut down at 357.913 on adding a timer already
+  past.
+- Not the Z move or the TMC traffic: the Z enable and first step were scheduled for 358.06, 0.15 s after the
+  shutdown, and `tmcuart_send` is untimed.
+- The previous click (354.38, Files > confirm) shows the normal case: off sent about 20 ms before its time.
+- The second start drew the same two pages after the confirm click (main, then print); it won the race by timing.
+  Any click whose beep window lands on a redraw can lose it, and a print start always redraws twice.
+
+Klipper's own displays send their bytes at `BACKGROUND_PRIORITY_CLOCK`, which the serial queue sends only when no
+timed message is due. That is step F. It also keeps screen bursts from delaying homing's `trsync` timeouts, which
+have never failed here. Left as is: the 20 ms window itself (after F only small untimed messages, button acks, clock
+queries and TMC reads, can come before the beep-off), and the wasted main-page draw after the confirm click (harmless
+once the writes yield).
+
+Rulings (Ken, 2026-12-17): the GATE is **not passed**; the long print and the link numbers stand. Fix as step F;
+re-gate with ten knob starts and one print left alone to its end (Steps, F). Bytes per tick move to "Later".
+
+Worksheet: Print, the file list and the Tune button set to `printer` (GATE run); the confirm-to-print popup set to
+`doing`, back to `printer` at the re-gate.
+
+Guessed: none in code; the reading above rests on the dump alone (no reproduction).

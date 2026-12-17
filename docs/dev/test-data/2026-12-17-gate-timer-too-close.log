@@ -1,0 +1,81 @@
+# GATE print from the phone, 2026-12-17. Trimmed from .local/gate/klippy-fail.log (first start, MCU shutdown)
+# and .local/gate/run2-only.log (second start, completed). Each section names its source lines.
+# Beeper is oid 19 (PB13), screen oid 6, Z stepper oid 13, Z enable oid 20, TMC UART oid 2.
+# MCU clock to host time: clock 2578515195 ~ 357.003 s, 72004709.6 Hz. Beep on 357.876, beep off 357.896,
+# shutdown 357.913, Z enable 358.063, first Z step after that.
+
+## klippy-fail.log: the screen's INFO lines and the shutdown (3079-3085, 3108, 3136-3137)
+fail:dwin_display: handshake ok
+fail:dwin_display: main: 682 bytes, built in 10 ms, sent in 76 ms
+fail:dwin_display: files: 716 bytes, built in 2 ms, sent in 71 ms
+fail:dwin_display: confirm_print: 687 bytes, built in 4 ms, sent in 70 ms
+fail:Starting SD card print (position 0)
+fail:dwin_display: main: 682 bytes, built in 4 ms, sent in 77 ms
+fail:Transition to shutdown state: MCU shutdown
+fail:MCU 'mcu' shutdown: Timer too close
+fail:clocksync state: mcu_freq=72000000 last_clock=19758384379 clock_est=(328.442 17702178804 72004709.623) min_half_rtt=0.002071 min_rtt_time=179.621 time_avg=328.440(835.286) clock_avg=17702178804.093(60144499499.188) pred_variance=697232334.390
+fail:Dumping serial stats: bytes_write=7525 bytes_read=29327 bytes_retransmit=0 bytes_invalid=0 send_seq=466 receive_seq=464 retransmit_seq=0 srtt=0.009 rttvar=0.002 rto=0.025 ready_bytes=324 upcoming_bytes=0
+
+## klippy-fail.log send queue: the click before (Files > confirm), beep on and off 100 ms apart, off sent ~22 ms early (3177-3179, 3194)
+fail:Sent 38 354.379482 354.379162 8: seq: 14, buttons_ack oid=18 count=1
+fail:Sent 39 354.381244 354.380724 13: seq: 15, queue_digital_out oid=19 clock=2397176944 on_ticks=1
+fail:Sent 40 354.389238 354.386998 56: seq: 16, dwin_write oid=6 data=b'\xaa4Z\xa5\x01\xcc3\xc3<\xaa0\x7f\xcc3\xc3<\xaa\x01\x08A\xcc3\xc3<\xaa#\x00Q\x00s)Z\xcc3\xc3<\xaa\x05\x01\xa8\x04\x00\x1a\x01"\x
+fail:Sent 55 354.482383 354.481863 13: seq: 15, queue_digital_out oid=19 clock=2398616944 on_ticks=0
+
+## klippy-fail.log send queue: the confirm click at 357.77 to the shutdown (main page redraw, G28 start, print page redraw) (3208-3238)
+fail:Sent 69 357.771352 357.771032 8: seq: 13, buttons_ack oid=18 count=1
+fail:Sent 70 357.772853 357.772333 13: seq: 14, queue_digital_out oid=19 clock=2641383669 on_ticks=1
+fail:Sent 71 357.781359 357.779119 56: seq: 15, dwin_write oid=6 data=b'\xaa4Z\xa5\x01\xcc3\xc3<\xaa0\x7f\xcc3\xc3<\xaa\x01\x08A\xcc3\xc3<\xaa\x05\x01\xa8\x04\x00\x00\x00\x00\x01\x0f\x00\x1d\xcc3\xc3<
+fail:Sent 72 357.783599 357.779423 56: seq: 16, dwin_write oid=6 data=b'\x00\x0e\x00\x04Aquila\xcc3\xc3<\xaa#\x00G\x004)\x00\xcc3\xc3<\xaa#\x00\x11\x00n\x89\x02\xcc3\xc3<\xaa\x05\x00\xff\xff\x00\x11\x
+fail:Sent 73 357.785839 357.779748 56: seq: 17, dwin_write oid=6 data=b'~\x00\xd1\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x004\x00\xb6Print\xcc3\xc3<\xaa#\x00\x91\x00n\x89\x03\xcc3\xc3<\xaa\x11\x01\xff\xff
+fail:Sent 74 357.794444 357.792204 56: seq: 18, dwin_write oid=6 data=b'\x00\xb6Prepare\xcc3\xc3<\xaa#\x00\x11\x00\xe2\x89\x05\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x00,\x01*Control\xcc3\xc3<\xaa'
+fail:Sent 75 357.796684 357.792204 56: seq: 19, dwin_write oid=6 data=b'#\x00\x91\x00\xe2\x89\x07\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x00\xb4\x01*Level\xcc3\xc3<\xaa\x05\x01\x08A\x00\x00\x01w\x01\x10\x
+fail:Sent 76 357.798924 357.792204 56: seq: 1a, dwin_write oid=6 data=b'\xaa\x05\x01\xa8\x04\x00\x00\x01\xc1\x01\x10\x01\xc2\xcc3\xc3<\xaa\x05\x01\xa8\x04\x00\x00\x01\xde\x01\x10\x01\xdf\xcc3\xc3<\xaa
+fail:Sent 77 357.807089 357.804849 56: seq: 1b, dwin_write oid=6 data=b'\x00_\x01\xc6)<\xcc3\xc3<\xaa#\x00\xb4\x01\xc6)=\xcc3\xc3<\xaa#\x00\n\x01\x7f)\t\xcc3\xc3<\xaa#\x00\n\x01\xa0)/\xcc3\xc3<\xaa#'
+fail:Sent 78 357.809329 357.804849 56: seq: 1c, dwin_write oid=6 data=b'\x00q\x01\x7f)\x0b\xcc3\xc3<\xaa#\x00q\x01\xa0)J\xcc3\xc3<\xaa#\x00\xbb\x01\x7f)0\xcc3\xc3<\xaa#\x00\xbb\x01\xa0)\x0c\xcc3\xc3<\
+fail:Sent 79 357.811649 357.804849 58: seq: 1d, dwin_write oid=6 data=b'\x02\xff\xff\x08A\x00<\x01\x80/\xcc3\xc3<\xaa\x11\x02\xff\xff\x08A\x00\xa8\x01\x80%\xcc3\xc3<\xaa\x11\x02\xff\xff\x08A\x00<\x01\
+fail:Sent 80 357.819683 357.817123 64: seq: 1e, set_next_step_dir oid=13 dir=0, tmcuart_send oid=2 write=b'\xea\x03\x080\x80\x00\n\x08\xb8\x87' read=0, queue_digital_out oid=20 clock=2654821884 on_tic
+fail:Sent 81 357.822243 357.818464 64: seq: 1f, dwin_write oid=6 data=b'\x02\xff\xff\x08A\x00\xa8\x01\xa1%\xcc3\xc3<\xaa\x05\x01\x08A\x00\x00\x01b\x01\x10\x01v\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x1c\
+fail:Sent 82 357.824803 357.818622 64: seq: 10, dwin_write oid=6 data=b'<\xaa\x11B\xff\xff\x08A\x00G\x01\x80  0\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x1c\x01\xa1 21\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00G\
+fail:Sent 83 357.832235 357.829995 56: seq: 11, dwin_write oid=6 data=b'  0\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x88\x01\x80100\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x88\x01\xa1100\xcc3\xc3<\xaa\x11B\xff
+fail:Sent 84 357.834475 357.829995 56: seq: 12, dwin_write oid=6 data=b'\x08A\x00\xd7\x01\x80  0\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\xcc\x01\xa1 -2.85\xcc3\xc3<\xaa\x11A\xff\xff\x08A\x00\x1b\x01\xc9  
+fail:Sent 85 357.836715 357.829995 56: seq: 13, dwin_write oid=6 data=b' ? -\xcc3\xc3<\xaa\x11A\xff\xff\x08A\x00p\x01\xc9  - ? -\xcc3\xc3<\xaa\x11A\xff\xff\x08A\x00\xc5\x01\xc9  - ? -'
+fail:Sent 86 357.845754 357.843314 61: seq: 14, dwin_write oid=6 data=b'\xcc3\xc3<\xaa=\xcc3\xc3<', dwin_query oid=6, tmcuart_send oid=2 write=b'\xea\x03H \xe4' read=10, queue_step oid=13 interval=484
+fail:Sent 87 357.868175 357.865615 64: seq: 15, dwin_write oid=6 data=b'\xaa4Z\xa5\x01\xcc3\xc3<\xaa0\x7f\xcc3\xc3<\xaa\x01\x08A\xcc3\xc3<\xaa\x05\x01\xa8\x04\x00\x00\x00\x00\x01\x0f\x00\x1d\xcc3\xc3<
+fail:Sent 88 357.870415 357.866031 56: seq: 16, dwin_write oid=6 data=b'\x00\x0e\x00\x04Printing...\xcc3\xc3<\xaa#\x00\x0f\x00\xad)\x0f\xcc3\xc3<\xaa#\x00\x96\x00\xab)\x10\xcc3\xc3<\xaa\x11\x01\xff\xf
+fail:Sent 89 357.872655 357.866345 56: seq: 17, dwin_write oid=6 data=b'\x08A\x00.\x00\xadPrint Time\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x00\xb5\x00\xadRemaining\xcc3\xc3<\xaa\x11\x01\xff'
+fail:Sent 90 357.881229 357.878989 56: seq: 18, dwin_write oid=6 data=b'\xff\x08A\x00\x8e\x00\x85%\xcc3\xc3<\xaa#\x00\x08\x00\xe8\x89\x12\xcc3\xc3<\xaa\x05\x00\xff\xff\x00\x08\x00\xe8\x00W\x01K\xcc3\x
+fail:Sent 91 357.883469 357.878989 56: seq: 19, dwin_write oid=6 data=b'\x00 \x010Tune\xcc3\xc3<\xaa#\x00`\x00\xe8\x89\x13\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x00t\x010Pause\xcc3\xc3<\xaa#\x00\xb8'
+fail:Sent 92 357.885709 357.878989 56: seq: 1a, dwin_write oid=6 data=b'\x00\xe8\x89\x17\xcc3\xc3<\xaa\x11\x01\xff\xff\x08A\x00\xd0\x010Stop\xcc3\xc3<\xaa\x05\x01\x08A\x00\x00\x01w\x01\x10\x01\xdf\xcc
+fail:Sent 93 357.890860 357.888620 56: seq: 1b, dwin_write oid=6 data=b'\x04\x00\x00\x01\xc1\x01\x10\x01\xc2\xcc3\xc3<\xaa\x05\x01\xa8\x04\x00\x00\x01\xde\x01\x10\x01\xdf\xcc3\xc3<\xaa#\x00\n\x01\xc6)
+fail:Sent 94 357.897505 357.895265 56: seq: 1c, dwin_write oid=6 data=b')<\xcc3\xc3<\xaa#\x00\xb4\x01\xc6)=\xcc3\xc3<\xaa#\x00\n\x01\x7f)\t\xcc3\xc3<\xaa#\x00\n\x01\xa0)/\xcc3\xc3<\xaa#\x00q\x01\x7f'
+fail:Sent 95 357.899745 357.895265 56: seq: 1d, dwin_write oid=6 data=b')\x0b\xcc3\xc3<\xaa#\x00q\x01\xa0)J\xcc3\xc3<\xaa#\x00\xbb\x01\x7f)0\xcc3\xc3<\xaa#\x00\xbb\x01\xa0)\x0c\xcc3\xc3<\xaa\x11\x02\x
+fail:Sent 96 357.902065 357.898188 58: seq: 1e, dwin_write oid=6 data=b'A\x00<\x01\x80/\xcc3\xc3<\xaa\x11\x02\xff\xff\x08A\x00\xa8\x01\x80%\xcc3\xc3<\xaa\x11\x02\xff\xff\x08A\x00<\x01\xa1/\xcc3\xc3<\x
+fail:Sent 97 357.904371 357.903291 27: seq: 1f, tmcuart_send oid=2 write=b'\xea\x03\x88=\x9a\x06\x02h*\xbf' read=0, queue_digital_out oid=19 clock=2642823669 on_ticks=0
+fail:Sent 98 357.921711 357.919471 56: seq: 10, dwin_write oid=6 data=b'A\x00\xa8\x01\xa1%\xcc3\xc3<\xaa\x05\x01\x08A\x00\x00\x01b\x01\x10\x01v\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x1c\x01\x80 21\xcc3\
+fail:Sent 99 357.923951 357.919471 56: seq: 11, dwin_write oid=6 data=b'\xff\xff\x08A\x00G\x01\x80  0\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00\x1c\x01\xa1 21\xcc3\xc3<\xaa\x11B\xff\xff\x08A\x00G\x01\xa1  0
+
+## klippy-fail.log receive queue: the click to the shutdown (3332-3340)
+fail:Receive: 92 357.768980 356.999196 10: seq: 13, buttons_state oid=18 ack_count=17 state=b'\x03'
+fail:Receive: 93 357.791641 357.781359 16: seq: 16, dwin_received oid=6 data=b'\xaa4OK\xcc3\xc3<'
+fail:Receive: 94 357.816767 357.811649 10: seq: 1e, dwin_state oid=6 free=390 overflow=0
+fail:Receive: 95 357.829824 357.819683 8: seq: 1f, tmcuart_response oid=2 read=b''
+fail:Receive: 96 357.853265 357.845754 10: seq: 15, dwin_state oid=6 free=496 overflow=0
+fail:Receive: 97 357.855269 357.845754 18: seq: 15, tmcuart_response oid=2 read=b'\n\xfaO \x80\x00\x02\xe8 \xf1'
+fail:Receive: 98 357.913320 357.902065 10: seq: 1f, dwin_state oid=6 free=412 overflow=0
+fail:Receive: 99 357.913324 357.904371 12: seq: 10, shutdown clock=2644029633 static_string_id=Timer too close
+fail:MCU 'mcu' shutdown: Timer too close
+
+## run2-only.log: second start, the same two page draws after the confirm click; first and last Stats (303, 334-341, 3897-3898, 3901)
+run2:Stats 481.7: gcodein=0 mcu: mcu_awake=0.000 mcu_task_avg=0.000000 mcu_task_stddev=0.000000 bytes_write=1844 bytes_read=4366 bytes_retransmit=0 bytes_invalid=483 send_seq=161 receive_seq=160 retransmit_seq=0 srtt=0.007 rttvar=0.001 rto=0.025 ready_bytes=0 upcoming_bytes=0 freq=72040708 heater_bed: target=0 temp=0.0 pwm=0.000 print_time=0.000 buffer_time=0.000 print_stall=0 extruder: target=0 temp=0.0 pwm=0.000 sy
+run2:dwin_display: confirm_print: 687 bytes, built in 4 ms, sent in 79 ms
+run2:Stats 500.8: gcodein=0 mcu: mcu_awake=0.001 mcu_task_avg=0.000011 mcu_task_stddev=0.000009 bytes_write=5002 bytes_read=7365 bytes_retransmit=0 bytes_invalid=483 send_seq=262 receive_seq=262 retransmit_seq=0 srtt=0.008 rttvar=0.002 rto=0.025 ready_bytes=0 upcoming_bytes=0 freq=72005862 heater_bed: target=0 temp=20.5 pwm=0.000 print_time=0.000 buffer_time=0.000 print_stall=0 extruder: target=0 temp=20.3 pwm=0.000 
+run2:Starting SD card print (position 0)
+run2:dwin_display: main: 682 bytes, built in 5 ms, sent in 74 ms
+run2:Stats 501.8: gcodein=0 mcu: mcu_awake=0.001 mcu_task_avg=0.000011 mcu_task_stddev=0.000009 bytes_write=6161 bytes_read=7769 bytes_retransmit=0 bytes_invalid=483 send_seq=292 receive_seq=291 retransmit_seq=0 srtt=0.008 rttvar=0.002 rto=0.025 ready_bytes=0 upcoming_bytes=0 freq=72005535 heater_bed: target=0 temp=20.7 pwm=0.000 sd_pos=1353 print_time=24.017 buffer_time=1.478 print_stall=0 extruder: target=0 temp=20
+run2:TMC 'stepper_z' reports GSTAT:      00000001 reset=1(Reset)
+run2:TMC 'stepper_z' reports GSTAT:      00000000
+run2:dwin_display: print: 877 bytes, built in 12 ms, sent in 97 ms
+run2:Finished SD card print
+run2:Exiting SD card print (position 3306670)
+run2:Stats 3980.4: gcodein=0 mcu: mcu_awake=0.003 mcu_task_avg=0.000016 mcu_task_stddev=0.000014 bytes_write=10522839 bytes_read=1935712 bytes_retransmit=1109 bytes_invalid=483 send_seq=194606 receive_seq=194606 retransmit_seq=181597 srtt=0.009 rttvar=0.005 rto=0.027 ready_bytes=0 upcoming_bytes=0 freq=72004242 heater_bed: target=0 temp=21.2 pwm=0.000 print_time=3500.746 buffer_time=0.000 print_stall=0 extruder: targ
