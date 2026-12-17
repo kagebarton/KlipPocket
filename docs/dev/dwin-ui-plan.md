@@ -1184,7 +1184,8 @@ Rulings:
 3. **Screw positions** (Ken): screw centres 32 mm from each adjacent edge of the 235 bed: (32,32), (203,32),
    (203,203), (32,203), order FL, FR, BR, BL. Config (nozzle = screw - probe offset {4.5, 26.5}): (27.5,5.5),
    (198.5,5.5), (198.5,176.5), (27.5,176.5); all within travel. **Verify with a printer move first** (nozzle over
-   each screw centre, then the probe over it at the config position).
+   each screw centre, then the probe over it at the config position). The numbers here
+   are the Marlin-origin guess; the printer move found the machine's own, in the E entry below.
 4. **Bed heat:** none; trams cold, as ProUI.
 5. **Menu** (Prepare > Bed Tramming): Back, Tramming Wizard, then Front-Left, Front-Right, Back-Right, Back-Left,
    Center as paper-test moves: nozzle to the screw centre (32 mm points above; Center 117.5,117.5) at Z0, no probe.
@@ -1204,3 +1205,32 @@ Rulings:
 **Gate E** (Ken): the screw positions check out by printer move (ruling 3); with one knob put about half a turn off,
 following the screen's amounts and pressing Again brings all four to OK by the second round; the paper-test corners
 then drag about the same at each screw. Result goes in this plan.
+
+### E. Screw positions and the X scale (2026-12-16, Claude Sonnet 5.5)
+
+Step 1 and 2 of step E, on the printer (PC kit `.local/step-e-kit`, klippy on `/dev/ttyUSB0`, plate on). Ken judged each
+position by eye, nozzle at Z2 to Z6, to about 0.5 mm. Nothing committed yet.
+
+- **X ran 0.86% long.** With `rotation_distance: 40` the plate's front corners read X2.5 and X235.5 (233 commanded, 235
+  by tape; Y exact: 0 to 235). Ken: stock Aquila, never touched. I first set 39.66 (the wrong way: a smaller number
+  gives more steps a mm); the right corner then read about 3 mm short of 238. `rotation_distance: 40.34` (40 x 1.0086)
+  puts the corners at (2.5, 0), (237.5, 0), (237.5, 235), (2.5, 235), confirmed again after Ken tightened the X belt.
+  Cause not found (a Marlin EEPROM `M92 X` the config lacks is a guess).
+- **X0 is 2.5 mm left of the plate corner** (Ken's adjustable endstop); Y0 is on the edge. Left as is.
+- **Screws, nozzle over each centre** (new scale): front-left (34.5, 32), front-right (205.5, 32), back-right (205.5, 202
+  to 203), back-left (34.5, 202 to 203): 32 mm from each side edge, 32 or 33 from the back edge (Ken: the bed is
+  machined, so 203; a 1 mm error moves a reading about 0.002 mm, far under the 0.05 tolerance). The plate centre is
+  (120, 117.5), not 117.5.
+- **Probe dock moved with the scale.** Dock and insert 247 to 249.1, approach, extract and detach 200 to 201.7
+  (`(old + 2) * 1.0086 - 2`). Ken checked the pick-up point by moving there at Z20 ("as it was"); `G28` then ran the
+  attach and detach cycle clean (probe DOCKED, no error). Ken has not yet said how the detach looked.
+- Config now (uncommitted): `rotation_distance` 40.34, the dock positions, and `[screws_tilt_adjust]` at screw minus the
+  probe offset {4.5, 26.5}: (30, 5.5), (201, 5.5), (201, 176.5), (30, 176.5). **Provisional**: the probe is not yet
+  checked over the screws.
+- Not done: probe over each screw (Ken attaches by hand, or `ATTACH_PROBE`); the menu and wizard code (step 3).
+- Follow-ups for `open-issues.md`: `safe_z_home` `home_xy_position` 113, 91 wants about 114.0 on the new scale and
+  ignores the 2.5 mm origin; `[bed_mesh]` `mesh_min` and `mesh_max` assume X0 is the plate corner.
+
+Guessed: the back screws at Y203 (Ken's eye said 202 at Z2); the dock values from the 0.86% scale, not measured; the
+probe offset taken as {4.5, 26.5} for the provisional screw positions; `horizontal_move_z: 5` and `speed: 150` in
+`[screws_tilt_adjust]`.
