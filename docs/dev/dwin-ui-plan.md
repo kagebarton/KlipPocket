@@ -1333,3 +1333,17 @@ Printer run by Ken; APK from CI run 50097870605 (`da8b2d1`, addons_version 19) i
 **Gate E passed** (Ken, 2026-12-17). The paper-test corners' drag was not reported separately.
 
 Guessed: nothing new in the code; the knob pins are the plan's own values.
+
+### E5. Review decision and worksheet (2026-12-17, Claude Sonnet 5.5)
+
+**No review of `233cdaa..2acf022`** (Ken, 2026-12-17). `233cdaa` is config and test data; `38298d1` was reviewed
+(rulings 12 to 14); `2acf022` is the small fix for those rulings, covered by Self-Review and by Gate E on the printer.
+The risks a review would check (the unhomed drop to Z5, the commanded Z compared without the babystep offset) are on
+E3's Guessed line.
+
+Worksheet: set to `printer` the eight tramming items built and run: Prepare > Bed Tramming, Tramming Wizard, the
+Start Tramming Wizard popup, the four corners and Center. Not built, left alone: Home Z, Manual Tramming, Calculate
+Average, Bed Screw Inset, and the toolbar entry.
+
+Guessed: the corners and Center are `printer` on the strength of "paper-test move: fine"; their drag was not reported
+separately.
