@@ -37,6 +37,9 @@ From Ken (2026-12-17):
 - **The MJPEG rotation fix rides on this branch** as C7, because C2 rewrote the encode path it
   touches. It is its own upstream commit. Whether it joins the WebRTC PR or goes as a separate PR is
   decided at PR time; it does not depend on WebRTC.
+- **A camera frame-rate setting, Auto or fixed 24 fps**, default Auto, in the app and the dashboard
+  (C8, §8.9). Not a new default: upstream users keep today's behaviour unless they choose 24. 24 is
+  enough for watching motion and fits five 1/120 s anti-flicker steps.
 
 Assumptions (say so if wrong):
 
@@ -233,6 +236,11 @@ is public in octo4a's history).
     not the rare case the code comment assumes. WebRTC is unaffected (rotation is metadata), but the
     preview tab, the dashboard's MJPEG fallback, snapshots, timelapse and OctoEverywhere all use
     MJPEG. Fixed in C7.
+17. **Dim light lowers the frame rate for every stream.** The capture asks for the fastest
+    available fps range, which on the Redmi's back camera is 7-30, so auto-exposure lengthens
+    frames in dim light. Ken's printer at rotation 0: 12 fps with the room light off, 20 fps with it
+    on (exposure 83 ms and 50 ms; §11). Neither CPU nor Wi-Fi was the limit. The camera also offers
+    fixed 15, 20, 24 and 30. C8 adds a setting for fixed 24.
 14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
     run needs the workflow on `main`). A debug APK built on the dev machine has a different
     signature from the installed app, and uninstalling wipes the printer profile. See §10.
@@ -243,8 +251,8 @@ is public in octo4a's history).
 
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), the generated Moonraker entry, WebRTC in the dashboard camera tab,
-strings in every locale, docs in every language, and turning the JPEG frame without a second encode
-(C7).
+strings in every locale, docs in every language, turning the JPEG frame without a second encode
+(C7), and the frame-rate setting (C8).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
 (the reply's `iceServers` is empty; WebRTC is LAN-only, and remote viewers use OctoEverywhere or Obico
@@ -473,6 +481,42 @@ Strings (`values*/strings.xml`). Check the wording against each locale's existin
 - Settings card: two `switchRow`s after `EnableCamera`, then the hint.
 - `scripts/gen_firmware_web_i18n.py`: add `CameraMjpeg CameraWebRtc CameraStreamsHint` to
   `FROM_APP`, then run it (the Python tests check the file is current).
+
+### 8.9 Frame rate (C8)
+
+Follows the resolution setting end to end; copy its shape at each step.
+
+- `Prefs.cameraFixedFps: Int`, key `camera_fixed_fps`. `0` is Auto, `24` is fixed 24.
+  `CAMERA_FIXED_FPS_OPTIONS = listOf(0, 24)`; any other stored value reads as `0` (a `PrefValues`
+  normalizer, as `resolution` has). The setter stores, calls `AppState`'s update, and fires
+  `CameraSourceChangedEvent`, as `cameraResolution` does. That bounces `:camera`
+  (`KlipperInstance.onCameraSourceChanged`), which reads Prefs only at start.
+- Rule, pure, in `CameraRules`: `fpsRangeIndex(ranges: List<IntRange>, fixedFps: Int): Int?`.
+  - `fixedFps > 0` and a range with lower = upper = `fixedFps` exists: that one.
+  - Otherwise today's rule, moved here unchanged from the `targetFpsCap` block in
+    `CameraService.onConfigured`: the range with the
+    highest upper bound at or under 30, else the one with the lowest upper bound. First wins on ties,
+    as `maxByOrNull` does today (on the Redmi that is 7-30, not 30-30).
+  - Empty list: null.
+- `CameraService` `onConfigured`: map `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` to `IntRange`s, call the
+  rule, and set the `Range` at the returned index. A fixed rate the camera doesn't offer (some USB
+  webcams) falls back to Auto silently; the option's label says "when the camera offers it".
+- `AppState` flow, `SettingsViewModel` (`cameraFixedFps`, `cameraFixedFpsOptions()`,
+  `setCameraFixedFps`, `cameraFixedFpsTitle`), and `CameraFrameRates.nameRes` in `SettingsRules.kt`
+  next to `CameraResolutions`.
+- `ConfigScreen`: a row right under **Camera resolution**, with the same picker dialog.
+- Dashboard: `AndroidControlBackend` settings `camera.frameRate` with `value` and `options`, as
+  `resolution`; `applySetting("cameraFrameRate")` accepts only a value in the options and goes
+  through the `SettingsViewModel` setter. `app.js`: a `selectRow` after the resolution row.
+  `gen_firmware_web_i18n.py`: add the three names to `FROM_APP` and run it.
+
+Strings (same locale check as §8.6):
+
+| Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
+|---|---|---|---|---|---|---|
+| `CameraFrameRate` | Camera frame rate | Velocidad de fotogramas de la cámara | Taxa de quadros da câmera | Частота кадров камеры | 摄像头帧率 | 相機影格率 |
+| `CameraFrameRateAuto` | Auto — slows down in dim light | Automática — baja con poca luz | Automática — diminui com pouca luz | Авто — снижается при слабом освещении | 自动——光线暗时会降低 | 自動——光線暗時會降低 |
+| `CameraFrameRate24` | Fixed 24 fps, when the camera offers it — grainier in dim light | Fija a 24 fps, si la cámara lo admite — más grano con poca luz | Fixa em 24 fps, se a câmera permitir — mais granulada com pouca luz | Фиксированная 24 к/с, если камера поддерживает — больше шума при слабом освещении | 固定 24 fps（如摄像头支持）——光线暗时噪点更多 | 固定 24 fps（如相機支援）——光線暗時雜訊較多 |
 
 ## 9. Commits
 
@@ -764,7 +808,43 @@ Tests (`Nv21.rotate`, on small frames such as 4×2 and 2×4 with every byte dist
 
 Done: tests and build.
 
-Review: Self-Review covers it (one function and its call site; G15 is the check on the phone).
+Review: with C8. Stop: no, go on to C8.
+
+### C8. `feat(camera): add a fixed 24 fps frame-rate setting`
+
+Why: §6 item 17. Design: §8.9.
+
+Files: `utils/Prefs.kt`, `utils/SettingsRules.kt`, `utils/CameraRules.kt`;
+`service/CameraService.kt`; `ui/state/AppState.kt`, `ui/state/SettingsViewModel.kt`,
+`ui/screens/ConfigScreen.kt`; `firmwareweb/AndroidControlBackend.kt`; `assets/firmware_web/app.js`,
+`scripts/gen_firmware_web_i18n.py`, `assets/firmware_web/i18n.js` (regenerated);
+`res/values*/strings.xml` (6 locales); tests `PrefsTest`, `PrefsSettersTest`, `SettingsRulesTest`,
+`CameraRulesTest`.
+
+Tests:
+
+- Prefs: default `0`; stored `24` reads `24`; stored `30` or `-1` reads `0`; the setter normalizes the
+  same way.
+- `CameraFrameRates.nameRes`: each option has its own string; an unknown value gets Auto's.
+- `fpsRangeIndex`, with the Redmi's back-camera list (15-15, 20-20, 7-24, 24-24, 7-30, 30-30):
+  Auto picks 7-30; 24 picks 24-24.
+- `fpsRangeIndex`: 24 without a 24-24 range gives the Auto pick; every range over 30 gives the one
+  with the lowest upper bound; an empty list gives null.
+- Python tests pass (i18n current, `node --check app.js`).
+
+Done: Kotlin and Python tests, build.
+
+Review due (C7..C8: the capture request and frame path, and a setting across the app and the
+dashboard):
+
+```
+/code-review medium <C7>^..<C8> on feat/webrtc-camera
+Files: utils/CameraRules.kt, service/CameraService.kt, utils/Prefs.kt, utils/SettingsRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js
+Correctness: Nv21.rotate turns clockwise like Matrix.postRotate, V/U pairs kept, swapped size for 90/270; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
+Simplicity: rotateJpeg and its imports gone; the setting copies the resolution setting's path, no new mechanism
+Robustness: rotatePool vs framePool sizes; a fixed rate the camera lacks falls back to Auto; applySetting rejects values outside the options
+Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
+```
 
 Stop: build the arm64 debug APK at the final HEAD and give its path. Record in §11, on aquila:
 final hashes, sizes, test counts, and "GATE pending". Then give the GATE handoff (§10) to Ken. The
@@ -807,6 +887,7 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G13 | Boot | Reboot with autostart: the entry has the LAN IP (not `127.0.0.1`) and Mainsail shows the camera |
 | G14 | Medium (1280×720) | WebRTC and MJPEG pictures upright, not skewed, correct colors |
 | G15 | MJPEG with rotation (C7): Medium, rotation 90, WebRTC off or no WebRTC viewer | From a laptop, `timeout 10 curl -s -o s.bin http://<ip>:8889/stream; grep -ac "Content-Type: image/jpeg" s.bin` gives clearly more than the 59 frames in §11; the picture faces the same way as before C7, is not mirrored, and has correct colors; repeat at rotation 180 and 270; `/snapshot` faces the same way; note the `IO_POOL` thread's CPU in `top -H` |
+| G16 | Frame rate (C8): Medium, rotation 0, room light on | Setting present in the app and the dashboard, default Auto; Auto gives about 20 fps as in §11; Fixed 24 gives about 24 fps (same `curl` count over 10 s) and `adb shell dumpsys media.camera` shows `aeTargetFpsRange [24 24]`; with the room light off, Fixed 24 holds about 24 fps; note the picture's grain; the choice survives an app restart |
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
@@ -842,6 +923,7 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 | C5 | | | |
 | C6 | | | |
 | C7 | | | |
+| C8 | | | |
 
 ### MJPEG with rotation, before C7
 
@@ -853,6 +935,16 @@ rotation 90, one viewer on the LAN.
 | Frames in a 10 s `curl` of `/stream` | 59 (about 6 fps; Ken sees about 4 with his viewers open) |
 | Frame size | about 115 KB |
 | `IO_POOL` thread (`pool-2-thread-1`, `:camera`) | 79% of one core in `top -H`; the phone otherwise mostly idle |
+
+### Frame rate in dim light, before C8
+
+2026-12-17, same build, Medium, rotation 0 (Mainsail turns the picture), AE range 7-30 (the app's
+pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
+
+| Light | Frames | Exposure (= frame time) | `IO_POOL` thread | Stream |
+|---|---|---|---|---|
+| Room light off | 142 in 12 s (about 12 fps) | 83 ms | 28% of one core | about 10 Mbit/s |
+| Room light on | 238 in 12 s (about 20 fps) | 50 ms | 36% of one core | about 14 Mbit/s |
 
 ### C2 notes
 
