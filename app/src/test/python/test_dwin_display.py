@@ -858,7 +858,7 @@ class DisplayTests(unittest.TestCase):
             def get(inner, name, default):
                 return default
 
-            def getint(inner, name, default, minval=None):
+            def getint(inner, name, default, minval=None, maxval=None):
                 return default
 
         self.display = dwin_display.load_config(Config())
@@ -933,7 +933,8 @@ class DisplayTests(unittest.TestCase):
         frames = split_frames(self.mcu.screen_bytes)
         self.assertEqual(frames[0], b'\xaa\x00')
         self.assertEqual(frames[1], bytes.fromhex('aa345aa501'))
-        self.assertEqual(frames[2][:2], b'\xaa\x01')
+        self.assertEqual(frames[2], bytes.fromhex('aa307f'))
+        self.assertEqual(frames[3][:2], b'\xaa\x01')
         self.assertEqual(frames[-1], b'\xaa\x3d')
         self.assertIn(b'Aquila', self.mcu.screen_bytes)
 
@@ -984,9 +985,10 @@ class DisplayTests(unittest.TestCase):
         self.start()
         self.set_status('print_stats', state='printing', filename='cube.gcode')
         sent = self.tick()
-        # Every whole page sets portrait again, then clears.
-        self.assertEqual(split_frames(sent)[:2],
-                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa010841')])
+        # Every whole page sets portrait and brightness again, then clears.
+        self.assertEqual(split_frames(sent)[:3],
+                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa307f'),
+                          bytes.fromhex('aa010841')])
         self.assertIn(b'Printing...', sent)
         self.assertIn(b'cube.gcode', sent)
         self.set_status('display_status', progress=0.5)
@@ -996,7 +998,7 @@ class DisplayTests(unittest.TestCase):
         self.assertNotIn(b'Printing...', sent)
         self.set_status('print_stats', state='complete')
         sent = self.tick()
-        self.assertEqual(split_frames(sent)[1], bytes.fromhex('aa010841'))
+        self.assertEqual(split_frames(sent)[2], bytes.fromhex('aa010841'))
         self.assertIn(b'Aquila', sent)
 
     def test_pause_swaps_the_button(self):
@@ -1049,8 +1051,9 @@ class DisplayTests(unittest.TestCase):
         with self.assertLogs(level=logging.WARNING):
             sent = self.tick()
         update, redraw = sent.split(bytes.fromhex('aa3d') + TAIL + TAIL, 1)
-        self.assertEqual(split_frames(redraw)[:2],
-                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa010841')])
+        self.assertEqual(split_frames(redraw)[:3],
+                         [bytes.fromhex('aa345aa501'), bytes.fromhex('aa307f'),
+                          bytes.fromhex('aa010841')])
         self.assertIn(b'Aquila', redraw)
         self.assertEqual(self.display._page, screens.MAIN)
         self.assertEqual(self.tick(), b'')
@@ -2148,8 +2151,11 @@ class KnobCase(unittest.TestCase):
             def get(inner, name, default):
                 return options.get(name, default)
 
-            def getint(inner, name, default, minval=None):
-                return options.get(name, default)
+            def getint(inner, name, default, minval=None, maxval=None):
+                value = options.get(name, default)
+                if minval is not None and value < minval or maxval is not None and value > maxval:
+                    raise ConfigError(name)
+                return value
 
         self.display = dwin_display.load_config(Config())
         self.mcu.configure()
@@ -2662,3 +2668,180 @@ class RunnerNoticeTests(KnobCase):
             self.printer.reactor.run_callbacks()
         self.tick()
         self.assertIn('Must home axis first', [s[2] for s in string_frames(self.sent_since(mark))])
+
+
+BRIGHT_FULL = bytes.fromhex('aa307f') + TAIL
+BRIGHT_OFF = bytes.fromhex('aa3000') + TAIL
+
+
+def brightness_frames(data):
+    return [f for f in split_frames(data) if f[:2] == b'\xaa\x30']
+
+
+class ScreenTimeoutTests(KnobCase):
+    """The backlight goes dark after `screen_timeout` minutes without input."""
+
+    options = dict(KNOB, screen_timeout=1)
+
+    def setUp(self):
+        super().setUp()
+        # The handshake, where the countdown starts.
+        self.t0 = self.now
+
+    def at(self, seconds):
+        """Run a tick `seconds` after the handshake, returning what it sent."""
+        self.now = self.t0 + seconds
+        self.printer.reactor.now = self.now
+        mark = len(self.mcu.screen_bytes)
+        self.callback(self.now)
+        return self.sent_since(mark)
+
+    def input_at(self, seconds, action):
+        self.now = self.t0 + seconds
+        self.printer.reactor.now = self.now
+        mark = len(self.mcu.screen_bytes)
+        action()
+        return self.sent_since(mark)
+
+    def go_dark(self):
+        self.assertEqual(self.at(61), BRIGHT_OFF)
+
+    def test_the_frame_is_the_level_as_one_byte(self):
+        scr = screen.Screen()
+        scr.brightness(127)
+        self.assertEqual(scr.take(), BRIGHT_FULL)
+
+    def test_the_first_whole_page_carries_the_default_level(self):
+        frames = split_frames(self.mcu.screen_bytes)
+        self.assertEqual(frames[1:3], [bytes.fromhex('aa345aa501'), bytes.fromhex('aa307f')])
+        self.assertEqual(len(brightness_frames(self.mcu.screen_bytes)), 1)
+
+    def test_the_config_level_is_sent(self):
+        self.options = dict(KNOB, brightness=200)
+        KnobCase.setUp(self)
+        self.assertEqual(brightness_frames(self.mcu.screen_bytes), [bytes.fromhex('aa30c8')])
+
+    def test_dark_after_a_minute_with_nothing_else_sent(self):
+        self.assertEqual(self.at(59), b'')
+        self.assertEqual(self.at(61), BRIGHT_OFF)
+        self.assertTrue(self.display._dark)
+
+    def test_the_default_is_ten_minutes(self):
+        self.options = KNOB
+        KnobCase.setUp(self)
+        self.t0 = self.now
+        self.assertEqual(self.at(599), b'')
+        self.assertEqual(self.at(601), BRIGHT_OFF)
+
+    def test_the_page_goes_on_updating_while_dark_without_resending_the_level(self):
+        self.go_dark()
+        self.set_status('extruder', temperature=61.0)
+        sent = self.at(62)
+        self.assertEqual([s[2] for s in string_frames(sent)], [' 61'])
+        self.assertEqual(brightness_frames(sent), [])
+        self.assertEqual(self.at(63), b'')
+
+    def test_a_turn_lights_the_screen_and_leaves_the_selection(self):
+        self.go_dark()
+        sent = self.input_at(100, lambda: self.spin((3,) + CLOCKWISE))
+        self.assertEqual(sent, BRIGHT_FULL)
+        self.assertEqual(self.display._ui.button, 0)
+        self.assertFalse(self.display._dark)
+
+    def test_the_next_turn_moves_the_selection(self):
+        self.go_dark()
+        self.input_at(100, lambda: self.spin((3,) + CLOCKWISE))
+        self.input_at(101, lambda: self.spin(CLOCKWISE))
+        self.assertEqual(self.display._ui.button, 1)
+
+    def test_a_click_lights_the_screen_and_beeps_but_opens_nothing(self):
+        self.go_dark()
+        sent = self.input_at(100, self.press)
+        self.assertEqual(sent, BRIGHT_FULL)
+        self.assertEqual(len(self.pins.pin.calls), 2)
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+        self.input_at(101, self.press)
+        self.assertEqual(self.display._page, 'files')
+
+    def test_input_moves_going_dark_a_minute_on(self):
+        self.input_at(50, lambda: self.spin((3,) + CLOCKWISE))
+        self.assertEqual(self.at(109), b'')
+        self.assertEqual(self.at(111), BRIGHT_OFF)
+
+    def test_input_while_lit_sends_no_level(self):
+        sent = self.input_at(10, lambda: self.spin((3,) + CLOCKWISE))
+        self.assertEqual(brightness_frames(sent), [])
+
+    def test_zero_never_goes_dark(self):
+        self.options = dict(KNOB, screen_timeout=0)
+        KnobCase.setUp(self)
+        self.t0 = self.now
+        self.assertEqual(self.at(100000), b'')
+        self.assertFalse(self.display._dark)
+
+    def test_a_print_starting_while_dark_lights_the_print_page(self):
+        self.go_dark()
+        self.set_status('print_stats', state='printing')
+        sent = self.at(70)
+        self.assertEqual(brightness_frames(sent), [bytes.fromhex('aa307f')])
+        self.assertFalse(self.display._dark)
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIn(bytes.fromhex('aa010841'), split_frames(sent))
+
+    def test_a_print_ending_while_dark_lights_the_main_page(self):
+        self.set_status('print_stats', state='printing')
+        self.at(1)
+        self.assertEqual(self.at(62), BRIGHT_OFF)
+        self.set_status('print_stats', state='complete')
+        sent = self.at(63)
+        self.assertEqual(brightness_frames(sent), [bytes.fromhex('aa307f')])
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertFalse(self.display._dark)
+
+    def test_pausing_does_not_light_the_screen(self):
+        self.set_status('print_stats', state='printing')
+        self.at(1)
+        self.assertEqual(self.at(62), BRIGHT_OFF)
+        self.set_status('print_stats', state='paused')
+        self.assertEqual(brightness_frames(self.at(63)), [])
+        self.assertTrue(self.display._dark)
+
+    def test_a_failed_flush_while_dark_resends_the_page_with_the_dark_level(self):
+        self.go_dark()
+        real_query = self.display.link.query_cmd.handler
+        calls = []
+
+        def overflow_once(params):
+            result = real_query(params)
+            calls.append(result)
+            if len(calls) == 1:
+                result['overflow'] = 1
+            return result
+
+        self.display.link.query_cmd.handler = overflow_once
+        self.set_status('extruder', temperature=61.2)
+        with self.assertLogs(level=logging.WARNING):
+            sent = self.at(62)
+        self.assertEqual(brightness_frames(sent), [bytes.fromhex('aa3000')])
+        self.assertIn(bytes.fromhex('aa010841'), split_frames(sent))
+        self.assertTrue(self.display._dark)
+
+    def test_the_screen_going_dark_and_awake_is_logged(self):
+        with self.assertLogs(level='INFO') as logs:
+            self.go_dark()
+            self.input_at(100, lambda: self.spin((3,) + CLOCKWISE))
+        self.assertEqual([r.getMessage() for r in logs.records if 'screen' in r.getMessage()],
+                         ['dwin_display: screen dark after 1 min idle',
+                          'dwin_display: screen awake'])
+
+    def test_options_out_of_range_are_config_errors(self):
+        for option, value in (('screen_timeout', -1), ('screen_timeout', 100),
+                              ('brightness', 0), ('brightness', 251)):
+            with self.subTest(option=option, value=value):
+                self.options = {option: value}
+                with self.assertRaises(ConfigError):
+                    KnobCase.setUp(self)
+

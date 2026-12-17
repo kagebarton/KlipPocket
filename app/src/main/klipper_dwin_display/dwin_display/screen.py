@@ -30,6 +30,7 @@ CMD_CLEAR = 0x01
 CMD_RECTANGLE = 0x05
 CMD_STRING = 0x11
 CMD_ICON = 0x23
+CMD_BRIGHTNESS = 0x30
 CMD_DIRECTION = 0x34
 CMD_UPDATE = 0x3D
 
@@ -63,6 +64,10 @@ class Screen:
     def set_portrait(self):
         """Portrait, 272x480, as ProUI sets it (direction 1 of 0-3)."""
         self._frame(CMD_DIRECTION, b"\x5a\xa5\x01")
+
+    def brightness(self, level):
+        """Backlight level, 0 (dark) to 255; ProUI runs 1 to 250."""
+        self._frame(CMD_BRIGHTNESS, bytes([level]))
 
     def update(self):
         self._frame(CMD_UPDATE)

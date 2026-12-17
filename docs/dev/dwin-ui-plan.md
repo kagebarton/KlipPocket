@@ -1096,6 +1096,27 @@ gives ×5 to ×50 at middle speeds, 5 to 50 degrees a detent on Hotend Temp; the
 feel (menus take no rate: one row a detent), and slow single-detent turning and a hard spin with ladder G (not
 tried separately). Ken, 2026-12-13: "if it's all the same spin feel we can just move on".
 
+### D. Screen timeout (2026-12-16, Claude Sonnet 5.5)
+
+Built as designed, one commit: `screen.brightness()`; `screen_timeout` and `brightness` options (config errors out of
+range); `_wake()` and the deadline in `__init__.py`; `addons_version` 16 to 17. Unit tests: group Screen timeout
+(18). Three existing tests moved: a whole page is now portrait, brightness, clear. Python suite: 477, OK, 8 skipped.
+
+PC run (2026-12-16, kit with `screen_timeout: 1`, `brightness` default; lines in
+`docs/dev/test-data/2026-12-16-screen-timeout.log`):
+
+- Dark after a minute idle, fully dark not dimmed (Ken). INFO lines "screen dark after 1 min idle" and "screen awake".
+- A turn lit it on the main page, selection unmoved (Ken). A click on a main-menu button while dark lit it, beeped
+  and opened nothing (Ken).
+- A print started while dark (script through `klippy.sock`): the screen lit on the print page. Cancelled while dark:
+  it lit on the main page (Ken: "went to the main screen after you canceled").
+- `brightness: 127` looks about the same as ProUI (Ken), so 127 stays the default.
+- Not run on the PC: the default 10 minutes (unit test only), and the brightness frame bytes (klippy.log does not
+  log them; the unit tests check them).
+
+Guessed: a dropped input (made for the old page) still wakes the screen and restarts the countdown, as an accepted
+one does. A wake from a failed `state.read` leaves the brightness resend to the next tick.
+
 ## Scope worksheet (Ken, 2026-12-07)
 
 The menus the first build includes were chosen in a worksheet, `https://claude.ai/artifact/PJcTp9oEAn5V5Z1heVEuTH`

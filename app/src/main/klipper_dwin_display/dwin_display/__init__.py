@@ -38,6 +38,15 @@ class DwinDisplay:
         baud = config.getint("baud", 115200, minval=9600)
         self.mcu = mcu
         self.link = Link(self.printer, mcu, baud)
+        # ProUI's LCD_BACKLIGHT_TIMEOUT_MINS (10), LCD_BRIGHTNESS_DEFAULT and
+        # its _MIN/_MAX; 0 minutes never darkens the screen.
+        self._timeout = config.getint("screen_timeout", 10, minval=0, maxval=99) * 60
+        self._brightness = config.getint("brightness", 127, minval=1, maxval=250)
+        # Dark after the monotonic time _dark_at (None: never). _level_sent is
+        # the backlight level the screen was last given.
+        self._dark = False
+        self._dark_at = None
+        self._level_sent = None
         self._greeted = False
         self._stopped = False
         # Held while anything is drawn: the knob and the timer both draw, and
@@ -121,7 +130,7 @@ class DwinDisplay:
         # failed print.
         try:
             if not self._greeted:
-                self._greet()
+                self._greet(eventtime)
             self._refresh(Screen(), eventtime)
             self._failures = 0
         except Exception:
@@ -165,15 +174,19 @@ class DwinDisplay:
             if not self._accepts_input():
                 return
             now = self.reactor.monotonic()
+            was_dark = self._dark
+            self._wake(now)
             # An exception in a reactor callback would shut klippy down.
             try:
                 if beep:
                     self._beep()
                 snap = state.read(self.printer, now)
-                # A print started or ended since the last draw: the input was
-                # meant for the old page, where a click can be G28 or a move.
-                # Dropped; the draw below resets the UI and the queued jobs.
-                if screens.base_page(snap) == self._ui.base:
+                # The input that wakes the screen does nothing else, as in
+                # ProUI. A print started or ended since the last draw: the
+                # input was meant for the old page, where a click can be G28
+                # or a move. Dropped; the draw below resets the UI and the
+                # queued jobs.
+                if not was_dark and screens.base_page(snap) == self._ui.base:
                     effect = act(snap)
                     if effect:
                         self._actions.run(effect)
@@ -195,7 +208,14 @@ class DwinDisplay:
         self._beeper.set_digital(start, 1)
         self._beeper.set_digital(self._beep_end, 0)
 
-    def _greet(self):
+    def _wake(self, now):
+        """Light the screen if dark and restart the countdown to dark."""
+        if self._dark:
+            self._dark = False
+            logging.info("dwin_display: screen awake")
+        self._dark_at = now + self._timeout if self._timeout else None
+
+    def _greet(self, eventtime):
         # The screen may still be booting: raised, so the next tick retries.
         screen = Screen()
         screen.handshake()
@@ -203,6 +223,7 @@ class DwinDisplay:
             raise self.printer.command_error("dwin_display: no handshake reply from screen")
         logging.info("dwin_display: handshake ok")
         self._greeted = True
+        self._wake(eventtime)
 
     def _refresh(self, screen, eventtime):
         """Bring the screen up to date: a whole page, or just what changed.
@@ -223,15 +244,23 @@ class DwinDisplay:
             # or ending: a G28 or a move one click away mid-print.
             self._ui.reset(base)
             self._actions.clear()
+            # A print starting or ending lights the screen.
+            self._wake(eventtime)
+        if not self._dark and self._dark_at is not None and eventtime >= self._dark_at:
+            self._dark = True
+            logging.info("dwin_display: screen dark after %d min idle", self._timeout // 60)
+        level = 0 if self._dark else self._brightness
         page = screens.page_for(self._ui)
         view = screens.view(page, snap, self._ui)
         whole = page != self._page
         if whole:
-            self._draw_whole(screen, page, view)
+            self._draw_whole(screen, page, view, level)
         else:
             screens.changes(screen, page, view, self._view)
             if screen.pending:
                 screen.update()
+            if level != self._level_sent:
+                screen.brightness(level)
         data = screen.take()
         t1 = time.monotonic()
         if data:
@@ -245,19 +274,21 @@ class DwinDisplay:
             )
             if not ok:
                 if not whole:
-                    self._draw_whole(screen, page, view)
+                    self._draw_whole(screen, page, view, level)
                     data = screen.take()
                 if not self.link.flush(TAIL + data):
                     logging.error("dwin_display: %s still incomplete after a redraw", page)
                     self._page = None
                     return
         self._page, self._view, self._snap = page, view, snap
+        self._level_sent = level
 
     @staticmethod
-    def _draw_whole(screen, page, view):
-        # Portrait goes with every whole page, not just the first: if the
-        # first one is lost, a later one still sets it.
+    def _draw_whole(screen, page, view, level):
+        # Portrait and brightness go with every whole page, not just the
+        # first: if the first one is lost, a later one still sets them.
         screen.set_portrait()
+        screen.brightness(level)
         screens.draw_page(screen, page, view)
 
 

@@ -1,0 +1,17 @@
+# 2026-12-16 Step D PC run: kit with screen_timeout: 1, Ken at the screen. Lines from klippy.log: the dwin_display ones, trimmed.
+# The print start and cancel were sent by script through klippy.sock (dwell-test.gcode, nothing moves or heats).
+# Order: idle until dark; Ken's knob turn; Ken opened the files page; idle until dark; print started; dark again; CANCEL_PRINT; then dark again and Ken's click on a main-menu button (the last two lines).
+dwin_display: handshake ok
+dwin_display: main: 682 bytes, built in 2 ms, sent in 39 ms
+dwin_display: screen dark after 1 min idle
+dwin_display: screen awake
+dwin_display: files: 821 bytes, built in 0 ms, sent in 50 ms
+dwin_display: main: 682 bytes, built in 0 ms, sent in 43 ms
+dwin_display: screen dark after 1 min idle
+dwin_display: screen awake
+dwin_display: print: 863 bytes, built in 1 ms, sent in 53 ms
+dwin_display: screen dark after 1 min idle
+dwin_display: screen awake
+dwin_display: main: 682 bytes, built in 1 ms, sent in 41 ms
+dwin_display: screen dark after 1 min idle
+dwin_display: screen awake
