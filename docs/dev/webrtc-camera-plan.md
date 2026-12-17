@@ -32,6 +32,12 @@ From Ken's answers (2026-12-08):
 - **Dashboard (4400): WebRTC, with MJPEG as the fallback.**
 - **Preview tab: stays on loopback MJPEG.** Ken rarely uses it; the dashboard is his main UI.
 
+From Ken (2026-12-17):
+
+- **The MJPEG rotation fix rides on this branch** as C7, because C2 rewrote the encode path it
+  touches. It is its own upstream commit. Whether it joins the WebRTC PR or goes as a separate PR is
+  decided at PR time; it does not depend on WebRTC.
+
 Assumptions (say so if wrong):
 
 - The existing **Enable camera server** switch stays as the master switch. The two new switches sit
@@ -219,7 +225,14 @@ is public in octo4a's history).
     implemented. Neither frontend needs it; liveness comes from ICE state, the 15 s grace and the
     30 s connect timeout.
 13. **With both protocols watched,** the JPEG encode paces WebRTC frames, because `IO_POOL` handles
-    one frame at a time. Accepted; WebRTC alone runs at the camera's rate.
+    one frame at a time. Accepted; WebRTC alone runs at the camera's rate. With a rotation set, the
+    JPEG pass is several times slower (16): C7 shortens it.
+16. **MJPEG with a rotation runs at about 4-6 fps on the Redmi** (2026-12-17, 1280×720, rotation 90;
+    §11). Each frame is encoded to JPEG, then decoded, turned and encoded again by `rotateJpeg`, all on
+    the single `IO_POOL` thread, which sat near one full core. Ken's mount needs rotation 90, so it is
+    not the rare case the code comment assumes. WebRTC is unaffected (rotation is metadata), but the
+    preview tab, the dashboard's MJPEG fallback, snapshots, timelapse and OctoEverywhere all use
+    MJPEG. Fixed in C7.
 14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
     run needs the workflow on `main`). A debug APK built on the dev machine has a different
     signature from the installed app, and uninstalling wipes the printer profile. See §10.
@@ -230,7 +243,8 @@ is public in octo4a's history).
 
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), the generated Moonraker entry, WebRTC in the dashboard camera tab,
-strings in every locale, and docs in every language.
+strings in every locale, docs in every language, and turning the JPEG frame without a second encode
+(C7).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
 (the reply's `iceServers` is empty; WebRTC is LAN-only, and remote viewers use OctoEverywhere or Obico
@@ -714,7 +728,43 @@ update them.
 
 Done: the Markdown links resolve (relative paths exist); every language has the same sections.
 
-Review: Self-Review covers it.
+Review: Self-Review covers it. Stop: no, go on to C7.
+
+### C7. `fix(camera): rotate the frame before the JPEG encode`
+
+Why: §6 item 16. One encode per frame instead of encode, decode, turn and encode again.
+
+Files: `service/CameraService.kt`; `utils/CameraRules.kt` (new `Nv21.rotate`); `CameraRulesTest`.
+
+Steps:
+
+1. In `CameraRules.kt`, add `object Nv21` with
+   `fun rotate(src: ByteArray, width: Int, height: Int, degrees: Int, dst: ByteArray)`. It reads the
+   first `width * height * 3 / 2` bytes of `src` as NV21: a Y plane, then V/U pairs at half
+   resolution. It writes the frame turned clockwise into `dst`, which is `width * height * 3 / 2` bytes;
+   for 90 and 270 the output is `height` wide. The V/U pairs move together. Clockwise matches
+   `Matrix.postRotate(degrees)`, which `rotateJpeg` uses today, so the picture keeps its orientation.
+   `src` can be longer than the frame: `nv21Of` copies the U plane after the V plane, and those bytes
+   are ignored.
+2. In the JPEG branch of the `IO_POOL` task: at rotation 0, nothing changes. Otherwise, take `dst`
+   from a second `FrameBufferPool(max = 1)` field (`rotatePool`). The frame pool drops arrays of any
+   other size on `take`, so sharing it would throw away its arrays on every frame. Rotate, give the
+   source array back to `framePool`, and build the `YuvImage` from `dst` with the swapped size for 90
+   and 270. Give `dst` back to `rotatePool` after `compressToJpeg`.
+3. Delete `rotateJpeg`, its comment at the call site, and the `Bitmap`, `BitmapFactory` and `Matrix`
+   imports, which only it uses (checked on c2aed47).
+4. The WebRTC branch is untouched: it keeps the unturned frame and sends the rotation as metadata.
+
+Tests (`Nv21.rotate`, on small frames such as 4×2 and 2×4 with every byte distinct):
+
+- 90, 180 and 270 against hand-written expected arrays, Y and V/U both;
+- 90 then 270 returns the original; 180 twice returns the original;
+- a `src` longer than the frame gives the same output as an exact one;
+- V/U pairs stay together (V never lands in a U slot).
+
+Done: tests and build.
+
+Review: Self-Review covers it (one function and its call site; G15 is the check on the phone).
 
 Stop: build the arm64 debug APK at the final HEAD and give its path. Record in §11, on aquila:
 final hashes, sizes, test counts, and "GATE pending". Then give the GATE handoff (§10) to Ken. The
@@ -756,6 +806,7 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G12 | Printer timing under load (added: aquila plan Risk 1) | A soak pass of `gxp_cold_x9.gcode` (or a real print) with Mainsail on WebRTC throughout: no "Timer too close" or "Lost communication", `srtt` in the 2026-12-06 band (7-13 ms), retransmits comparable; note `:camera` CPU from `top` |
 | G13 | Boot | Reboot with autostart: the entry has the LAN IP (not `127.0.0.1`) and Mainsail shows the camera |
 | G14 | Medium (1280×720) | WebRTC and MJPEG pictures upright, not skewed, correct colors |
+| G15 | MJPEG with rotation (C7): Medium, rotation 90, WebRTC off or no WebRTC viewer | From a laptop, `timeout 10 curl -s -o s.bin http://<ip>:8889/stream; grep -ac "Content-Type: image/jpeg" s.bin` gives clearly more than the 59 frames in §11; the picture faces the same way as before C7, is not mirrored, and has correct colors; repeat at rotation 180 and 270; `/snapshot` faces the same way; note the `IO_POOL` thread's CPU in `top -H` |
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
@@ -790,6 +841,18 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 | C4 | | | |
 | C5 | | | |
 | C6 | | | |
+| C7 | | | |
+
+### MJPEG with rotation, before C7
+
+2026-12-17, installed app 0.0.12 (`aquila` build; its camera code is `main`'s), Medium (1280×720),
+rotation 90, one viewer on the LAN.
+
+| Item | Value |
+|---|---|
+| Frames in a 10 s `curl` of `/stream` | 59 (about 6 fps; Ken sees about 4 with his viewers open) |
+| Frame size | about 115 KB |
+| `IO_POOL` thread (`pool-2-thread-1`, `:camera`) | 79% of one core in `top -H`; the phone otherwise mostly idle |
 
 ### C2 notes
 
