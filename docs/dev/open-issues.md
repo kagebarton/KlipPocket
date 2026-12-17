@@ -42,3 +42,24 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **If it matters later:** stamp each job with the base page when it is queued. In `_run_one`, take
   `gcode.get_mutex()`, drop the job if `screens.base_page` of a fresh read differs, else run it with
   `run_script_from_command` (what `run_script` does inside that mutex).
+
+## Printer: the X scale fix (rotation_distance 40.34) is not yet proven
+
+- **Where:** `firmware/printer-configs/voxelab-aquila-kalico.cfg`, `[stepper_x]` `rotation_distance`, and the
+  `[dockable_probe]` X positions scaled with it (`cfd27e6`). Findings in `dwin-ui-plan.md`, "E. Screw positions and the X scale".
+- **What:** at 40, X seemed to run 0.86% long: the plate edges read X2.5 and X235.5 against 235 mm by tape, while Y
+  read exact. A GT2 belt on a 20-tooth pulley moves exactly 40 mm a turn, and belt tension cannot change that
+  (tightening the belt changed nothing). The hardware causes come in large fixed steps: one pulley tooth is 5%, a
+  microstep or motor mismatch is 2x. So the error is either a wrong steps/mm or a wrong measurement. Marlin's
+  header has said 80 steps/mm in every commit, so Marlin probably ran the same. Edge readings by eye with the nozzle
+  2 mm up can be off by about 1 mm a side from viewing angle, which covers the whole error. Against that, the screw
+  centres are 171 mm apart in X on the new scale, matching 170.5 in Y; the old scale gives 169.5. That holds only
+  if the screw pattern is square, and those readings were also by eye. Second opinion, 2026-12-16.
+- **Why not fixed:** 40.34 is safe for the hardware: it only shortens physical travel, and the probe pick-up point
+  was checked on the printer. If the measurement was wrong, though, every print comes out about 0.86% narrow in X
+  (0.17 mm on a 20 mm cube).
+- **Settle it with:** print a square frame or cross about 100 mm a side and compare X with Y by caliper (comparing
+  the two cancels plastic shrinkage). Or tape a steel rule along X, put the nozzle on a mark at Z0.2, command
+  `G1 X+200`, and read the rule from straight above, at 40 and at 40.34. Side checks if X is really off: `M503` on
+  Marlin (`M92 X` near 79.3 means a calibration the config lacks); one hand turn of the pulley moves 40 mm, and it
+  has 20 teeth; `DUMP_TMC STEPPER=stepper_x` shows `mres=4` (16 microsteps).
