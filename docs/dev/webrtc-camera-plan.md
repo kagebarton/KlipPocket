@@ -41,12 +41,25 @@ From Ken (2026-12-17):
   (C8, §8.9). Not a new default: upstream users keep today's behaviour unless they choose 24. 24 is
   enough for watching motion and fits five 1/120 s anti-flicker steps.
 
+From Ken (2026-12-17, after an efficiency review of C2 and octo4a's camera history). The goal of
+WebRTC is to take work off the CPU so High (1920×1080) at full frame rate is usable:
+
+- **C7 is a native one-pass converter**, not a Kotlin rotate after the copy. It turns the frame while
+  copying it out of the camera's buffers, as octo4a `38e4401` does (which replaced exactly such a
+  Kotlin pass). It also honours row and pixel strides (§7, pre-existing issues).
+- **Three more commits** (§6 items 18-20): C9 keeps the WebRTC stream's resolution, C10 reuses the
+  MJPEG output buffer, C11 hands WebRTC a frame libwebrtc encodes without converting.
+- **Feeding the encoder from a GPU surface** (zero CPU copies) gets its own spec. Whether it is
+  built is decided from G18's numbers, after C11.
+
 Assumptions (say so if wrong):
 
 - The existing **Enable camera server** switch stays as the master switch. The two new switches sit
   under it. The camera runs when the master is on and at least one stream is on.
 - The dashboard's settings card gets the same two switches, since it mirrors the app's camera
   settings and is Ken's main UI (§8.8).
+- **WebRTC bitrate ceiling 8 Mbit/s** (C9), below the 10-14 Mbit/s MJPEG measured at 720p (§11).
+  The browser's bandwidth estimate still governs under it.
 
 ## 2. State
 
@@ -229,7 +242,8 @@ is public in octo4a's history).
     30 s connect timeout.
 13. **With both protocols watched,** the JPEG encode paces WebRTC frames, because `IO_POOL` handles
     one frame at a time. Accepted; WebRTC alone runs at the camera's rate. With a rotation set, the
-    JPEG pass is several times slower (16): C7 shortens it.
+    JPEG pass is several times slower (16): C7 shortens it. The GPU-surface feed (§1) would take
+    WebRTC off `IO_POOL` entirely.
 16. **MJPEG with a rotation runs at about 4-6 fps on the Redmi** (2026-12-17, 1280×720, rotation 90;
     §11). Each frame is encoded to JPEG, then decoded, turned and encoded again by `rotateJpeg`, all on
     the single `IO_POOL` thread, which sat near one full core. Ken's mount needs rotation 90, so it is
@@ -241,6 +255,22 @@ is public in octo4a's history).
     frames in dim light. Ken's printer at rotation 0: 12 fps with the room light off, 20 fps with it
     on (exposure 83 ms and 50 ms; §11). Neither CPU nor Wi-Fi was the limit. The camera also offers
     fixed 15, 20, 24 and 30. C8 adds a setting for fixed 24.
+18. **libwebrtc lowers the resolution on its own.** This AAR's `HardwareVideoEncoder` reports H.264
+    quality-scaler thresholds (QP 24/37) whenever automatic resize is on, which it is for a camera
+    source. With the default degradation preference (keep frame rate) and libwebrtc's default
+    bitrate ceiling, a noisy or detailed 1080p picture is scaled down. octo4a `0f05604` saw VP8 settle
+    at 768×576 from 1024×768. Fixed in C9 (keep resolution, higher ceiling); the AAR has
+    `RtpParameters.degradationPreference` and `Encoding.maxBitrateBps`.
+19. **Every WebRTC frame is converted and allocated once per viewer.** `NV21Buffer.toI420()`
+    allocates a new direct buffer (`JavaI420Buffer.allocate`) and converts into it; the encoder then
+    copies that into the codec's input (`YuvFormat.fillBuffer`). Per frame and per viewer: one
+    allocation and two full-frame passes, on top of `nv21Of`'s copy. octo4a `b31443d` measured
+    per-frame allocations of this size at about 0.3 cores. `JavaI420Buffer.toI420()` only retains
+    itself, so a pooled, wrapped I420 frame skips the allocation and the conversion. Fixed in C11.
+20. **The JPEG output stream is new each frame.** `ByteArrayOutputStream` starts at 32 bytes and
+    doubles up to the frame's size, then `toByteArray` copies it again. octo4a `72627cd` keeps one.
+    Here the bytes are still being written to viewers while the next frame encodes, so C10 pools
+    two and gives them back through `deliverFrame`'s release callback, which is `{}` today.
 14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
     run needs the workflow on `main`). A debug APK built on the dev machine has a different
     signature from the installed app, and uninstalling wipes the printer profile. See §10.
@@ -252,18 +282,22 @@ is public in octo4a's history).
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), the generated Moonraker entry, WebRTC in the dashboard camera tab,
 strings in every locale, docs in every language, turning the JPEG frame without a second encode
-(C7), and the frame-rate setting (C8).
+(C7), the frame-rate setting (C8), and the CPU work per frame (C9-C11, §6 items 18-20).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
 (the reply's `iceServers` is empty; WebRTC is LAN-only, and remote viewers use OctoEverywhere or Obico
 with MJPEG and snapshots). The keepalive data channel. Audio. Upgrading the library. Proxying camera
-paths through WebService. Registration through Moonraker's database.
+paths through WebService. Registration through Moonraker's database. Feeding the encoder from a
+GPU surface (its own spec, §1).
 
-**Pre-existing issues seen, not fixed here** (candidates for `docs/dev/open-issues.md`):
+**Pre-existing issues seen:**
 
 - The NV21 copy assumes interleaved chroma (pixel stride 2) and a row stride equal to the width.
-  Both MJPEG and WebRTC inherit it. It holds on the Redmi Note 4 at 640×480; the GATE watches 720p
-  for skew or wrong colors.
+  Both MJPEG and WebRTC inherit it. It holds on the Redmi Note 4 at 640×480. Fixed by C7's
+  converter, which reads the strides; the GATE watches 720p and 1080p for skew or wrong colors.
+
+Not fixed here (candidate for `docs/dev/open-issues.md`):
+
 - `ServerThread.run` rethrows any exception, which kills `:camera` (e.g. port 8889 already in use).
 
 ## 8. Design
@@ -368,6 +402,9 @@ on `peerEvents`), `frameLock`, and both encoder/decoder factory choices.
   function used by both paths.
 - WebRTC rotation travels as frame metadata; the browser turns the picture. Zoom and resolution
   apply already, since both paths share the Camera2 frames.
+- This is C2's shape. C7 replaces the plane copy with the native converter (MJPEG frames come out
+  turned), C10 pools the JPEG output, and C11 changes the WebRTC frame from an NV21 array to a pooled
+  I420 buffer.
 
 ### 8.6 Switches
 
@@ -774,41 +811,59 @@ Done: the Markdown links resolve (relative paths exist); every language has the 
 
 Review: Self-Review covers it. Stop: no, go on to C7.
 
-### C7. `fix(camera): rotate the frame before the JPEG encode`
+### C7. `fix(camera): rotate the frame while copying it out of the camera`
 
-Why: §6 item 16. One encode per frame instead of encode, decode, turn and encode again.
+Why: §6 item 16, and the stride assumption in §7. One pass from the camera's buffers to an upright
+NV21 frame, instead of a copy, an encode, a decode, a turn and a second encode. octo4a `38e4401`
+did the same and removed a Kotlin rotate pass, so this plan doesn't add one.
 
-Files: `service/CameraService.kt`; `utils/CameraRules.kt` (new `Nv21.rotate`); `CameraRulesTest`.
+Files: `app/CMakeLists.txt`; new `app/src/main/jni/camera_frame.c`, `camera_frame.h`,
+`camera_frame_jni.c`; new `utils/CameraFrameNative.kt`; `service/CameraService.kt`; new
+`app/src/test/native/camera_frame_test.c` and `app/src/test/python/test_camera_frame.py`.
+
+Source: the converter loop is Ken's code in octo4a `38e4401` (`walkRow`, `yuv420toNv21` in
+`app/app/src/main/cpp/yuv2rgb.cpp`; `git blame` there shows those lines as kagebarton, so §5 doesn't
+apply to them). Port only those lines, without the crop (KlipPocket picks the camera size, so the
+frame is never cropped). Write the JNI wrapper new; don't copy the rest of that file.
 
 Steps:
 
-1. In `CameraRules.kt`, add `object Nv21` with
-   `fun rotate(src: ByteArray, width: Int, height: Int, degrees: Int, dst: ByteArray)`. It reads the
-   first `width * height * 3 / 2` bytes of `src` as NV21: a Y plane, then V/U pairs at half
-   resolution. It writes the frame turned clockwise into `dst`, which is `width * height * 3 / 2` bytes;
-   for 90 and 270 the output is `height` wide. The V/U pairs move together. Clockwise matches
-   `Matrix.postRotate(degrees)`, which `rotateJpeg` uses today, so the picture keeps its orientation.
-   `src` can be longer than the frame: `nv21Of` copies the U plane after the V plane, and those bytes
-   are ignored.
-2. In the JPEG branch of the `IO_POOL` task: at rotation 0, nothing changes. Otherwise, take `dst`
-   from a second `FrameBufferPool(max = 1)` field (`rotatePool`). The frame pool drops arrays of any
-   other size on `take`, so sharing it would throw away its arrays on every frame. Rotate, give the
-   source array back to `framePool`, and build the `YuvImage` from `dst` with the swapped size for 90
-   and 270. Give `dst` back to `rotatePool` after `compressToJpeg`.
-3. Delete `rotateJpeg`, its comment at the call site, and the `Bitmap`, `BitmapFactory` and `Matrix`
-   imports, which only it uses (checked on c2aed47).
-4. The WebRTC branch is untouched: it keeps the unturned frame and sends the rotation as metadata.
+1. `camera_frame.c` (plain C, no JNI, so a host compiler builds it):
+   `void camera_frame_to_nv21(const uint8_t *y, const uint8_t *u, const uint8_t *v, int y_row_stride,
+   int uv_row_stride, int uv_pixel_stride, int width, int height, int rotation, uint8_t *out)`.
+   Writes the frame turned clockwise by `rotation` (0, 90, 180, 270) as tight NV21: `out` is
+   `width * height * 3 / 2` bytes, `height` wide for 90 and 270. Clockwise matches
+   `Matrix.postRotate`, which `rotateJpeg` uses today. Unturned Y rows are copied whole; when the
+   chroma is already NV21 (`uv_pixel_stride == 2` and `u == v + 1`), unturned chroma rows are too.
+   Width and height must be even.
+2. `camera_frame_jni.c`: `CameraFrameNative.toNv21(y, u, v: ByteBuffer, yRowStride, uvRowStride,
+   uvPixelStride, width, height, rotation: Int, out: ByteArray): Boolean`. Returns false, writing
+   nothing, when a buffer isn't direct, `out` is shorter than the frame, `rotation` is not one of the
+   four, or width or height is odd. Writes into `out` with `GetPrimitiveArrayCritical`.
+3. `CMakeLists.txt`: `add_library(camera_frame SHARED ...)`, like `beeper`. `CameraFrameNative`
+   loads it in its `init`, as `SerialNative` does.
+4. `CameraService`: `nv21Of(img, rotation)` takes `framePool.take(w * h * 3 / 2)`, calls the
+   converter with the plane strides from `img.planes`, and returns the array. On false, give the
+   array back, log once per camera open (`Log.w`), and drop the frame. The JPEG branch passes
+   `Prefs.cameraRotation` and builds the `YuvImage` with the swapped size for 90 and 270. The
+   WebRTC branch passes 0 and keeps sending the rotation as metadata (until C11).
+5. Delete `rotateJpeg`, its comment at the call site, the `Bitmap`, `BitmapFactory` and `Matrix`
+   imports (only it uses them, checked on c2aed47), and `nv21Of`'s rewind comment if the rewinds go
+   (the converter reads by address, not by buffer position).
 
-Tests (`Nv21.rotate`, on small frames such as 4×2 and 2×4 with every byte distinct):
+Tests: `camera_frame_test.c` calls `camera_frame_to_nv21` directly; `test_camera_frame.py` builds it
+with the host `cc -fsanitize=address,undefined` into a temp directory and runs it. It skips when no
+`cc` is found. On frames such as 4×2 and 2×4 with every byte distinct:
 
-- 90, 180 and 270 against hand-written expected arrays, Y and V/U both;
-- 90 then 270 returns the original; 180 twice returns the original;
-- a `src` longer than the frame gives the same output as an exact one;
+- 0, 90, 180 and 270 against hand-written expected arrays, Y and V/U both;
+- the same with padded rows (row stride larger than the width) and with planar chroma (pixel
+  stride 1, separate U and V buffers): same output as the tight NV21 input;
+- 90 then 270 gives back the original; 180 twice too;
 - V/U pairs stay together (V never lands in a U slot).
 
-Done: tests and build.
+Done: Kotlin and Python tests, build.
 
-Review: with C8. Stop: no, go on to C8.
+Review: with C11. Stop: no, go on to C8.
 
 ### C8. `feat(camera): add a fixed 24 fps frame-rate setting`
 
@@ -834,15 +889,103 @@ Tests:
 
 Done: Kotlin and Python tests, build.
 
-Review due (C7..C8: the capture request and frame path, and a setting across the app and the
-dashboard):
+Review: with C11. Stop: no, go on to C9.
+
+### C9. `fix(camera): keep the WebRTC stream at the camera's resolution`
+
+Why: §6 item 18.
+
+Files: `service/WebRTCManager.kt`.
+
+Steps:
+
+1. A private `keepResolution(pc: PeerConnection)`: for each of `pc.senders`, read `parameters`, set
+   `degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION` and every
+   encoding's `maxBitrateBps = MAX_BITRATE_BPS`, and write it back with `setParameters`. If that
+   returns false, or `encodings` is empty, `Log.w` once for that peer.
+2. Call it in both flows from the `setLocalDescription` success callback, where the encodings exist.
+   It runs on `peerEvents`, like every other peer call.
+3. `MAX_BITRATE_BPS = 8_000_000`, with a one-line comment: the ceiling, not a target; the browser's
+   bandwidth estimate still governs under it (§1).
+
+Tests: none in the JVM (libwebrtc doesn't load there). Covered by review and G17.
+
+Done: build.
+
+Review: with C11. Stop: no, go on to C10.
+
+### C10. `fix(camera): reuse the MJPEG output buffer across frames`
+
+Why: §6 item 20.
+
+Files: `utils/CameraRules.kt`; `service/CameraService.kt`; `CameraRulesTest`.
+
+Steps:
+
+1. `CameraRules.kt`: `class JpegOutput(initial: Int) : ByteArrayOutputStream(initial)` with
+   `val bytes: ByteArray get() = buf` (the backing array; the frame is its first `size()` bytes), and
+   `class JpegOutputPool(max: Int = 2)`: `take()` returns a pooled one after `reset()`, else a new
+   `JpegOutput(256 * 1024)`; `give` keeps at most `max`. Thread-safe like `FrameBufferPool`.
+2. The JPEG branch compresses into `jpegPool.take()` and calls
+   `deliverFrame(out.bytes, out.size()) { jpegPool.give(out) }`. No `toByteArray`.
+3. `deliverFrame`: a viewer whose `handler.post` returns false (its thread has quit) counts as done,
+   so the release callback still runs once every viewer is through.
+
+Tests (`JpegOutputPool`): a given output comes back from `take` with size 0; at most `max` are kept;
+`bytes` holds what was written, with `size()` its length.
+
+Done: tests and build.
+
+Review: with C11. Stop: no, go on to C11.
+
+### C11. `fix(camera): hand WebRTC frames it can encode without converting`
+
+Why: §6 item 19. A pooled I420 frame that libwebrtc uses as is: no allocation and no conversion per
+viewer, one copy into each viewer's encoder.
+
+Files: `app/src/main/jni/camera_frame.c`, `camera_frame.h`, `camera_frame_jni.c`;
+`utils/CameraFrameNative.kt`; `utils/CameraRules.kt`; `service/CameraService.kt`;
+`service/WebRTCManager.kt`; `camera_frame_test.c`; `CameraRulesTest`.
+
+Steps:
+
+1. Converter: `camera_frame_to_i420(...)`, same inputs as `camera_frame_to_nv21` without rotation
+   (WebRTC keeps rotation as metadata). Writes tight I420: Y (stride `width`), then U, then V
+   (stride `width / 2`). One chroma loop serves both outputs: it takes a U and a V destination and
+   an output step (NV21: V at `base`, U at `base + 1`, step 2; I420: two planes, step 1). No second
+   copy of the row walk.
+2. JNI: `CameraFrameNative.toI420(y, u, v: ByteBuffer, yRowStride, uvRowStride, uvPixelStride,
+   width, height, out: ByteBuffer): Boolean`; false when `out` isn't direct or is too small, as in C7.
+3. `FrameBufferPool` becomes `FrameBufferPool<T>(max, allocate: (Int) -> T, sizeOf: (T) -> Int)`,
+   same rule (exact size or allocate; keep at most `max`). `framePool` is the `ByteArray` one;
+   `i420Pool` uses `ByteBuffer::allocateDirect` and `capacity()`.
+4. `WebRTCManager.pushFrame(frame: ByteBuffer, width, height, rotation, release)`: slices the three
+   planes (`duplicate`, position and limit, `slice`) and wraps them with `JavaI420Buffer.wrap`,
+   passing `release`. Pushes as today, `buffer.release()` in the `finally`. `NV21Buffer` is no longer
+   used; org.webrtc types stay inside the manager.
+5. `CameraService`'s WebRTC branch: take a buffer from `i420Pool`, convert, push with
+   `{ i420Pool.give(frame) }`. On false: give it back and drop the frame, as in C7. The JPEG branch is
+   unchanged.
+
+Tests:
+
+- `camera_frame_test.c`: I420 output against expected arrays on tight NV21, padded and planar
+  inputs; I420 and NV21 of the same frame hold the same Y, U and V values.
+- `FrameBufferPool<ByteBuffer>`: a buffer of the same capacity is reused, another capacity is
+  dropped; the `ByteArray` tests still pass.
+
+Done: Kotlin and Python tests, build.
+
+Review due (C7..C11: new native code, the frame path, libwebrtc's late release, and a setting across
+the app and the dashboard):
 
 ```
-/code-review medium <C7>^..<C8> on feat/webrtc-camera
-Files: utils/CameraRules.kt, service/CameraService.kt, utils/Prefs.kt, utils/SettingsRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js
-Correctness: Nv21.rotate turns clockwise like Matrix.postRotate, V/U pairs kept, swapped size for 90/270; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
-Simplicity: rotateJpeg and its imports gone; the setting copies the resolution setting's path, no new mechanism
-Robustness: rotatePool vs framePool sizes; a fixed rate the camera lacks falls back to Auto; applySetting rejects values outside the options
+/code-review high <C7>^..<C11> on feat/webrtc-camera
+Files: app/src/main/jni/camera_frame.c, camera_frame_jni.c, app/CMakeLists.txt, utils/CameraFrameNative.kt, utils/CameraRules.kt, service/CameraService.kt, service/WebRTCManager.kt, utils/Prefs.kt, utils/SettingsRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js, app/src/test/native/camera_frame_test.c, app/src/test/python/test_camera_frame.py
+Spec: docs/dev/webrtc-camera-plan.md on aquila, §6 items 16-20, §8.9, C7-C11
+Correctness: the converter turns clockwise like Matrix.postRotate, honours row and pixel strides, keeps V/U pairs, swaps the size for 90/270, and writes no byte past the frame; I420 plane offsets and strides match JavaI420Buffer.wrap; MAINTAIN_RESOLUTION and the bitrate land on the sender in both flows; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
+Simplicity: rotateJpeg and its imports gone; one row walk and one chroma loop for both outputs; one generic FrameBufferPool; the setting copies the resolution setting's path, no new mechanism
+Robustness: every pooled array, direct buffer and JPEG output given back at most once, including when libwebrtc releases late or a viewer's thread has quit; the JNI checks (direct buffers, sizes, rotation, even sizes) before writing; a converter failure drops the frame without killing :camera; a fixed rate the camera lacks falls back to Auto; applySetting rejects values outside the options
 Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
 ```
 
@@ -885,9 +1028,12 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G11 | Recovery | Laptop Wi-Fi off for 10 s: stream comes back by itself. Closing the tab: "Closing WebRTC peer" in logcat within 30 s. Four viewers: oldest evicted, no crash |
 | G12 | Printer timing under load (added: aquila plan Risk 1) | A soak pass of `gxp_cold_x9.gcode` (or a real print) with Mainsail on WebRTC throughout: no "Timer too close" or "Lost communication", `srtt` in the 2026-12-06 band (7-13 ms), retransmits comparable; note `:camera` CPU from `top` |
 | G13 | Boot | Reboot with autostart: the entry has the LAN IP (not `127.0.0.1`) and Mainsail shows the camera |
-| G14 | Medium (1280×720) | WebRTC and MJPEG pictures upright, not skewed, correct colors |
+| G14 | Medium (1280×720), then High (1920×1080) | WebRTC and MJPEG pictures upright, not skewed, correct colors, at rotation 0 and 90 |
 | G15 | MJPEG with rotation (C7): Medium, rotation 90, WebRTC off or no WebRTC viewer | From a laptop, `timeout 10 curl -s -o s.bin http://<ip>:8889/stream; grep -ac "Content-Type: image/jpeg" s.bin` gives clearly more than the 59 frames in §11; the picture faces the same way as before C7, is not mirrored, and has correct colors; repeat at rotation 180 and 270; `/snapshot` faces the same way; note the `IO_POOL` thread's CPU in `top -H` |
 | G16 | Frame rate (C8): Medium, rotation 0, room light on | Setting present in the app and the dashboard, default Auto; Auto gives about 20 fps as in §11; Fixed 24 gives about 24 fps (same `curl` count over 10 s) and `adb shell dumpsys media.camera` shows `aeTargetFpsRange [24 24]`; with the room light off, Fixed 24 holds about 24 fps; note the picture's grain; the choice survives an app restart |
+| G17 | Resolution held (C9): High, rotation 0, WebRTC only, Mainsail in Chrome | In `chrome://webrtc-internals`, the inbound video's frame width and height stay 1920×1080 for 2 minutes, with the room light on and off; note the bitrate. Repeat in Firefox (`about:webrtc`) |
+| G18 | CPU at High (C11): rotation 90, WebRTC only, no MJPEG client | `top -H` on `:camera` with one viewer, then two: note each busy thread's CPU and the fps the browser shows. These numbers decide whether the GPU-surface feed is built (§1) |
+| G19 | Rotation stays metadata | In the G17 session's SDP (offer and answer, both browsers), `urn:3gpp:video-orientation` is listed; the inbound frame is landscape at rotation 90 while the picture shows upright. If it is missing, note the browser: libwebrtc then turns frames on the CPU |
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
@@ -948,6 +1094,9 @@ branch before C6 starts. C6 follows once Ken says the smoke test is done.
 | C6 | | | |
 | C7 | | | |
 | C8 | | | |
+| C9 | | | |
+| C10 | | | |
+| C11 | | | |
 
 ### MJPEG with rotation, before C7
 
@@ -987,7 +1136,7 @@ pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
 
 | # | Result | Notes |
 |---|---|---|
-| G1-G14 | | |
+| G1-G19 | | |
 
 ## 12. Risks
 
