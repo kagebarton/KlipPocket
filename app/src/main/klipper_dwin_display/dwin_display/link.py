@@ -12,6 +12,9 @@ CHUNK = 48
 WRITE_TIMEOUT = 1.0
 REPLY_TIMEOUT = 1.0
 POLL = 0.005
+# Sent only when no timed message is due, as Klipper's own displays do, so a
+# screen burst never holds back a beep-off, a step or a homing timeout.
+BACKGROUND_PRIORITY_CLOCK = 0x7fffffff00000000
 
 
 class Link:
@@ -57,7 +60,8 @@ class Link:
             self._rx_chunks.append(bytes(params["data"]))
 
     def _query(self):
-        state = self.query_cmd.send([self.oid])
+        state = self.query_cmd.send([self.oid],
+                                    reqclock=BACKGROUND_PRIORITY_CLOCK)
         self.free = state["free"]
         if state["overflow"]:
             self._overflowed = True
@@ -86,7 +90,8 @@ class Link:
         for i in range(0, len(data), CHUNK):
             piece = data[i:i + CHUNK]
             self._reserve(len(piece))
-            self.write_cmd.send([self.oid, piece])
+            self.write_cmd.send([self.oid, piece],
+                                reqclock=BACKGROUND_PRIORITY_CLOCK)
             self.free -= len(piece)
         self._query()
         if self._overflowed:

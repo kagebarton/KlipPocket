@@ -1409,3 +1409,17 @@ Worksheet: Print, the file list and the Tune button set to `printer` (GATE run);
 `doing`, back to `printer` at the re-gate.
 
 Guessed: none in code; the reading above rests on the dump alone (no reproduction).
+
+### F. Screen writes at background priority (2026-12-17, Claude Sonnet 5.5)
+
+`link.py`: `dwin_write` and `dwin_query` are sent with `reqclock=BACKGROUND_PRIORITY_CLOCK` (`0x7fffffff00000000`,
+defined in the module). Nothing else changed: credit, chunking, order on the one command queue, `BEEP_TIME`,
+`BEEP_LEAD`. `addons_version` 20. The fake MCU's `FakeCommand.send` records each send's `reqclock`; the new
+`LinkTests` test checks that a flush's 5 writes and all its queries (refill and closing) carry the background value.
+
+Tests: `test_dwin_display` 317 OK; full Python suite 535 run, OK, 8 skipped. Not run on the phone: the re-gate
+(Steps, F) is Ken's, with the CI APK build of this commit.
+
+Guessed: both `send` calls take `reqclock` as a keyword on the hosts' `CommandWrapper` and `CommandQueryWrapper`
+(checked in the bundled `mcu.py`; Kalico's is the same per the spec, not read here). The query's `retry` is left at
+its default.

@@ -239,8 +239,10 @@ def icons(data):
 class FakeCommand:
     def __init__(self, handler):
         self.handler = handler
+        self.reqclocks = []
 
-    def send(self, params):
+    def send(self, params, reqclock=0):
+        self.reqclocks.append(reqclock)
         return self.handler(params)
 
 
@@ -401,6 +403,17 @@ class LinkTests(unittest.TestCase):
         printer, mcu, lnk = make_link(baud=57600)
         self.assertEqual(mcu.config_cmds, ['config_dwin oid=0 baud=57600'])
         self.assertIn('dwin_received', mcu.responses)
+
+    def test_writes_and_query_go_at_background_priority(self):
+        _, mcu, lnk = make_link()
+        self.assertTrue(lnk.flush(bytes(200)))
+        # The refill and closing queries and all 5 writes: none may jump a
+        # timed message.
+        self.assertEqual(len(lnk.write_cmd.reqclocks), 5)
+        self.assertEqual(len(lnk.query_cmd.reqclocks), mcu.queries)
+        self.assertEqual(
+            set(lnk.write_cmd.reqclocks + lnk.query_cmd.reqclocks),
+            {link.BACKGROUND_PRIORITY_CLOCK})
 
     def test_small_frames_share_one_write(self):
         _, mcu, lnk = make_link()
