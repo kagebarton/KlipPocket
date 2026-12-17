@@ -1308,3 +1308,25 @@ unknown after `G28`, so the move always rises to Z5 (which may be a drop from th
 the bed centre); the commanded Z is compared with 5 as it is, without the babystep offset; the saved profile's name is
 `default` as Ken wrote it, and a printer without one gets the status-line error on leaving; a print starting while the
 menu is open forgets the note and loads nothing, since the print's own start does the mesh.
+
+### E4. Gate E wizard run on the printer (2026-12-17, Claude Sonnet 5.5)
+
+Printer run by Ken; APK from CI run 50097870605 (`da8b2d1`, addons_version 19) installed over the old one by `adb install -r`
+(same signing key, data kept).
+
+- **The phone's `printer.cfg` was behind the repo.** It lacked `[screws_tilt_adjust]`, the X scale 40.34, the probe X offset
+  6.5, the dock positions and the speeds and heater values. Uploaded the repo file through Moonraker, keeping the phone's
+  `[dwin_display]` and `[virtual_sdcard]`; Klipper restarted `ready`. The old file is in `.local/phone-printer.cfg`.
+- **The knob was dead** because the phone's `[dwin_display]` was empty (the app does not add the knob pins). Added
+  `encoder_pins`, `click_pin`, `encoder_steps_per_detent` and `beeper_pin` as in "Knob and beeper"; knob and click then worked.
+  `firmware/printer-configs/voxelab-aquila-kalico.cfg` has no `[dwin_display]` section, so a fresh phone needs the same by hand.
+- **Result (Ken):** the wizard works as it should.
+- **Front-left retries.** Four runs in `klippy.log`: front-left, the first point probed, had its two samples 0.015, 0.015,
+  0.0125 and 0.0125 mm apart against `samples_tolerance` 0.0125, so runs 1 and 2 retried once; the other three corners
+  agreed to within 0.005 and never retried. The retried pair agreed within 0.0025, and the tilt readings are the same
+  either way. Ken: leave it. Cause not found.
+- Not reported by Ken: the paper-test move with the Klack attached (`DETACH_PROBE`), the mesh reload message on leaving the
+  menu (a saved `default` mesh does not exist on the phone, so an error there is expected), and whether all four
+  read OK by round two.
+
+Guessed: nothing new in the code; the knob pins are the plan's own values.
