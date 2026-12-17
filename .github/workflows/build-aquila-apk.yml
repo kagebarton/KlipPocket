@@ -4,7 +4,7 @@ name: Build Aquila APK
 # (a manual run needs it on main, which must stay equal to upstream). Builds the arm64 debug APK and re-signs it with Ken's own key,
 # so it installs over the previous build of this fork. Secrets (same names as
 # in kagebarton/octo4a): SIGNING_KEY (base64 keystore), ALIAS,
-# KEY_STORE_PASSWORD, KEY_PASSWORD.
+# KEY_STORE_PASSWORD, KEY_PASSWORD. Touch this file (a comment) and push to rebuild.
 on:
   push:
     branches: [aquila]
