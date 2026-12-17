@@ -524,7 +524,8 @@ menu (static, no state).
   it while dark lights it on the main page. `brightness: 127` looks as it did under ProUI (Ken; if it doesn't, the
   level he picks becomes the default). Record the INFO lines and the brightness frames from `klippy.log`.
 
-**GATE: a real print from the phone with the screen active** (Opus). A print of an hour or more started from
+**GATE: a real print from the phone with the screen active** (Opus). Ken, 2026-12-16: the GATE waits until
+step E (the tramming wizard) is built, and the phone then gets steps D and E together. A print of an hour or more started from
 the knob, with Tune used during it. Pass: the print completes, and `srtt`, `bytes_retransmit` and `bytes_invalid`
 growth stay as in the soak run (memory `aquila-phone-soak-test`; `aquila-plan.md` "Phone bring-up"), with no
 `Timer too close` or lost-communication errors. Record bytes per tick while printing next to the link's use.
