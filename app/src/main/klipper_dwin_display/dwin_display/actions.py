@@ -32,6 +32,8 @@ _FIXED = {
     "motors_off": "M84",
     # Marlin's cooldown() turns off the heaters, not the fan.
     "cooldown": "TURN_OFF_HEATERS",
+    # Leaving Bed Tramming: the mesh the tramming cleared comes back.
+    "mesh_load": "BED_MESH_PROFILE LOAD=default",
 }
 
 
@@ -40,9 +42,10 @@ def printable(path):
     return not any(c in _UNSAFE_NAME or ord(c) < 0x20 for c in path)
 
 
-def script(effect, homed=True):
-    """The G-code script for an effect. `homed`: all of X, Y and Z are, which
-    the tramming effects check (their G28 is only if not)."""
+def script(effect, homed=True, z=0.0):
+    """The G-code script for an effect. `homed`: all of X, Y and Z are, and
+    `z` the toolhead's height, which the tramming effects check (their G28 is
+    only if not homed; a move rises to the clearance height only if below it)."""
     name, arg = effect
     if name in _FIXED:
         return _FIXED[name]
@@ -65,10 +68,17 @@ def script(effect, homed=True):
         lines = ["BED_MESH_CLEAR"] + ([] if homed else ["G28"])
         if name == "tram":
             return "\n".join(lines + ["SCREWS_TILT_CALCULATE"])
+        # Kalico skips the probe's detach when probing raised an error, so
+        # the Klack can still be on the carriage; it is a no-op if docked.
+        # Unhomed, G28 has left the height unknown: rise as from the bed.
+        rise = []
+        if not homed or z < TRAM_CLEAR_Z:
+            rise = ["G1 Z%d F%d" % (TRAM_CLEAR_Z, TRAM_Z_FEED)]
         return "\n".join(lines + [
+            "DETACH_PROBE",
             "SAVE_GCODE_STATE NAME=dwin_move",
             "G90",
-            "G1 Z%d F%d" % (TRAM_CLEAR_Z, TRAM_Z_FEED),
+        ] + rise + [
             "G1 X%.1f Y%.1f F%d" % (arg[0], arg[1], TRAM_XY_FEED),
             "G1 Z0 F%d" % TRAM_Z_FEED,
             "RESTORE_GCODE_STATE NAME=dwin_move",
@@ -132,10 +142,10 @@ class Actions:
         finally:
             self._dispatching = False
 
-    def _homed(self):
-        homed = self.printer.lookup_object("toolhead").get_status(
-            self.reactor.monotonic())["homed_axes"]
-        return all(axis in homed for axis in "xyz")
+    def _toolhead(self):
+        """Whether X, Y and Z are all homed, and the commanded Z."""
+        status = self.printer.lookup_object("toolhead").get_status(self.reactor.monotonic())
+        return all(axis in status["homed_axes"] for axis in "xyz"), status["position"][2]
 
     def _run_one(self, effect):
         # Inside the try: this runs from a reactor callback, where any
@@ -143,7 +153,7 @@ class Actions:
         text = effect
         results = failure = None
         try:
-            text = script(effect, self._homed() if effect.name in NEEDS_HOME else True)
+            text = script(effect, *self._toolhead()) if effect.name in NEEDS_HOME else script(effect)
             self.printer.lookup_object("gcode").run_script(text)
             if effect.name == "tram":
                 results = self.printer.lookup_object("screws_tilt_adjust").get_status(

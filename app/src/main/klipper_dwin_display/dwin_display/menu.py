@@ -184,6 +184,7 @@ class Ui:
         self._stack = []
         self._edit = None
         self._notice = None
+        self._tramming = False
 
     @property
     def top(self):
@@ -289,6 +290,7 @@ class Ui:
             return Effect("cancel")
         if popup.name == CONFIRM_TRAM and popup.yes:
             self._stack.append(Wizard())
+            self._tramming = True
             return Effect("tram")
         return None
 
@@ -303,13 +305,18 @@ class Ui:
 
     def _click_item(self, item, snap):
         if item.kind == BACK:
-            self._stack.pop()
+            menu = self._stack.pop()
+            if menu.name == TRAMMING and self._tramming:
+                # Tramming and the paper-test moves cleared the active mesh.
+                self._tramming = False
+                return Effect("mesh_load")
         elif item.kind == SUBMENU:
             self._push(self._build(item.target))
         elif item.kind == ACTION:
             if item.confirm:
                 self._push(Popup(item.confirm, item.arg))
             else:
+                self._tramming = self._tramming or item.effect == "tram_move"
                 return Effect(item.effect, item.arg)
         else:
             self._open_edit(item, snap)

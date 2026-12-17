@@ -1198,10 +1198,17 @@ Rulings:
    Lower and the turn in red, or "OK" in green within tolerance. Again (re-runs, no popup) and Done. All OK:
    "Corners leveled / Tolerance achieved!" and "Re-run bed mesh".
 9. **Tolerance:** 0.05 mm from the base, an option under `[dwin_display]`.
-10. **Mesh:** only the active mesh is cleared; the saved profile is untouched (Kalico reloads it at restart, so the
-    success page's "Re-run bed mesh" is the reminder).
+10. **Mesh** (amended 2026-12-17, see 14): only the active mesh is cleared; the saved profile is untouched. Leaving
+    the Bed Tramming menu loads it back (14); the success page's "Re-run bed mesh" stays the reminder to redo it.
 11. **On error** (attach fails, samples out of tolerance past retries): "Tramming failed" plus Kalico's message cut
     to fit, Back to Bed Tramming. The probe's own detach logic decides where it ends up.
+12. **Detach first** (Ken, 2026-12-17, after the review of `233cdaa..38298d1`): a paper-test move runs `DETACH_PROBE`
+    before it moves. Kalico skips `multi_probe_end` when probing raises an error, which leaves the Klack on the
+    carriage; `DETACH_PROBE` does nothing when the probe is docked.
+13. **Never down before across** (Ken, 2026-12-17): a paper-test move rises to the larger of the toolhead's Z and the
+    5 mm clearance, then goes across in XY, then down to Z0. The script is given the toolhead Z, as it is `homed`.
+14. **Mesh back** (Ken, 2026-12-17): leaving the Bed Tramming menu runs `BED_MESH_PROFILE LOAD=default`, only if a
+    wizard run or a paper-test move happened during that visit. A load error goes to the status line.
 
 **Gate E** (Ken): the screw positions check out by printer move (ruling 3); with one knob put about half a turn off,
 following the screen's amounts and pressing Again brings all four to OK by the second round; the paper-test corners
@@ -1277,3 +1284,27 @@ result colours are plain red 0xF800 and green 0x07E0; the layout (blocks 120 wid
 the Back button centred as ProUI's Continue) is my own, never seen on the screen; a screw is OK at exactly the
 tolerance; Done is selected when all four are level, else Again; a shutdown during probing still reaches the wizard
 as a failure.
+
+### E3. Review rulings 12 to 14 (2026-12-17, Claude Sonnet 5.5)
+
+The three rulings Ken made on the review of `233cdaa..38298d1`, on the PC only; nothing run on the printer.
+
+- **Detach (12):** `tram_move`'s script is `BED_MESH_CLEAR`, `G28` if not homed, `DETACH_PROBE`, then the saved-state move.
+- **Rise (13):** `actions.script(effect, homed, z)`; the runner reads the toolhead's `homed_axes` and commanded Z in one
+  call. The `G1 Z5 F300` is left out when Z is already 5 or more, so a move never descends before the XY leg; the Z0
+  at the end is unchanged.
+- **Mesh back (14):** a new effect `mesh_load` (`BED_MESH_PROFILE LOAD=default`). The UI notes a visit to the Bed
+  Tramming menu as tramming when the wizard is confirmed or a paper-test move is clicked; Back out of that menu then
+  returns `mesh_load` and clears the note. A failure of it goes to the status line like any other effect (it is not a
+  tram effect). A reset (a print started) forgets the note.
+- Tests: 9 new and 2 changed in `test_dwin_display.py`: script lines, the rise by Z, the runner reading Z, a failed load, and
+  a new group `TramMeshReloadTests` (nothing ran, a move, the wizard, once only, a reset). The whole Python suite: 534
+  pass, 8 skipped. `addons_version` 19.
+- Not done: Gate E's wizard run on the printer, which is Ken's.
+
+Guessed: `DETACH_PROBE` goes after the `G28` when the printer is not homed, not before (it moves, so it needs the axes
+homed first; a Klack left on the carriage is then put back before the move); with the axes unhomed the height is
+unknown after `G28`, so the move always rises to Z5 (which may be a drop from the homing height, with the nozzle over
+the bed centre); the commanded Z is compared with 5 as it is, without the babystep offset; the saved profile's name is
+`default` as Ken wrote it, and a printer without one gets the status-line error on leaving; a print starting while the
+menu is open forgets the note and loads nothing, since the print's own start does the mesh.

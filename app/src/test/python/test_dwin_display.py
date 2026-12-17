@@ -2940,11 +2940,25 @@ class TramScriptTests(unittest.TestCase):
     def test_a_paper_test_move_goes_up_across_and_down_in_a_saved_state(self):
         text = actions.script(menu.Effect('tram_move', (34.5, 32.0)))
         self.assertEqual(text.split('\n'), [
-            'BED_MESH_CLEAR', 'SAVE_GCODE_STATE NAME=dwin_move', 'G90', 'G1 Z5 F300',
-            'G1 X34.5 Y32.0 F5000', 'G1 Z0 F300', 'RESTORE_GCODE_STATE NAME=dwin_move'])
+            'BED_MESH_CLEAR', 'DETACH_PROBE', 'SAVE_GCODE_STATE NAME=dwin_move', 'G90',
+            'G1 Z5 F300', 'G1 X34.5 Y32.0 F5000', 'G1 Z0 F300',
+            'RESTORE_GCODE_STATE NAME=dwin_move'])
         self.assertEqual(
-            actions.script(menu.Effect('tram_move', (34.5, 32.0)), homed=False).split('\n')[:3],
-            ['BED_MESH_CLEAR', 'G28', 'SAVE_GCODE_STATE NAME=dwin_move'])
+            actions.script(menu.Effect('tram_move', (34.5, 32.0)), homed=False).split('\n')[:4],
+            ['BED_MESH_CLEAR', 'G28', 'DETACH_PROBE', 'SAVE_GCODE_STATE NAME=dwin_move'])
+
+    def test_a_move_rises_to_the_clearance_but_never_descends_before_the_xy(self):
+        def lines(z, **kw):
+            return actions.script(menu.Effect('tram_move', (34.5, 32.0)), z=z, **kw).split('\n')
+        self.assertIn('G1 Z5 F300', lines(0.0))
+        self.assertIn('G1 Z5 F300', lines(4.9))
+        for z in (5.0, 12.34):
+            self.assertEqual([l for l in lines(z) if l.startswith('G1 Z') and 'Z0' not in l], [])
+        # Unhomed, G28 leaves the height unknown: the rise is always there.
+        self.assertIn('G1 Z5 F300', lines(12.0, homed=False))
+
+    def test_leaving_the_bed_tramming_menu_loads_the_default_mesh(self):
+        self.assertEqual(actions.script(menu.Effect('mesh_load')), 'BED_MESH_PROFILE LOAD=default')
 
 
 class TramRunnerTests(unittest.TestCase):
@@ -2992,12 +3006,26 @@ class TramRunnerTests(unittest.TestCase):
         self.assertEqual(self.reports, [(None, actions.SCRIPT_FAILED)])
 
     def test_a_move_failing_is_a_notice_not_a_report(self):
-        self.gcode.fail['BED_MESH_CLEAR\nSAVE_GCODE_STATE NAME=dwin_move\nG90\nG1 Z5 F300\n'
-                        'G1 X34.5 Y32.0 F5000\nG1 Z0 F300\nRESTORE_GCODE_STATE NAME=dwin_move'
+        self.gcode.fail['BED_MESH_CLEAR\nDETACH_PROBE\nSAVE_GCODE_STATE NAME=dwin_move\nG90\n'
+                        'G1 Z5 F300\nG1 X34.5 Y32.0 F5000\nG1 Z0 F300\nRESTORE_GCODE_STATE NAME=dwin_move'
                         ] = CommandError('Move out of range')
         with self.assertLogs(level='INFO'):
             self.run_effect('tram_move', (34.5, 32.0))
         self.assertEqual((self.notices, self.reports), (['Move out of range'], []))
+
+    def test_a_move_starts_from_the_toolheads_height(self):
+        self.printer.objects['toolhead'].status['position'] = (50.0, 60.0, 12.5, 0.0)
+        self.run_effect('tram_move', (34.5, 32.0))
+        self.assertNotIn('G1 Z5 F300', self.gcode.scripts[0])
+        self.printer.objects['toolhead'].status['position'] = (50.0, 60.0, 1.0, 0.0)
+        self.run_effect('tram_move', (34.5, 32.0))
+        self.assertIn('G1 Z5 F300', self.gcode.scripts[1])
+
+    def test_a_failed_mesh_load_is_a_notice(self):
+        self.gcode.fail['BED_MESH_PROFILE LOAD=default'] = CommandError('Unknown profile')
+        with self.assertLogs(level='INFO'):
+            self.run_effect('mesh_load')
+        self.assertEqual((self.notices, self.reports), (['Unknown profile'], []))
 
     def test_other_effects_do_not_look_at_the_homed_axes(self):
         del self.printer.objects['toolhead']
@@ -3005,9 +3033,10 @@ class TramRunnerTests(unittest.TestCase):
         self.assertEqual(self.gcode.scripts, ['G28'])
 
 
-def tram_ui(snap=None):
-    """A Ui on the real menus, walked from the main page to the Bed Tramming menu."""
-    model = menu.Ui(real_build())
+def tram_ui(model=None, snap=None):
+    """A Ui on the real menus (`model`, or a new one), walked from the main page to
+    the Bed Tramming menu."""
+    model = model or menu.Ui(real_build())
     snap = snap or ui_snapshot()
     model.turn(1, 0.0)
     model.click(snap)                                   # Prepare
@@ -3061,6 +3090,55 @@ class TramMenuTests(unittest.TestCase):
         model.turn(1, 11.0)
         self.assertEqual(model.click(ui_snapshot()), menu.Effect('tram_move', (32.5, 32.0)))
         self.assertEqual(screens.page_for(model), 'tramming')
+
+
+class TramMeshReloadTests(unittest.TestCase):
+    """Leaving Bed Tramming brings the mesh back, if tramming cleared it."""
+
+    def back(self, model):
+        for t in range(6):
+            model.turn(-1, 20.0 + t)
+        return model.click(ui_snapshot())
+
+    def test_nothing_ran_nothing_to_reload(self):
+        model = tram_ui()
+        self.assertIsNone(self.back(model))
+        self.assertEqual(screens.page_for(model), 'prepare')
+
+    def test_a_paper_test_move_makes_leaving_reload(self):
+        model = tram_ui()
+        model.turn(1, 10.0)
+        model.turn(1, 11.0)
+        model.click(ui_snapshot())
+        self.assertEqual(self.back(model), menu.Effect('mesh_load'))
+        self.assertEqual(screens.page_for(model), 'prepare')
+
+    def test_the_wizard_makes_leaving_reload_once(self):
+        model = tram_ui()
+        start_wizard(model)
+        model.tram_done(LEVEL_CORNERS)
+        model.click(ui_snapshot())                      # Done, back to the menu
+        self.assertEqual(screens.page_for(model), 'tramming')
+        self.assertEqual(self.back(model), menu.Effect('mesh_load'))
+        model = tram_ui()
+        self.assertIsNone(self.back(model))
+
+    def test_a_visit_that_ran_nothing_after_a_reload_does_not_reload_again(self):
+        model = tram_ui()
+        model.turn(1, 10.0)
+        model.turn(1, 11.0)
+        model.click(ui_snapshot())
+        self.assertEqual(self.back(model), menu.Effect('mesh_load'))
+        model.click(ui_snapshot())                      # Bed Tramming again
+        self.assertEqual(screens.page_for(model), 'tramming')
+        self.assertIsNone(self.back(model))
+
+    def test_a_reset_forgets_the_visit(self):
+        model = tram_ui()
+        start_wizard(model)
+        model.reset(menu.MAIN)
+        tram_ui(model)
+        self.assertIsNone(self.back(model))
 
 
 class TramWizardTests(unittest.TestCase):
