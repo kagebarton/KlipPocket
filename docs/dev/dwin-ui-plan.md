@@ -1444,6 +1444,7 @@ end of a print lit the screen on the main page, which the GATE had not seen. The
 stand from the GATE's second start. Run 11 used a short dwell file, not a cold print with the heaters and steppers
 working while the screen was dark; the GATE's 57-minute print already covered that.
 
-Worksheet: the confirm-to-print popup set back to `printer`.
+Worksheet: the confirm-to-print popup set back to `printer`; the Stop button and the stop-print popup set to `printer`
+(ten stops on the phone; Stop during a long `M109` wait still untested).
 
 Guessed: none; no code changed.
