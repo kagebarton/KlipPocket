@@ -52,6 +52,18 @@ WebRTC is to take work off the CPU so High (1920×1080) at full frame rate is us
 - **Feeding the encoder from a GPU surface** (zero CPU copies) gets its own spec. Whether it is
   built is decided from G18's numbers, after C11.
 
+From Ken (2026-12-17, the GPU-surface spec, C12):
+
+- **Built only if G18 shows** less than the camera's frame rate with one viewer, or `:camera`'s
+  busy threads together above about half of one core.
+- **WebRTC gets its own resolution setting**, the same three presets, default Medium (safe for
+  weaker phones' encoders; Ken picks High).
+- **MJPEG keeps the Camera resolution setting**, which now sizes MJPEG, snapshots and timelapse
+  only; a hint says so.
+- **The camera session is fixed per start.** WebRTC off: today's one-output session. On: two
+  outputs, WebRTC's fed every frame and dropped while nobody watches. A camera that refuses two
+  outputs (some USB webcams) falls back to C11's CPU path at the MJPEG size.
+
 Assumptions (say so if wrong):
 
 - The existing **Enable camera server** switch stays as the master switch. The two new switches sit
@@ -242,7 +254,7 @@ is public in octo4a's history).
     30 s connect timeout.
 13. **With both protocols watched,** the JPEG encode paces WebRTC frames, because `IO_POOL` handles
     one frame at a time. Accepted; WebRTC alone runs at the camera's rate. With a rotation set, the
-    JPEG pass is several times slower (16): C7 shortens it. The GPU-surface feed (§1) would take
+    JPEG pass is several times slower (16): C7 shortens it. The GPU-surface feed (C12) would take
     WebRTC off `IO_POOL` entirely.
 16. **MJPEG with a rotation runs at about 4-6 fps on the Redmi** (2026-12-17, 1280×720, rotation 90;
     §11). Each frame is encoded to JPEG, then decoded, turned and encoded again by `rotateJpeg`, all on
@@ -282,13 +294,13 @@ is public in octo4a's history).
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), the generated Moonraker entry, WebRTC in the dashboard camera tab,
 strings in every locale, docs in every language, turning the JPEG frame without a second encode
-(C7), the frame-rate setting (C8), and the CPU work per frame (C9-C11, §6 items 18-20).
+(C7), the frame-rate setting (C8), the CPU work per frame (C9-C11, §6 items 18-20), and the
+GPU-surface feed with its WebRTC resolution setting (C12, built only if G18 shows the need).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
 (the reply's `iceServers` is empty; WebRTC is LAN-only, and remote viewers use OctoEverywhere or Obico
 with MJPEG and snapshots). The keepalive data channel. Audio. Upgrading the library. Proxying camera
-paths through WebService. Registration through Moonraker's database. Feeding the encoder from a
-GPU surface (its own spec, §1).
+paths through WebService. Registration through Moonraker's database.
 
 **Pre-existing issues seen:**
 
@@ -404,7 +416,7 @@ on `peerEvents`), `frameLock`, and both encoder/decoder factory choices.
   apply already, since both paths share the Camera2 frames.
 - This is C2's shape. C7 replaces the plane copy with the native converter (MJPEG frames come out
   turned), C10 pools the JPEG output, and C11 changes the WebRTC frame from an NV21 array to a pooled
-  I420 buffer.
+  I420 buffer. C12, if built, gives WebRTC its own camera output and keeps C11's path as the fallback.
 
 ### 8.6 Switches
 
@@ -991,7 +1003,101 @@ Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxe
 
 Stop: build the arm64 debug APK at the final HEAD and give its path. Record in §11, on aquila:
 final hashes, sizes, test counts, and "GATE pending". Then give the GATE handoff (§10) to Ken. The
-builder does not run the GATE.
+builder does not run the GATE. G18's numbers decide whether C12 is built (§1).
+
+### C12. `feat(camera): feed WebRTC from its own camera output on the GPU`
+
+Build only if G18 meets the trigger in §1; otherwise it stays specced and the PR goes without it.
+
+Why: §6 item 13. The camera renders into a `SurfaceTexture`; each viewer's hardware encoder draws
+that texture into its input surface. No CPU copy, nothing on `IO_POOL`, and WebRTC at its own size.
+
+Checked in the AAR (2026-12-17):
+
+- `HardwareVideoEncoder.encode` resets the codec whenever a frame's kind (texture or bytes) differs
+  from its mode, and with an EGL context it starts in texture mode. So a session never mixes kinds.
+  A session that only pushes bytes costs one reset, which makes the fallback workable.
+- The camera writes the sensor turn (and a front camera's mirror) into the texture's transform.
+  libwebrtc's `Camera2Session` undoes it with the package-private
+  `CameraSession.createTextureBufferWithModifiedTransformMatrix`. The public
+  `TextureBufferImpl.applyTransformMatrix(m, w, h)` takes the same matrix: `preTranslate(0.5, 0.5)`,
+  `preScale(-1, 1)` if front-facing, `preRotate(-sensorOrientation)`, `preTranslate(-0.5, -0.5)`.
+  Rotation then stays metadata, as today.
+- The Redmi's screen is 1920×1080, so its preview size is 1080p. Every hardware level guarantees
+  a GPU output plus a YUV reader, both at preview size. USB webcams have no such guarantee, hence
+  the fallback. The Redmi's level is unchecked: step 4 logs it.
+
+Files: `service/WebRTCManager.kt`, `service/CameraService.kt`, `utils/Prefs.kt`,
+`utils/CameraRules.kt`, `ui/state/AppState.kt`, `ui/state/SettingsViewModel.kt`,
+`ui/screens/ConfigScreen.kt`, `firmwareweb/AndroidControlBackend.kt`, `assets/firmware_web/app.js`,
+`scripts/gen_firmware_web_i18n.py`, `assets/firmware_web/i18n.js` (regenerated),
+`res/values*/strings.xml` (6 locales); tests `PrefsTest`, `PrefsSettersTest`, `CameraRulesTest`.
+
+Steps:
+
+1. Setting: `Prefs.cameraWebRtcResolution`, key `camera_webrtc_resolution`, default
+   `CAMERA_RESOLUTION_MEDIUM`, with `cameraWebRtcWidth`/`Height`. Copy `cameraResolution`'s path
+   end to end (normalizer, setter event and `:camera` bounce, `AppState`, `SettingsViewModel`, the
+   dashboard's `camera.webrtcResolution` and `applySetting("cameraWebRtcResolution")`, an `app.js`
+   `selectRow`, `FROM_APP`). `ConfigScreen`: a row under **Camera resolution** with the same picker
+   and the same three option labels, and `CameraResolutionHint` under the Camera resolution row.
+2. `CameraRules.closestSize(sizes: List<Pair<Int, Int>>, width, height): Pair<Int, Int>?`:
+   `onOpened`'s nearest-size pick moved out unchanged, used for both outputs.
+3. `WebRTCManager`:
+   - `init()`: `EglBase.create()`; its context goes to `DefaultVideoEncoderFactory` (the decoder
+     factory stays without one; nothing is received). Create
+     `SurfaceTextureHelper.create("webrtc_camera", eglContext)` and `startListening` on the sink
+     below. Replace d0db31f's no-EGL comment with one line on why the context is back.
+   - `cameraSurface(width, height, sensorOrientation, frontFacing, rotation): Surface`:
+     `setTextureSize`, `setFrameRotation(rotation)`, keep the matrix above, return a new `Surface`
+     on the helper's texture. `closeCameraSurface()` releases that `Surface`.
+   - Sink, on the helper's thread: return when not streaming (the helper releases the frame).
+     Otherwise apply the matrix, then call `onFrameCaptured` under `frameLock`, as `pushFrame` does.
+   - `release()`: `stopListening`, `dispose` the helper, then `EglBase.release()`, after the factory.
+   - `pushFrame` (C11) stays for the fallback.
+4. `CameraService.onOpened`: when WebRTC is on and this camera id is not marked refused, add
+   `cameraSurface(...)` at `closestSize` of `getOutputSizes(SurfaceTexture::class.java)` to the
+   session's outputs and to the repeating request, and set `gpuFeed = true`. Log once per open: camera
+   id, `INFO_SUPPORTED_HARDWARE_LEVEL`, both sizes.
+5. The reader callback: `toWebRtc = !gpuFeed && webRtc?.isStreaming == true`. Every session feeds
+   WebRTC from exactly one path.
+6. Fallback: `onConfigureFailed`, or an `IllegalArgumentException` from `createCaptureSession`,
+   with the WebRTC output in. Then `Log.w`, mark the camera id refused for the life of the process,
+   close and reopen. The reader-only session feeds WebRTC through C11 at the MJPEG size.
+7. `closeActiveCamera`: `closeCameraSurface()` after the session closes; `gpuFeed = false`.
+
+Nothing is deleted: C11's path is the fallback.
+
+Strings (same locale check as §8.6):
+
+| Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
+|---|---|---|---|---|---|---|
+| `CameraWebRtcResolution` | WebRTC resolution | Resolución de WebRTC | Resolução do WebRTC | Разрешение WebRTC | WebRTC 分辨率 | WebRTC 解析度 |
+| `CameraResolutionHint` | Sizes MJPEG, snapshots and timelapse. WebRTC has its own resolution. | Define el tamaño de MJPEG, las capturas y el timelapse. WebRTC tiene su propia resolución. | Define o tamanho do MJPEG, das capturas e do timelapse. O WebRTC tem sua própria resolução. | Задаёт размер MJPEG, снимков и таймлапса. У WebRTC своё разрешение. | 用于 MJPEG、快照和延时摄影。WebRTC 有单独的分辨率设置。 | 用於 MJPEG、快照和縮時攝影。WebRTC 有獨立的解析度設定。 |
+
+Assumed (say so if wrong): the new row reuses the Low/Medium/High labels, including Low's
+"best for remote/OctoEverywhere"; the helper lives as long as the process, with a new `Surface`
+per camera open.
+
+Tests: Prefs default Medium, out-of-range values normalized, setter as `cameraResolution`;
+`closestSize` exact, nearest and empty (null); Python tests (i18n current, `node --check app.js`).
+The texture path has no JVM test (EGL doesn't run there): G20-G23.
+
+Done: Kotlin and Python tests, build.
+
+Review due (EGL and a second camera output, threads and the fallback):
+
+```
+/code-review high <C12>^..<C12> on feat/webrtc-camera
+Files: service/WebRTCManager.kt, service/CameraService.kt, utils/Prefs.kt, utils/CameraRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js
+Spec: docs/dev/webrtc-camera-plan.md on aquila, §1 (2026-12-17 C12 rulings), C12
+Correctness: the transform matches Camera2Session's (mirror only for front-facing, -sensorOrientation); frame size and rotation metadata as with C11; a session never pushes both texture and byte frames; the setting bounces :camera like resolution does
+Simplicity: closestSize shared by both outputs; the setting copies cameraResolution's path; no second frame gate
+Robustness: helper, EglBase, Surface and session released in order on close, reopen and destroy; frames dropped while nobody streams are released once; the fallback reopens once per camera id, not in a loop
+Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
+```
+
+Stop: build the arm64 debug APK, record C12 in §11 with "GATE pending", and give Ken G20-G23.
 
 ## 10. GATE: on the Redmi Note 4
 
@@ -1034,6 +1140,10 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G17 | Resolution held (C9): High, rotation 0, WebRTC only, Mainsail in Chrome | In `chrome://webrtc-internals`, the inbound video's frame width and height stay 1920×1080 for 2 minutes, with the room light on and off; note the bitrate. Repeat in Firefox (`about:webrtc`) |
 | G18 | CPU at High (C11): rotation 90, WebRTC only, no MJPEG client | `top -H` on `:camera` with one viewer, then two: note each busy thread's CPU and the fps the browser shows. These numbers decide whether the GPU-surface feed is built (§1) |
 | G19 | Rotation stays metadata | In the G17 session's SDP (offer and answer, both browsers), `urn:3gpp:video-orientation` is listed; the inbound frame is landscape at rotation 90 while the picture shows upright. If it is missing, note the browser: libwebrtc then turns frames on the CPU |
+| G20 | CPU with the GPU feed (C12, if built): G18's setup, WebRTC resolution High | logcat's open line shows two outputs and the hardware level (record it); `top -H` on `:camera` with one viewer, then two, next to G18's numbers; the browser shows the camera's frame rate; note `dumpsys battery` temperature after 10 minutes, next to the same after C11 |
+| G21 | Picture with the GPU feed (C12) | WebRTC upright, not mirrored, correct colors, facing the same way as MJPEG at rotation 0, 90, 180 and 270; G19 still holds; dashboard tap-to-focus lands on the tapped spot at 0 and 90 |
+| G22 | Two sizes (C12): WebRTC High, Camera resolution Low | Inbound frame 1920×1080 in `chrome://webrtc-internals` while `/snapshot` is 640×480; a WebRTC and an MJPEG viewer play together; after the upgrade the WebRTC row reads Medium, app and dashboard; the hint shows under Camera resolution |
+| G23 | WebRTC off and the fallback (C12) | WebRTC switch off: logcat shows a one-output session and MJPEG plays. With a USB webcam, if one is at hand: either two outputs, or the refused line and WebRTC still plays at the MJPEG size. Without one: "not checked" |
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
@@ -1097,6 +1207,7 @@ branch before C6 starts. C6 follows once Ken says the smoke test is done.
 | C9 | | | |
 | C10 | | | |
 | C11 | | | |
+| C12 | | | Built only if G18 meets §1's trigger |
 
 ### MJPEG with rotation, before C7
 
@@ -1137,6 +1248,7 @@ pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
 | # | Result | Notes |
 |---|---|---|
 | G1-G19 | | |
+| G20-G23 | | only if C12 is built |
 
 ## 12. Risks
 
