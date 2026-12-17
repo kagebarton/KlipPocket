@@ -531,7 +531,7 @@ growth stay as in the soak run (memory `aquila-phone-soak-test`; `aquila-plan.md
 `Timer too close` or lost-communication errors. (Bytes per tick while printing: moved to "Later", Ken 2026-12-17.)
 With the default `screen_timeout` the screen goes dark during the print, a turn lights it for Tune, and the end of
 the print lights it on the main page. **Not passed** (Ken, 2026-12-17): the first start shut the MCU down; see
-Results, "GATE". Re-gate after F.
+Results, "GATE". **Passed** at the re-gate after F (2026-12-17; Results, "GATE re-run after F").
 
 **F. Screen writes at background priority** (Claude Sonnet 5.5; ruled by Ken 2026-12-17 after the GATE). One
 commit, fork-only. In `link.py`, every `dwin_write` and `dwin_query` is sent with
@@ -1423,3 +1423,27 @@ Tests: `test_dwin_display` 317 OK; full Python suite 535 run, OK, 8 skipped. Not
 Guessed: both `send` calls take `reqclock` as a keyword on the hosts' `CommandWrapper` and `CommandQueryWrapper`
 (checked in the bundled `mcu.py`; Kalico's is the same per the spec, not read here). The query's `retry` is left at
 its default.
+
+### GATE re-run after F (2026-12-17, Claude Opus 5.5)
+
+Printer run by Ken from the phone (APK `e352661`, addons_version 20); full logs in `.local/regate/`, the lines that matter
+in `docs/dev/test-data/2026-12-17-regate-f.log`.
+
+- **Ten knob starts, each stopped from the print page with confirm: no errors.** One Klippy session (16:27). Six were
+  stopped at the first `G28`, four further into the file. No `Timer too close`, no shutdown, no lost communication;
+  every such line in the phone's `klippy.log` comes from the sessions before the re-gate. `srtt` 5 to 9 ms;
+  `bytes_retransmit` 0 to 50 over 572 KB written; `bytes_invalid` flat at 17 (all of it at connect).
+- **Run 11, the knob left alone:** a 180 s dwell file with `screen_timeout: 2` (Ken's stand-in for a cold print longer
+  than the 10-minute default). The screen went dark about 121 s after the start ("screen dark after 2 min idle"), the
+  print finished at about 178 s, and the screen lit on the main page ("screen awake", then a main-page draw). `srtt` 5 to
+  7 ms; `bytes_retransmit` 0; `bytes_invalid` flat at 483 from the first stats line, before the print, as at the GATE.
+
+**GATE passed** (re-gate criteria in Steps, F; read by Opus from Ken's data, 2026-12-17). The failure that stopped the
+GATE did not come back in ten starts, the link numbers are in line with the soak run and the GATE's long print, and the
+end of a print lit the screen on the main page, which the GATE had not seen. The hour-long print and Tune during it
+stand from the GATE's second start. Run 11 used a short dwell file, not a cold print with the heaters and steppers
+working while the screen was dark; the GATE's 57-minute print already covered that.
+
+Worksheet: the confirm-to-print popup set back to `printer`.
+
+Guessed: none; no code changed.
