@@ -1184,7 +1184,8 @@ Rulings:
 3. **Screw positions** (Ken): screw centres 32 mm from each adjacent edge of the 235 bed: (32,32), (203,32),
    (203,203), (32,203), order FL, FR, BR, BL. Config (nozzle = screw - probe offset {4.5, 26.5}): (27.5,5.5),
    (198.5,5.5), (198.5,176.5), (27.5,176.5); all within travel. **Verify with a printer move first** (nozzle over
-   each screw centre, then the probe over it at the config position). The numbers here
+   each screw centre, then the probe offset at a plate corner: Ken, 2026-12-17, since the probe can't be sighted
+   over a screw and the offset is the only unknown, the same for all four). The numbers here
    are the Marlin-origin guess; the printer move found the machine's own, in the E entry below.
 4. **Bed heat:** none; trams cold, as ProUI.
 5. **Menu** (Prepare > Bed Tramming): Back, Tramming Wizard, then Front-Left, Front-Right, Back-Right, Back-Left,
@@ -1227,7 +1228,11 @@ position by eye, nozzle at Z2 to Z6, to about 0.5 mm. Nothing committed yet.
 - Config now (uncommitted): `rotation_distance` 40.34, the dock positions, and `[screws_tilt_adjust]` at screw minus the
   probe offset {4.5, 26.5}: (30, 5.5), (201, 5.5), (201, 176.5), (30, 176.5). **Provisional**: the probe is not yet
   checked over the screws.
-- Not done: probe over each screw (Ken attaches by hand, or `ATTACH_PROBE`); the menu and wizard code (step 3).
+- Not done: the probe offset check (replaces probe over each screw, Ken 2026-12-17): `ATTACH_PROBE`, nozzle to
+  (233, 208.5) at Z5, lower until the pin is about 1 mm over the plate; the pin should sit on the back-right corner
+  (237.5, 235). Back-left, nozzle (-2, 208.5), is a second check at the X limit; the front corners are out of reach.
+  Off by more than about 1 mm: correct `x_offset`/`y_offset` and shift the four `screw` entries the same. Then the
+  menu and wizard code (step 3).
 - Follow-ups for `open-issues.md`: `safe_z_home` `home_xy_position` 113, 91 wants about 114.0 on the new scale and
   ignores the 2.5 mm origin; `[bed_mesh]` `mesh_min` and `mesh_max` assume X0 is the plate corner.
 
