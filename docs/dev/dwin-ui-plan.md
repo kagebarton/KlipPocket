@@ -1326,7 +1326,10 @@ Printer run by Ken; APK from CI run 50097870605 (`da8b2d1`, addons_version 19) i
   agreed to within 0.005 and never retried. The retried pair agreed within 0.0025, and the tilt readings are the same
   either way. Ken: leave it. Cause not found.
 - **Paper-test move (Ken):** fine; it detaches the probe when it is attached (ruling 12 holds on the printer).
-- Not reported by Ken: the mesh reload message on leaving the menu (a saved `default` mesh does not exist on the phone,
-  so an error there is expected), and whether all four read OK by round two.
+- **Round two (Ken):** all four read OK by round two with one knob put about half a turn off.
+- **Mesh back (Ken):** leaving the Bed Tramming menu after a run shows the status line as it should (the phone has no
+  saved `default` mesh, so this was the load error; ruling 14).
+
+**Gate E passed** (Ken, 2026-12-17). The paper-test corners' drag was not reported separately.
 
 Guessed: nothing new in the code; the knob pins are the plan's own values.
