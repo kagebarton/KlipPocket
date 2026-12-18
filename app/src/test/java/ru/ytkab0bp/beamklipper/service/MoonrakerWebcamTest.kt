@@ -73,6 +73,27 @@ class MoonrakerWebcamTest {
     }
 
     @Test
+    fun `write says whether the include file changed`() {
+        assertTrue(MoonrakerWebcam.write(tmp.root, webrtc, "192.168.1.3"))
+        assertFalse(MoonrakerWebcam.write(tmp.root, webrtc, "192.168.1.3"))
+        assertTrue(MoonrakerWebcam.write(tmp.root, webrtc, "192.168.1.50"))
+    }
+
+    @Test
+    fun `a missing include file is created empty`() {
+        val dir = File(tmp.root, "config")
+        MoonrakerWebcam.ensureIncludeFile(dir)
+        assertEquals("", File(dir, "klippocket_webcam.conf").readText())
+    }
+
+    @Test
+    fun `an existing include file is left as it is`() {
+        MoonrakerWebcam.write(tmp.root, webrtc, "192.168.1.3")
+        MoonrakerWebcam.ensureIncludeFile(tmp.root)
+        assertEquals(MoonrakerConfig.webcamConfig(webrtc, "192.168.1.3"), File(tmp.root, "klippocket_webcam.conf").readText())
+    }
+
+    @Test
     fun `no temp file is left behind`() {
         tmp.newFile("moonraker.conf").writeText("[server]\n")
         MoonrakerWebcam.write(tmp.root, webrtc, "192.168.1.3")

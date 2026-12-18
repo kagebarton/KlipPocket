@@ -45,8 +45,9 @@ class LanAddressTest {
     }
 
     @Test
-    fun `nothing at all falls back to loopback`() {
-        assertEquals("127.0.0.1", LanAddress.pick(emptyList(), null))
+    fun `nothing at all gives no address, never loopback`() {
+        assertNull(LanAddress.pick(emptyList(), null))
+        assertNull(LanAddress.pick(listOf(c("lo", "127.0.0.1")), null))
     }
 
     @Test

@@ -60,6 +60,8 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
             .put("language", JSONObject().put("value", Prefs.appLanguage).put("options", options(Languages.ALL, { it }, { settings.languageTitle(it) })))
             .put("camera", JSONObject()
                 .put("enabled", Prefs.isCameraEnabled)
+                .put("mjpeg", Prefs.isCameraMjpegEnabled)
+                .put("webrtc", Prefs.isCameraWebRtcEnabled)
                 .put("permission", hasCameraPermission())
                 .put("source", JSONObject().put("value", Prefs.cameraId ?: "").put("options", options(settings.cameraSourceOptions(), { it.id }, { it.label })))
                 .put("rotation", JSONObject().put("value", Prefs.cameraRotation).put("options", options(listOf(0, 90, 180, 270), { it }, { "$it°" })))
@@ -122,6 +124,8 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
                 val on = value as? Boolean ?: return "value"
                 if (on && !hasCameraPermission()) "permission" else { settings.setCameraEnabled(on); null }
             }
+            "cameraMjpeg" -> { settings.setCameraMjpegEnabled(value as? Boolean ?: return "value"); null }
+            "cameraWebRtc" -> { settings.setCameraWebRtcEnabled(value as? Boolean ?: return "value"); null }
             "cameraSource" -> { val v = (value as? String ?: return "value").ifEmpty { null }; if (v != null && settings.cameraSourceOptions().none { it.id == v }) "value" else { settings.setCameraSource(v); null } }
             "cameraRotation" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in listOf(0, 90, 180, 270)) "value" else { Prefs.cameraRotation = v; null } }
             "cameraResolution" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in 0..2) "value" else { Prefs.cameraResolution = v; null } }
@@ -194,8 +198,11 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
         return if (done.await(30, java.util.concurrent.TimeUnit.SECONDS)) null else "server"
     }
 
+    // [enabled] is the master switch; [running] says whether the camera is up,
+    // which also needs a stream on: the tab shows the stream only then.
     override fun camera(): JSONObject = JSONObject()
         .put("enabled", Prefs.isCameraEnabled)
+        .put("running", Prefs.isCameraRunning)
         .put("permission", hasCameraPermission())
         .put("focusSupported", try { CameraFocus.isSupportedForSelectedCamera(ctx) } catch (_: Throwable) { false })
         .put("flashSupported", CameraFlash.isSupportedForSelectedCamera(ctx))

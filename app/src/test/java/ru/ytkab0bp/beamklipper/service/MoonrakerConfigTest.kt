@@ -114,11 +114,44 @@ class MoonrakerConfigTest {
     }
 
     @Test
-    fun `an include line with other case or spaces counts as present`() {
-        listOf("  [Include Klippocket_Webcam.conf]  ", "[include klippocket_webcam.conf]\r").forEach {
+    fun `an include line Moonraker reads counts as present`() {
+        listOf(
+            "  [include klippocket_webcam.conf]  ",
+            "[include klippocket_webcam.conf]\r",
+            "[include  klippocket_webcam.conf ]",
+            "[include klippocket_webcam.conf]  # camera",
+            "[include klippocket_webcam.conf] ; camera",
+            "\t[include klippocket_webcam.conf]"
+        ).forEach {
             val text = "[server]\n$it\n[history]\n"
-            assertEquals(text, MoonrakerConfig.withWebcamInclude(text))
+            assertEquals(it, text, MoonrakerConfig.withWebcamInclude(text))
         }
+    }
+
+    @Test
+    fun `an include line Moonraker does not read is not counted`() {
+        listOf(
+            "[server]\n[Include klippocket_webcam.conf]\n",
+            "[server]\n[include Klippocket_Webcam.conf]\n",
+            "[server]\n; [include klippocket_webcam.conf]\n",
+            "[server]\n[include other.conf]\n",
+            // indented past an option: part of that option's value
+            "[server]\nhost: 0.0.0.0\n  [include klippocket_webcam.conf]\n"
+        ).forEach {
+            assertTrue(it, MoonrakerConfig.withWebcamInclude(it).endsWith("\n[include klippocket_webcam.conf]\n"))
+            assertFalse(it, MoonrakerConfig.includesWebcamFile(it))
+        }
+    }
+
+    @Test
+    fun `an include after an indented value is read again`() {
+        val text = "[authorization]\ntrusted_clients:\n    10.0.0.0/8\n[include klippocket_webcam.conf]\n"
+        assertTrue(MoonrakerConfig.includesWebcamFile(text))
+    }
+
+    @Test
+    fun `no host leaves the camera out`() {
+        assertEquals(MoonrakerConfig.webcamConfig(null, null), MoonrakerConfig.webcamConfig(CameraStreams.Service.WEBRTC, null))
     }
 
     @Test

@@ -909,6 +909,8 @@
         settingsCard(t('USB'), [selectRow(t('USBDeviceNaming'), cfg.usbNaming, (v) => setSetting('usbNaming', { value: Number(v) }), 's-usb')]),
         settingsCard(t('Camera'), [
           switchRow(t('EnableCamera'), cam.enabled, (v) => setSetting('cameraEnabled', { value: v }), 's-cam'),
+          switchRow(t('CameraMjpeg'), cam.mjpeg, (v) => setSetting('cameraMjpeg', { value: v }), 's-cammjpeg'),
+          switchRow(t('CameraWebRtc'), cam.webrtc, (v) => setSetting('cameraWebRtc', { value: v }), 's-camwebrtc'),
           selectRow(t('CameraSource'), cam.source, (v) => setSetting('cameraSource', { value: v }), 's-camsrc'),
           selectRow(t('CameraRotation'), cam.rotation, (v) => setSetting('cameraRotation', { value: Number(v) }), 's-camrot'),
           selectRow(t('CameraResolution'), cam.resolution, (v) => setSetting('cameraResolution', { value: Number(v) }), 's-camres'),
@@ -1018,7 +1020,7 @@
 
   function startStream() {
     stopStream();
-    if (!cam || !cam.enabled || !cam.permission) return;
+    if (!cam || !cam.running || !cam.permission) return;
     camImg = camImg || h('img', { class: 'camimg', alt: '', draggable: 'false' });
     camImg.onload = () => { if (camState !== 'live') { camState = 'live'; render(true); } };
     camImg.onerror = () => { camState = 'down'; render(true); camRetry = setTimeout(() => { if (tab === 'camera') startStream(); }, 3000); };
@@ -1059,12 +1061,14 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => { if (await setSetting('cameraEnabled', { value: true })) { await loadCamera(); startStream(); } } }, t('EnableCamera'))));
     } else if (!cam.permission) {
       body = h('div', { class: 'box', text: t('cameraPermission') });
+    } else if (!cam.running) {
+      body = h('div', { class: 'box', text: t('cameraStreamsOff') });
     } else {
       body = h('div', { class: 'camwrap', onclick: tapFocus }, camImg || h('span'),
         camState !== 'live' ? h('div', { class: 'camnote', text: camState === 'down' ? t('cameraDown') : t('CameraPreviewConnecting') }) : null);
     }
     return h('div', {}, body,
-      cam.enabled && cam.permission ? h('div', {},
+      cam.running && cam.permission ? h('div', {},
         h('p', { class: 'muted small', text: t(cam.focusSupported ? 'CameraPreviewFocusHint' : 'CameraPreviewFocusUnsupported') }),
         cam.flashSupported
           ? h('div', { class: 'actions' }, h('button', { class: 'btn secondary', onclick: async () => {

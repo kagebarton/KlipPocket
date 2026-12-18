@@ -7,14 +7,12 @@ import java.net.SocketException
 // The phone's address on the home LAN, which is what other devices must use to
 // reach the camera. Free of Android except [candidates] and [resolve].
 object LanAddress {
-    const val LOOPBACK = "127.0.0.1"
-
     data class Candidate(val interfaceName: String, val address: String)
 
     // The address to put in a URL: the best one on an interface, else the one
-    // found last time, else loopback.
-    fun pick(candidates: List<Candidate>, lastKnown: String?): String =
-        onInterfaces(candidates) ?: lastKnown ?: LOOPBACK
+    // found last time, else none. Never loopback: other devices cannot reach it.
+    fun pick(candidates: List<Candidate>, lastKnown: String?): String? =
+        onInterfaces(candidates) ?: lastKnown
 
     // Wi-Fi first, then Ethernet, then any other private address that is not
     // the mobile network's. Loopback and link-local addresses never count.
@@ -57,8 +55,9 @@ object LanAddress {
         emptyList()
     }
 
-    // The address now, remembered for the next time Wi-Fi is not up yet.
-    fun resolve(): String {
+    // The address now, remembered for the next time Wi-Fi is not up yet. Null
+    // when there is none and none was ever found.
+    fun resolve(): String? {
         val found = onInterfaces(candidates())
         if (found != null) {
             if (found != Prefs.lastLanHost) Prefs.lastLanHost = found

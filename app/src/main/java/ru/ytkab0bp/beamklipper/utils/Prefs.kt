@@ -236,24 +236,26 @@ object Prefs {
         get() = (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || KlipperApp.INSTANCE.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) &&
                 getSafeBoolean("camera_enabled", false)
         set(value) {
-            mPrefs.edit().putBoolean("camera_enabled", value).apply()
+            mPrefs.edit().putBoolean("camera_enabled", value).commit()
             AppState.updateCameraEnabled()
         }
 
     // The two streams the camera server offers, both on unless turned off.
     // :camera reads them only as they were when it started, so the setters'
-    // callers restart it (KlipperInstance.onCameraStreamsChanged).
+    // callers restart it (KlipperInstance.onCameraStreamsChanged). These three
+    // switches are saved with commit(), not apply(): the new :camera process
+    // reads them from disk, and apply() may not have written them yet.
     var isCameraMjpegEnabled: Boolean
         get() = getSafeBoolean("camera_mjpeg", true)
         set(value) {
-            mPrefs.edit().putBoolean("camera_mjpeg", value).apply()
+            mPrefs.edit().putBoolean("camera_mjpeg", value).commit()
             AppState.updateCameraStreams()
         }
 
     var isCameraWebRtcEnabled: Boolean
         get() = getSafeBoolean("camera_webrtc", true)
         set(value) {
-            mPrefs.edit().putBoolean("camera_webrtc", value).apply()
+            mPrefs.edit().putBoolean("camera_webrtc", value).commit()
             AppState.updateCameraStreams()
         }
 
