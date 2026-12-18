@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import ru.ytkab0bp.beamklipper.events.InstanceStateChangedEvent
@@ -669,9 +671,31 @@ class KlipperInstance {
             }
         }
 
+        // CameraService kills its own :camera process in onDestroy. A bind made
+        // before that process is gone is delivered to it and dies with it, and
+        // Android then brings the service back only after a crash backoff that
+        // grows with every switch change. So after a stop the next bind waits,
+        // up to CAMERA_EXIT_WAIT_MS, until the process has exited.
+        private const val CAMERA_EXIT_WAIT_MS = 5000L
+        private var cameraExitDeadline = 0L
+        private val cameraBindRetry = Runnable { if (Prefs.isCameraRunning) bindCameraServer() }
+
+        private fun isCameraProcessAlive(): Boolean {
+            val app = KlipperApp.INSTANCE
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val name = app.packageName + ":camera"
+            return try { am.runningAppProcesses?.any { it.processName == name } == true } catch (_: Throwable) { false }
+        }
+
         // Must run on the main thread (all callers post to mainHandler).
         private fun bindCameraServer() {
             if (cameraServerConnection != null) return
+            mainHandler.removeCallbacks(cameraBindRetry)
+            if (SystemClock.uptimeMillis() < cameraExitDeadline && isCameraProcessAlive()) {
+                mainHandler.postDelayed(cameraBindRetry, 100)
+                return
+            }
+            cameraExitDeadline = 0L
             KlipperApp.INSTANCE.bindService(Intent(KlipperApp.INSTANCE, CameraService::class.java), object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, service: IBinder) {}
                 override fun onServiceDisconnected(name: ComponentName) {}
@@ -697,12 +721,15 @@ class KlipperInstance {
             }
         }
 
-        // Must run on the main thread. Stops the camera server if it is bound.
+        // Must run on the main thread. Stops the camera server if it is bound,
+        // and drops a bind still waiting for the old process to exit.
         private fun unbindCameraServer() {
+            mainHandler.removeCallbacks(cameraBindRetry)
             if (cameraServerConnection == null) return
             try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
             try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
             cameraServerConnection = null
+            cameraExitDeadline = SystemClock.uptimeMillis() + CAMERA_EXIT_WAIT_MS
         }
 
         // CameraService lives in its own :camera process, so it never observes a

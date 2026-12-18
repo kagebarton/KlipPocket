@@ -93,7 +93,7 @@ private class FakeControl : ControlBackend {
         added += listOf(name, config, autostart)
         return null
     }
-    override fun camera() = JSONObject("{\"enabled\":$cameraOn,\"permission\":true,\"focusSupported\":true,\"flashSupported\":true,\"flash\":$flashOn}")
+    override fun camera() = JSONObject("{\"enabled\":$cameraOn,\"running\":$cameraOn,\"permission\":true,\"focusSupported\":true,\"flashSupported\":true,\"flash\":$flashOn}")
     override fun openCameraStream() = if (cameraOn) CameraFeed("multipart/x-mixed-replace; boundary=camera-frame",
         ByteArrayInputStream("--camera-frame\r\nframe".toByteArray())) else null
     override fun focusAt(x: Float, y: Float) { focus = x to y }

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +60,9 @@ import kotlinx.coroutines.withContext
 import ru.ytkab0bp.beamklipper.KlipperApp
 import ru.ytkab0bp.beamklipper.R
 import ru.ytkab0bp.beamklipper.service.CameraService
+import ru.ytkab0bp.beamklipper.ui.state.AppState
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.CameraFocus
 import ru.ytkab0bp.beamklipper.utils.CameraTorchClient
@@ -125,6 +128,9 @@ fun CameraPreviewScreen() {
         }
     }
 
+    // With MJPEG off the LAN gets no stream, so its address is not shown.
+    val mjpeg by AppState.cameraMjpegEnabled.collectAsStateWithLifecycle()
+    val lanStream = CameraStreams.servesStream(mjpeg, loopback = false)
     var addresses by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -149,10 +155,12 @@ fun CameraPreviewScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text(stringResource(R.string.CameraPreview), style = MaterialTheme.typography.headlineMedium, color = Ink)
         Spacer(Modifier.height(12.dp))
-        Text(stringResource(R.string.CameraServerAddress), style = MaterialTheme.typography.labelMedium, color = Ink)
-        if (addresses.isEmpty()) Text(stringResource(R.string.CameraServerNoAddress), color = Ink)
-        else addresses.forEach { Text(it, color = Ink) }
-        Spacer(Modifier.height(12.dp))
+        if (lanStream) {
+            Text(stringResource(R.string.CameraServerAddress), style = MaterialTheme.typography.labelMedium, color = Ink)
+            if (addresses.isEmpty()) Text(stringResource(R.string.CameraServerNoAddress), color = Ink)
+            else addresses.forEach { Text(it, color = Ink) }
+            Spacer(Modifier.height(12.dp))
+        }
         if (!granted) {
             Text(stringResource(R.string.CameraPreviewPermission), color = Ink)
             Spacer(Modifier.height(12.dp))
