@@ -76,6 +76,12 @@ From Ken (2026-12-18, after the smoke test, §11 finding 3):
   fixes, and the upstream PR should not add code only to delete it. The old tip stays reachable as
   `archive/feat/webrtc-camera-c4`.
 
+From Ken (2026-12-18, the range-stretched WebRTC picture, §11 smoke finding 1):
+
+- **Fixed in C11's native converter**, not as a Kotlin commit now: the scaling rides the copy C11
+  already makes, at almost no cost, where a Kotlin pass would turn today's bulk copy into a per-byte
+  loop on `IO_POOL`. Until C11 the WebRTC picture stays stretched; that is known, not a finding.
+
 From Ken (2026-12-18, 4:3 sizes):
 
 - **Two 4:3 sizes in the Camera resolution setting**, 1280×960 and 1440×1080, as new entries after
@@ -753,8 +759,8 @@ Stop: checkpoint, wait for Ken.
 
 ### C4R. Rebuild the branch without C4 (no new upstream commit)
 
-Why: §1, ruling 2026-12-18. Runs after the smoke test (done, §11) and before the range-stretch fix
-(§11 finding 1) and C6, so both land on the rebuilt branch. Start from `feat/webrtc-camera` at
+Why: §1, ruling 2026-12-18. Runs after the smoke test (done, §11) and before C6, which lands on the
+rebuilt branch. Start from `feat/webrtc-camera` at
 275c35b, clean. No interactive rebase: cherry-pick onto a new branch.
 
 Steps:
@@ -1015,7 +1021,9 @@ Review: with C11. Stop: no, go on to C11.
 ### C11. `fix(camera): hand WebRTC frames it can encode without converting`
 
 Why: §6 item 19. A pooled I420 frame that libwebrtc uses as is: no allocation and no conversion per
-viewer, one copy into each viewer's encoder.
+viewer, one copy into each viewer's encoder. Also the range fix (§1, ruling 2026-12-18; §11 smoke
+finding 1): the camera's frames are full range (dataspace JFIF, 0x8c20000 in `dumpsys
+media.camera`), H.264 is taken as limited range, so the I420 output is scaled on the way.
 
 Files: `app/src/main/jni/camera_frame.c`, `camera_frame.h`, `camera_frame_jni.c`;
 `utils/CameraFrameNative.kt`; `utils/CameraRules.kt`; `service/CameraService.kt`;
@@ -1028,6 +1036,10 @@ Steps:
    (stride `width / 2`). One chroma loop serves both outputs: it takes a U and a V destination and
    an output step (NV21: V at `base`, U at `base + 1`, step 2; I420: two planes, step 1). No second
    copy of the row walk.
+   Range: the I420 output goes through two 256-entry tables, `static const`, built from
+   `Y' = 16 + round(Y * 219 / 255)` and `C' = 128 + round((C - 128) * 224 / 255)` (so 0-255 becomes
+   16-235 for Y, 16-240 for U and V, and 128 stays 128). The lookup sits in the same loops; the NV21
+   output (MJPEG, which is full range like JFIF) is not scaled.
 2. JNI: `CameraFrameNative.toI420(y, u, v: ByteBuffer, yRowStride, uvRowStride, uvPixelStride,
    width, height, out: ByteBuffer): Boolean`; false when `out` isn't direct or is too small, as in C7.
 3. `FrameBufferPool` becomes `FrameBufferPool<T>(max, allocate: (Int) -> T, sizeOf: (T) -> Int)`,
@@ -1044,7 +1056,8 @@ Steps:
 Tests:
 
 - `camera_frame_test.c`: I420 output against expected arrays on tight NV21, padded and planar
-  inputs; I420 and NV21 of the same frame hold the same Y, U and V values.
+  inputs; each I420 value is the NV21 value of the same frame through the tables.
+- The tables: Y 0 → 16, 255 → 235; U/V 0 → 16, 128 → 128, 255 → 240; both never decrease.
 - `FrameBufferPool<ByteBuffer>`: a buffer of the same capacity is reused, another capacity is
   dropped; the `ByteArray` tests still pass.
 
@@ -1057,7 +1070,7 @@ the app and the dashboard):
 /code-review high <C7>^..<C11> on feat/webrtc-camera
 Files: app/src/main/jni/camera_frame.c, camera_frame_jni.c, app/CMakeLists.txt, utils/CameraFrameNative.kt, utils/CameraRules.kt, service/CameraService.kt, service/WebRTCManager.kt, utils/Prefs.kt, utils/SettingsRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js, app/src/test/native/camera_frame_test.c, app/src/test/python/test_camera_frame.py
 Spec: docs/dev/webrtc-camera-plan.md on aquila, §6 items 16-20, §8.9, C7-C11
-Correctness: the converter turns clockwise like Matrix.postRotate, honours row and pixel strides, keeps V/U pairs, swaps the size for 90/270, and writes no byte past the frame; I420 plane offsets and strides match JavaI420Buffer.wrap; MAINTAIN_RESOLUTION and the bitrate land on the sender in both flows; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
+Correctness: the converter turns clockwise like Matrix.postRotate, honours row and pixel strides, keeps V/U pairs, swaps the size for 90/270, and writes no byte past the frame; I420 plane offsets and strides match JavaI420Buffer.wrap; the range tables apply to I420 only, never to the MJPEG frame; MAINTAIN_RESOLUTION and the bitrate land on the sender in both flows; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
 Simplicity: rotateJpeg and its imports gone; one row walk and one chroma loop for both outputs; one generic FrameBufferPool; the setting copies the resolution setting's path, no new mechanism
 Robustness: every pooled array, direct buffer and JPEG output given back at most once, including when libwebrtc releases late or a viewer's thread has quit; the JNI checks (direct buffers, sizes, rotation, even sizes) before writing; a converter failure drops the frame without killing :camera; a fixed rate the camera lacks falls back to Auto; applySetting rejects values outside the options
 Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
@@ -1130,6 +1143,9 @@ Steps:
 
 Nothing is deleted: C11's path is the fallback.
 
+Range: no scaling here. The GPU samples the camera's texture as RGB, and the encoder's input
+surface converts that to its own YUV range. G21 checks it the way §11 smoke finding 1 measured it.
+
 Strings (same locale check as §8.6):
 
 | Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
@@ -1196,14 +1212,14 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G11 | Recovery | Laptop Wi-Fi off for 10 s: stream comes back by itself. Closing the tab: "Closing WebRTC peer" in logcat within 30 s. Four viewers: oldest evicted, no crash |
 | G12 | Printer timing under load (added: aquila plan Risk 1) | A soak pass of `gxp_cold_x9.gcode` (or a real print) with Mainsail on WebRTC throughout: no "Timer too close" or "Lost communication", `srtt` in the 2026-12-06 band (7-13 ms), retransmits comparable; note `:camera` CPU from `top` |
 | G13 | Boot | Reboot with autostart: the hand-added WebRTC camera plays in Mainsail and the dashboard plays |
-| G14 | Medium (1280×720), then High (1920×1080) | WebRTC and MJPEG pictures upright, not skewed, correct colors, at rotation 0 and 90 |
+| G14 | Medium (1280×720), then High (1920×1080) | WebRTC and MJPEG pictures upright, not skewed, correct colors, at rotation 0 and 90. Range (C11): luma percentiles of a WebRTC screenshot are within a few levels of a `/snapshot` taken at the same time, measured as in §11 smoke finding 1 |
 | G15 | MJPEG with rotation (C7): Medium, rotation 90, WebRTC off or no WebRTC viewer | From a laptop, `timeout 10 curl -s -o s.bin http://<ip>:8889/stream; grep -ac "Content-Type: image/jpeg" s.bin` gives clearly more than the 59 frames in §11; the picture faces the same way as before C7, is not mirrored, and has correct colors; repeat at rotation 180 and 270; `/snapshot` faces the same way; note the `IO_POOL` thread's CPU in `top -H` |
 | G16 | Frame rate (C8): Medium, rotation 0, room light on | Setting present in the app and the dashboard, default Auto; Auto gives about 20 fps as in §11; Fixed 24 gives about 24 fps (same `curl` count over 10 s) and `adb shell dumpsys media.camera` shows `aeTargetFpsRange [24 24]`; with the room light off, Fixed 24 holds about 24 fps; note the picture's grain; the choice survives an app restart |
 | G17 | Resolution held (C9): High, rotation 0, WebRTC only, Mainsail in Chrome | In `chrome://webrtc-internals`, the inbound video's frame width and height stay 1920×1080 for 2 minutes, with the room light on and off; note the bitrate. Repeat in Firefox (`about:webrtc`) |
 | G18 | CPU at High (C11): rotation 90, WebRTC only, no MJPEG client | `top -H` on `:camera` with one viewer, then two: note each busy thread's CPU and the fps the browser shows. These numbers decide whether the GPU-surface feed is built (§1) |
 | G19 | Rotation stays metadata | In the G17 session's SDP (offer and answer, both browsers), `urn:3gpp:video-orientation` is listed; the inbound frame is landscape at rotation 90 while the picture shows upright. If it is missing, note the browser: libwebrtc then turns frames on the CPU |
 | G20 | CPU with the GPU feed (C12, if built): G18's setup, WebRTC resolution High | logcat's open line shows two outputs and the hardware level (record it); `top -H` on `:camera` with one viewer, then two, next to G18's numbers; the browser shows the camera's frame rate; note `dumpsys battery` temperature after 10 minutes, next to the same after C11 |
-| G21 | Picture with the GPU feed (C12) | WebRTC upright, not mirrored, correct colors, facing the same way as MJPEG at rotation 0, 90, 180 and 270; G19 still holds; dashboard tap-to-focus lands on the tapped spot at 0 and 90 |
+| G21 | Picture with the GPU feed (C12) | WebRTC upright, not mirrored, correct colors, facing the same way as MJPEG at rotation 0, 90, 180 and 270; G19 still holds; dashboard tap-to-focus lands on the tapped spot at 0 and 90; range as in G14 |
 | G22 | Two sizes (C12): WebRTC High, Camera resolution Low | Inbound frame 1920×1080 in `chrome://webrtc-internals` while `/snapshot` is 640×480; a WebRTC and an MJPEG viewer play together; after the upgrade the WebRTC row reads Medium, app and dashboard; the hint shows under Camera resolution |
 | G23 | WebRTC off and the fallback (C12) | WebRTC switch off: logcat shows a one-output session and MJPEG plays. With a USB webcam, if one is at hand: either two outputs, or the refused line and WebRTC still plays at the MJPEG size. Without one: "not checked" |
 | G24 | 4:3 sizes (C8b) | The setting lists five sizes in the app and the dashboard; a saved Low, Medium or High is unchanged after the upgrade. At Medium 4:3 and High 4:3, rotation 0 and 90: `dumpsys media.camera` shows the ImageReader at 1280x960 / 1440x1080; `/snapshot` has that size (turned at 90); the WebRTC inbound frame matches; the picture is upright with correct colors and shows more of the scene than its 16:9 neighbour |
@@ -1334,7 +1350,7 @@ green). Ken's browser was Firefox; Fluidd was not tested (Ken doesn't use it), s
 
 **Findings**
 
-1. **WebRTC picture is range-stretched (a bug; fix before C6, Ken has not yet chosen how).** Mainsail
+1. **WebRTC picture is range-stretched (a bug; decided 2026-12-18: fixed in C11's converter, §1).** Mainsail
    showed the WebRTC and MJPEG tiles side by side, Ken noticed the WebRTC one is less well exposed.
    Luma percentiles (1st, 5th, 25th, 50th, 75th, 95th, 99th), from a screenshot and a `/snapshot`
    taken at the same time:
