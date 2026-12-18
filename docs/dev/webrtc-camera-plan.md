@@ -1239,9 +1239,53 @@ pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
 
 ### Smoke test (after C5)
 
+2026-12-18, Redmi Note 4, app 0.0.12 installed over the old build with `adb install -r` (same key, no
+uninstall). Build: `test/webrtc-smoke` at deac16c = `aquila` 9449a19 + a merge of `feat/webrtc-camera`
+275c35b + a one-line workflow change so `build-aquila-apk.yml` builds that branch (CI run 50393710238,
+green). Ken's browser was Firefox; Fluidd was not tested (Ken doesn't use it), so G4 is not run.
+
 | # | Result | Notes |
 |---|---|---|
-| G1, G2, G3 or G4, G5, G7, G8 | pending | build 275c35b |
+| G1 | pass | Both switches on, hint shown, dashboard card shows them |
+| G2 | pass | `klippocket_webcam.conf` held `webrtc-camerastreamer` and `http://192.168.1.3:8889/webrtc`; `[include klippocket_webcam.conf]` once in `moonraker.conf` (line 36); `failed_components` empty; Moonraker listed the webcam. The printer was not connected to Klippy, which does not matter here |
+| G3 | pass, H264 not read from the browser | Plays in Mainsail from a Firefox on the LAN; Ken saw no lag against MJPEG. `about:webrtc` (saved page): three sessions, ICE succeeded over the phone's host address, the longest took 21 MB in about 70 s. The codec is not in Firefox's saved page, and its SDP lists VP8 first on both sides, because `processAnswer` moves H264 up only after the browser answers. Phone side: `:camera` had two `MediaCodec_loop` threads, and logcat showed no errors, only "Closing WebRTC peer ... disconnected for 15s" after each tab close. H264 is inferred, not read from Chrome's `chrome://webrtc-internals` |
+| G4 | not run | Ken doesn't use Fluidd |
+| G5 | pass | Dashboard camera tab shows `WebRTC` and plays; tap-to-focus at rotation 0 and 90 and the flash worked, as Ken reported. Logcat shows the focus saves |
+| G7 | pass | After a printer start with WebRTC off: entry `mjpegstreamer`, include once, Moonraker lists it, `POST`, `OPTIONS` and `GET /webrtc` all 404, `/snapshot` 200, `/stream` gave 22 frames in 4 s; plays in Mainsail, dashboard says `MJPEG` |
+| G8 | pass | WebRTC on, MJPEG off, after a printer start: `/`, `/stream` and `/webcam/?action=stream` 404 from the laptop; `/snapshot` 200 (JPEG, about 99 KB); `OPTIONS /webrtc` 204, `GET` 405, a bad `POST` 400; entry back to `webrtc-camerastreamer`; Ken confirmed the preview tab and the dashboard still play |
+
+**Findings**
+
+1. **WebRTC picture is range-stretched (a bug; fix before C6, Ken has not yet chosen how).** Mainsail
+   showed the WebRTC and MJPEG tiles side by side, Ken noticed the WebRTC one is less well exposed.
+   Luma percentiles (1st, 5th, 25th, 50th, 75th, 95th, 99th), from a screenshot and a `/snapshot`
+   taken at the same time:
+
+   | Picture | 1 | 5 | 25 | 50 | 75 | 95 | 99 |
+   |---|---|---|---|---|---|---|---|
+   | MJPEG tile | 8 | 12 | 25 | 91 | 176 | 234 | 237 |
+   | `/snapshot` | 8 | 12 | 25 | 92 | 178 | 235 | 238 |
+   | WebRTC tile | 0 | 0 | 11 | 88 | 186 | 244 | 247 |
+   | `/snapshot` stretched from 16-235 to 0-255 | 0 | 0 | 10 | 88 | 189 | 255 | 255 |
+
+   The camera's frames are full range and `pushFrame` sends them to the H264 encoder unscaled. Browsers
+   take H264 as limited range (16-235) and expand it again, so blacks crush and highlights clip. The
+   fix is to scale Y into 16-235 and U and V into 16-240 on the WebRTC copy: now as a small Kotlin
+   commit on the feature branch (replaced by C11), or only in C11's native converter. Either way C11
+   must do the scaling. G14 ("correct colors") would have caught it.
+2. **The picture starts small and grows.** In the longest session the inbound frame went 320x176,
+   480x240, 640x352, 960x528, 1280x720 over about 45 s; the other two reached 1280x720 in 8-20 s.
+   About 15-17 fps, rotation 0. This is the behaviour C9 targets; G17 measures it.
+3. **The generated `klippocket` camera can't be deleted in Mainsail.** It comes from the include
+   file, and Mainsail deletes only cameras in Moonraker's database. Ken wants the generated entry
+   dropped, so users add the WebRTC camera by hand as they do the MJPEG one (option 3). An Opus
+   session is to give a recommendation first. Not decided.
+4. **Both streams off.** Ken asked whether the camera server switch should turn itself off. Not
+   changed: the camera already doesn't start, and the app can't turn the switch back on without the
+   camera permission prompt. An optional subtitle on that row ("No stream is on, so the camera is
+   off") is the only change proposed. Not decided.
+5. **Not checked:** G9 (Ken turned both streams off afterwards but I did not read the include file or
+   the notification in that state), G10 to G23.
 
 ### GATE (date, app build hash)
 
