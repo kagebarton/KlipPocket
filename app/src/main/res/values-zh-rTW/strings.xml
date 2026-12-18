@@ -49,6 +49,9 @@
     <string name="Settings">設定</string>
     <string name="Camera">相機</string>
     <string name="EnableCamera">啟用相機伺服器</string>
+    <string name="CameraMjpeg">MJPEG 影像串流</string>
+    <string name="CameraWebRtc">WebRTC 影像串流</string>
+    <string name="CameraStreamsHint">開啟 WebRTC 時，Fluidd 和 Mainsail 使用 WebRTC，否則使用 MJPEG。變更會在下次啟動印表機後生效。兩者皆關閉時，相機不會啟動。</string>
     <string name="CameraSource">相機來源</string>
     <string name="CameraSourceTitle">選擇相機來源</string>
     <string name="CameraSourceAuto">自動（優先使用 USB 相機）</string>

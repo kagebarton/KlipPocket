@@ -96,6 +96,34 @@ class PrefsSettersTest {
     }
 
     @Test
+    fun `the stream switches are stored`() {
+        Prefs.isCameraMjpegEnabled = false
+        assertFalse(Prefs.isCameraMjpegEnabled)
+        assertTrue(Prefs.isCameraWebRtcEnabled)
+        Prefs.isCameraWebRtcEnabled = false
+        assertFalse(Prefs.isCameraWebRtcEnabled)
+        Prefs.isCameraMjpegEnabled = true
+        Prefs.isCameraWebRtcEnabled = true
+        assertTrue(Prefs.isCameraMjpegEnabled)
+        assertTrue(Prefs.isCameraWebRtcEnabled)
+    }
+
+    @Test
+    fun `the camera runs only with the permission and a stream on`() {
+        Prefs.isCameraEnabled = true
+        assertFalse("no camera permission", Prefs.isCameraRunning)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        assertTrue(Prefs.isCameraRunning)
+        Prefs.isCameraMjpegEnabled = false
+        assertTrue(Prefs.isCameraRunning)
+        Prefs.isCameraWebRtcEnabled = false
+        assertFalse("both streams off", Prefs.isCameraRunning)
+        Prefs.isCameraWebRtcEnabled = true
+        Prefs.isCameraEnabled = false
+        assertFalse("master switch off", Prefs.isCameraRunning)
+    }
+
+    @Test
     fun `the remote access switches are stored`() {
         Prefs.isOctoEverywhereEnabled = true
         Prefs.isObicoEnabled = true

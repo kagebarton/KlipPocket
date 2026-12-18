@@ -55,6 +55,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val webFrontend: StateFlow<String> = AppState.webFrontend
     val usbNaming: StateFlow<Int> = AppState.usbNaming
     val cameraEnabled: StateFlow<Boolean> = AppState.cameraEnabled
+    val cameraMjpegEnabled: StateFlow<Boolean> = AppState.cameraMjpegEnabled
+    val cameraWebRtcEnabled: StateFlow<Boolean> = AppState.cameraWebRtcEnabled
     val cameraSourceId: StateFlow<String?> = AppState.cameraSourceId
     val cameraRotation: StateFlow<Int> = AppState.cameraRotation
     val cameraResolution: StateFlow<Int> = AppState.cameraResolution
@@ -103,14 +105,24 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCameraEnabled(enabled: Boolean) {
         Prefs.isCameraEnabled = enabled
-        KlipperInstance.onCameraConfigChanged(enabled)
+        KlipperInstance.onCameraConfigChanged(Prefs.isCameraRunning)
     }
 
     fun refreshCameraSwitch(granted: Boolean) {
         if (granted) {
             Prefs.isCameraEnabled = true
-            KlipperInstance.onCameraConfigChanged(true)
+            KlipperInstance.onCameraConfigChanged(Prefs.isCameraRunning)
         }
+    }
+
+    fun setCameraMjpegEnabled(enabled: Boolean) {
+        Prefs.isCameraMjpegEnabled = enabled
+        KlipperInstance.onCameraStreamsChanged()
+    }
+
+    fun setCameraWebRtcEnabled(enabled: Boolean) {
+        Prefs.isCameraWebRtcEnabled = enabled
+        KlipperInstance.onCameraStreamsChanged()
     }
 
     fun setOctoEverywhereEnabled(enabled: Boolean) {

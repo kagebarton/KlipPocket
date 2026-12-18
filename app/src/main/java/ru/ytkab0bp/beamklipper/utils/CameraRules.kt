@@ -115,6 +115,31 @@ class JpegQualityController(
     }
 }
 
+// Which camera streams run and which one Moonraker lists. The master switch
+// ("Enable camera server") comes first: with both streams off there is nothing
+// to serve, so the camera does not start at all.
+object CameraStreams {
+    // The camera service as Moonraker names it in a [webcam] section.
+    enum class Service(val moonrakerName: String) {
+        WEBRTC("webrtc-camerastreamer"),
+        MJPEG("mjpegstreamer")
+    }
+
+    fun shouldRun(enabled: Boolean, mjpeg: Boolean, webrtc: Boolean): Boolean = enabled && (mjpeg || webrtc)
+
+    // MJPEG off refuses the stream to the LAN only: the app's preview tab and
+    // the dashboard's relay read it over loopback.
+    fun servesStream(mjpeg: Boolean, loopback: Boolean): Boolean = mjpeg || loopback
+
+    // The one camera Fluidd and Mainsail are told about: WebRTC when it is on,
+    // else MJPEG, else none.
+    fun listed(enabled: Boolean, mjpeg: Boolean, webrtc: Boolean): Service? = when {
+        !shouldRun(enabled, mjpeg, webrtc) -> null
+        webrtc -> Service.WEBRTC
+        else -> Service.MJPEG
+    }
+}
+
 // A small pool of frame-sized arrays, so a frame costs no allocation at 30 fps.
 // Arrays come back from several threads, libwebrtc's among them, sometimes after
 // the call that took them has returned.

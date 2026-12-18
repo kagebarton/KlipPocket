@@ -520,3 +520,47 @@ class FrameBufferPoolTest {
         assertEquals(2, taken.count { t -> arrays.any { it === t } })
     }
 }
+
+class CameraStreamsTest {
+    @Test
+    fun `the camera runs only when enabled with at least one stream`() {
+        for (enabled in listOf(false, true)) for (mjpeg in listOf(false, true)) for (webrtc in listOf(false, true)) {
+            assertEquals(
+                "enabled=$enabled mjpeg=$mjpeg webrtc=$webrtc",
+                enabled && (mjpeg || webrtc),
+                CameraStreams.shouldRun(enabled, mjpeg, webrtc)
+            )
+        }
+    }
+
+    @Test
+    fun `the stream is served to the LAN only with MJPEG on`() {
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = true))
+        assertFalse(CameraStreams.servesStream(mjpeg = false, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = false, loopback = true))
+    }
+
+    @Test
+    fun `WebRTC is listed when both streams are on`() {
+        assertEquals(CameraStreams.Service.WEBRTC, CameraStreams.listed(enabled = true, mjpeg = true, webrtc = true))
+        assertEquals(CameraStreams.Service.WEBRTC, CameraStreams.listed(enabled = true, mjpeg = false, webrtc = true))
+    }
+
+    @Test
+    fun `MJPEG is listed when it is the only stream`() {
+        assertEquals(CameraStreams.Service.MJPEG, CameraStreams.listed(enabled = true, mjpeg = true, webrtc = false))
+    }
+
+    @Test
+    fun `nothing is listed when the camera does not run`() {
+        assertNull(CameraStreams.listed(enabled = true, mjpeg = false, webrtc = false))
+        assertNull(CameraStreams.listed(enabled = false, mjpeg = true, webrtc = true))
+    }
+
+    @Test
+    fun `the services carry Moonraker's names`() {
+        assertEquals("webrtc-camerastreamer", CameraStreams.Service.WEBRTC.moonrakerName)
+        assertEquals("mjpegstreamer", CameraStreams.Service.MJPEG.moonrakerName)
+    }
+}

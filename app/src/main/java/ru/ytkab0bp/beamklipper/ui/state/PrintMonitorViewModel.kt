@@ -36,7 +36,7 @@ class PrintMonitorViewModel(app: Application): AndroidViewModel(app) {
     val instanceStates: StateFlow<Map<String, KlipperInstance.State>> = AppState.instanceStates
     val webState: StateFlow<KlipperInstance.State> = AppState.webState
     val webFrontend: StateFlow<String> = AppState.webFrontend
-    val cameraEnabled: StateFlow<Boolean> = AppState.cameraEnabled
+    val cameraRunning: StateFlow<Boolean> = AppState.cameraRunning
     val selectedInstanceId = mutableStateOf<String?>(null)
 
     fun selectInstance(id: String?) {

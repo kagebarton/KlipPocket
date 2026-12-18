@@ -114,6 +114,8 @@ fun ConfigScreen(
     val webFrontend by viewModel.webFrontend.collectAsStateWithLifecycle()
     val usbNaming by viewModel.usbNaming.collectAsStateWithLifecycle()
     val cameraEnabled by viewModel.cameraEnabled.collectAsStateWithLifecycle()
+    val cameraMjpegEnabled by viewModel.cameraMjpegEnabled.collectAsStateWithLifecycle()
+    val cameraWebRtcEnabled by viewModel.cameraWebRtcEnabled.collectAsStateWithLifecycle()
     val cameraSourceId by viewModel.cameraSourceId.collectAsStateWithLifecycle()
     val cameraRotation by viewModel.cameraRotation.collectAsStateWithLifecycle()
     val cameraResolution by viewModel.cameraResolution.collectAsStateWithLifecycle()
@@ -359,6 +361,20 @@ fun ConfigScreen(
                 }
             }
         )
+        Spacer(Modifier.height(8.dp))
+        KlipSwitchRow(
+            title = stringResource(R.string.CameraMjpeg),
+            checked = cameraMjpegEnabled,
+            onCheckedChange = { checked -> viewModel.setCameraMjpegEnabled(checked) }
+        )
+        Spacer(Modifier.height(8.dp))
+        KlipSwitchRow(
+            title = stringResource(R.string.CameraWebRtc),
+            checked = cameraWebRtcEnabled,
+            onCheckedChange = { checked -> viewModel.setCameraWebRtcEnabled(checked) }
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.CameraStreamsHint), style = MaterialTheme.typography.bodyMedium, color = InkMuted)
         Spacer(Modifier.height(8.dp))
         KlipValueRow(
             title = stringResource(R.string.CameraSource),

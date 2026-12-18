@@ -50,6 +50,9 @@
     <string name="Settings">Settings</string>
     <string name="Camera">Camera</string>
     <string name="EnableCamera">Enable camera server</string>
+    <string name="CameraMjpeg">MJPEG stream</string>
+    <string name="CameraWebRtc">WebRTC stream</string>
+    <string name="CameraStreamsHint">Fluidd and Mainsail get WebRTC when it is on, otherwise MJPEG. They see a change after the next printer start. With both off, the camera does not start.</string>
     <string name="CameraSource">Camera source</string>
     <string name="CameraSourceTitle">Select camera source</string>
     <string name="CameraSourceAuto">Automatic (prefer USB webcam)</string>

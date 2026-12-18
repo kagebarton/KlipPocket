@@ -49,6 +49,9 @@
     <string name="Settings">Настройки</string>
     <string name="Camera">Камера</string>
     <string name="EnableCamera">Включить сервер камеры</string>
+    <string name="CameraMjpeg">Поток MJPEG</string>
+    <string name="CameraWebRtc">Поток WebRTC</string>
+    <string name="CameraStreamsHint">Fluidd и Mainsail получают WebRTC, если он включён, иначе MJPEG. Изменение вступит в силу после следующего запуска принтера. Если оба выключены, камера не запускается.</string>
     <string name="CameraSource">Источник камеры</string>
     <string name="CameraSourceTitle">Выберите источник камеры</string>
     <string name="CameraSourceAuto">Автоматически (предпочитать USB камеру)</string>
