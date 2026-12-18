@@ -37,8 +37,8 @@ internal fun answerWebRtc(sock: Socket, requestLine: String, headers: Map<String
 
 private fun signalingAnswer(sock: Socket, requestLine: String, headers: Map<String, String>?, webRtc: WebRTCManager?): ByteArray {
     val input = sock.getInputStream()
-    if (headers == null) return CameraHttp.statusResponse(400)
     if (webRtc == null) return CameraHttp.statusResponse(404)
+    if (headers == null) return CameraHttp.statusResponse(400)
     when (CameraHttp.requestMethod(requestLine)) {
         "OPTIONS" -> return CameraHttp.preflightResponse()
         "POST" -> {}

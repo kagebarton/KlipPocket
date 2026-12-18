@@ -49,6 +49,9 @@
     <string name="Settings">设置</string>
     <string name="Camera">摄像头</string>
     <string name="EnableCamera">启用摄像头服务器</string>
+    <string name="CameraMjpeg">MJPEG 视频流</string>
+    <string name="CameraWebRtc">WebRTC 视频流</string>
+    <string name="CameraStreamsHint">关闭 MJPEG 后，其他设备无法获取视频流；本应用和 Dashboard 仍可使用。两者都关闭时，摄像头不会启动。</string>
     <string name="CameraSource">摄像头来源</string>
     <string name="CameraSourceTitle">选择摄像头来源</string>
     <string name="CameraSourceAuto">自动（优先使用 USB 摄像头）</string>

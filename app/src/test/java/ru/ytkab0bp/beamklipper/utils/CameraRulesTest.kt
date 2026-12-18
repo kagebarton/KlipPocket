@@ -520,3 +520,24 @@ class FrameBufferPoolTest {
         assertEquals(2, taken.count { t -> arrays.any { it === t } })
     }
 }
+
+class CameraStreamsTest {
+    @Test
+    fun `the camera runs only when enabled with at least one stream`() {
+        for (enabled in listOf(false, true)) for (mjpeg in listOf(false, true)) for (webrtc in listOf(false, true)) {
+            assertEquals(
+                "enabled=$enabled mjpeg=$mjpeg webrtc=$webrtc",
+                enabled && (mjpeg || webrtc),
+                CameraStreams.shouldRun(enabled, mjpeg, webrtc)
+            )
+        }
+    }
+
+    @Test
+    fun `the stream is served to the LAN only with MJPEG on`() {
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = true))
+        assertFalse(CameraStreams.servesStream(mjpeg = false, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = false, loopback = true))
+    }
+}

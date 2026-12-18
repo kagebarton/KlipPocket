@@ -25,10 +25,26 @@ class PrefsTest {
         assertNull(Prefs.cameraId)
         assertEquals(0, Prefs.cameraRotation)
         assertEquals(1f, Prefs.cameraZoom, 0f)
+        assertTrue(Prefs.isCameraMjpegEnabled)
+        assertTrue(Prefs.isCameraWebRtcEnabled)
         assertFalse(Prefs.isOctoEverywhereEnabled)
         assertFalse(Prefs.isObicoEnabled)
         assertEquals(Prefs.OBICO_CLOUD_URL, Prefs.obicoServerUrl)
         assertEquals(Prefs.USB_DEVICE_NAMING_BY_PATH, Prefs.usbDeviceNaming)
+    }
+
+    @Test
+    fun `the camera runs only when it is enabled and a stream is on`() {
+        prefs("camera_enabled" to true)
+        assertTrue(Prefs.isCameraRunning)
+        prefs("camera_enabled" to true, "camera_mjpeg" to false)
+        assertTrue(Prefs.isCameraRunning)
+        prefs("camera_enabled" to true, "camera_webrtc" to false)
+        assertTrue(Prefs.isCameraRunning)
+        prefs("camera_enabled" to true, "camera_mjpeg" to false, "camera_webrtc" to false)
+        assertFalse(Prefs.isCameraRunning)
+        prefs("camera_mjpeg" to true, "camera_webrtc" to true)
+        assertFalse(Prefs.isCameraRunning)
     }
 
     @Test

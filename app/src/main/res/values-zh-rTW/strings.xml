@@ -49,6 +49,9 @@
     <string name="Settings">設定</string>
     <string name="Camera">相機</string>
     <string name="EnableCamera">啟用相機伺服器</string>
+    <string name="CameraMjpeg">MJPEG 影像串流</string>
+    <string name="CameraWebRtc">WebRTC 影像串流</string>
+    <string name="CameraStreamsHint">關閉 MJPEG 後，其他裝置無法取得影像串流；本應用程式和 Dashboard 仍可使用。兩者皆關閉時，相機不會啟動。</string>
     <string name="CameraSource">相機來源</string>
     <string name="CameraSourceTitle">選擇相機來源</string>
     <string name="CameraSourceAuto">自動（優先使用 USB 相機）</string>

@@ -240,6 +240,28 @@ object Prefs {
             AppState.updateCameraEnabled()
         }
 
+    // The two streams the camera server offers, both on unless turned off.
+    // :camera reads them only as they were when it started, so the setters'
+    // callers restart it (KlipperInstance.onCameraStreamsChanged).
+    var isCameraMjpegEnabled: Boolean
+        get() = getSafeBoolean("camera_mjpeg", true)
+        set(value) {
+            mPrefs.edit().putBoolean("camera_mjpeg", value).apply()
+            AppState.updateCameraStreams()
+        }
+
+    var isCameraWebRtcEnabled: Boolean
+        get() = getSafeBoolean("camera_webrtc", true)
+        set(value) {
+            mPrefs.edit().putBoolean("camera_webrtc", value).apply()
+            AppState.updateCameraStreams()
+        }
+
+    // Whether the camera server should be up: the master switch with at least
+    // one stream on. Everything that starts or shows the camera asks this.
+    val isCameraRunning: Boolean
+        get() = CameraStreams.shouldRun(isCameraEnabled, isCameraMjpegEnabled, isCameraWebRtcEnabled)
+
     var isOctoEverywhereEnabled: Boolean
         get() = getSafeBoolean("octoeverywhere_enabled", false)
         set(value) {

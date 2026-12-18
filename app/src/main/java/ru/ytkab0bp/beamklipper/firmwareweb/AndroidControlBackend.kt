@@ -202,7 +202,7 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
         .put("flash", CameraTorchClient.request("status") ?: Prefs.isFlashlightEnabled)
 
     override fun openCameraStream(): CameraFeed? {
-        if (!Prefs.isCameraEnabled) return null
+        if (!Prefs.isCameraRunning) return null
         val socket = Socket()
         return try {
             socket.connect(InetSocketAddress("127.0.0.1", CAMERA_PORT), 1500)

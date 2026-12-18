@@ -451,7 +451,7 @@ class KlipperInstance {
                     }.also { webServerConnection = it }, Context.BIND_AUTO_CREATE)
                 }
 
-                if (Prefs.isCameraEnabled) bindCameraServer()
+                if (Prefs.isCameraRunning) bindCameraServer()
 
                 // OctoEverywhere is one companion process for the whole app (like the
                 // camera server), bound to whichever instance happened to reach RUNNING
@@ -683,7 +683,7 @@ class KlipperInstance {
         // can't be started from the background on recent Android versions).
         @JvmStatic
         fun ensureCameraServer() {
-            mainHandler.post { if (Prefs.isCameraEnabled) bindCameraServer() }
+            mainHandler.post { if (Prefs.isCameraRunning) bindCameraServer() }
         }
 
         @JvmStatic
@@ -691,27 +691,38 @@ class KlipperInstance {
             mainHandler.post {
                 if (enable) {
                     bindCameraServer()
-                } else if (cameraServerConnection != null && !enable) {
-                    try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
-                    try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
-                    cameraServerConnection = null
+                } else {
+                    unbindCameraServer()
                 }
             }
         }
 
+        // Must run on the main thread. Stops the camera server if it is bound.
+        private fun unbindCameraServer() {
+            if (cameraServerConnection == null) return
+            try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
+            try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
+            cameraServerConnection = null
+        }
+
+        // CameraService lives in its own :camera process, so it never observes a
+        // SharedPreferences write made from here — only a fresh process start reads
+        // the new Prefs truthfully. Bounce it so a change takes effect.
+        private fun restartCameraServer() {
+            unbindCameraServer()
+            if (Prefs.isCameraRunning) bindCameraServer()
+        }
+
         @JvmStatic
         fun onCameraSourceChanged() {
-            mainHandler.post {
-                // CameraService lives in its own :camera process, so it never observes a
-                // SharedPreferences write made from here — only a fresh process start reads
-                // Prefs.cameraId truthfully. Bounce it so the new pick takes effect.
-                if (cameraServerConnection != null) {
-                    try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
-                    try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
-                    cameraServerConnection = null
-                    if (Prefs.isCameraEnabled) bindCameraServer()
-                }
-            }
+            mainHandler.post { if (cameraServerConnection != null) restartCameraServer() }
+        }
+
+        // A stream switch changed: the camera may have to start, stop or restart,
+        // whether or not it is up now.
+        @JvmStatic
+        fun onCameraStreamsChanged() {
+            mainHandler.post { restartCameraServer() }
         }
 
         @JvmStatic

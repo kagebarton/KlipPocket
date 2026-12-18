@@ -49,6 +49,9 @@
     <string name="Settings">Configurações</string>
     <string name="Camera">Câmera</string>
     <string name="EnableCamera">Ativar servidor de câmera</string>
+    <string name="CameraMjpeg">Stream MJPEG</string>
+    <string name="CameraWebRtc">Stream WebRTC</string>
+    <string name="CameraStreamsHint">Com o MJPEG desativado, outros dispositivos não recebem o stream; este app e o Dashboard continuam recebendo. Com os dois desativados, a câmera não inicia.</string>
     <string name="CameraSource">Fonte da câmera</string>
     <string name="CameraSourceTitle">Selecionar fonte da câmera</string>
     <string name="CameraSourceAuto">Automático (prefere webcam USB)</string>

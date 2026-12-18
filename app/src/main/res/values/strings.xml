@@ -50,6 +50,9 @@
     <string name="Settings">Settings</string>
     <string name="Camera">Camera</string>
     <string name="EnableCamera">Enable camera server</string>
+    <string name="CameraMjpeg">MJPEG stream</string>
+    <string name="CameraWebRtc">WebRTC stream</string>
+    <string name="CameraStreamsHint">MJPEG off stops the stream for other devices; this app and the dashboard keep it. With both off, the camera does not start.</string>
     <string name="CameraSource">Camera source</string>
     <string name="CameraSourceTitle">Select camera source</string>
     <string name="CameraSourceAuto">Automatic (prefer USB webcam)</string>

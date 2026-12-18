@@ -48,6 +48,9 @@
     <string name="Settings">Ajustes</string>
     <string name="Camera">Cámara</string>
     <string name="EnableCamera">Activar servidor de cámara</string>
+    <string name="CameraMjpeg">Transmisión MJPEG</string>
+    <string name="CameraWebRtc">Transmisión WebRTC</string>
+    <string name="CameraStreamsHint">Con MJPEG desactivado, los demás dispositivos no reciben la transmisión; esta app y el panel la siguen recibiendo. Con ambos desactivados, la cámara no se inicia.</string>
     <string name="CameraSource">Fuente de cámara</string>
     <string name="CameraSourceTitle">Seleccionar fuente de cámara</string>
     <string name="CameraSourceAuto">Automática (prioriza webcam USB)</string>

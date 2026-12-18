@@ -45,6 +45,7 @@ import ru.ytkab0bp.beamklipper.utils.CameraZoom
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
 import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.Prefs
@@ -370,7 +371,8 @@ class CameraService : Service() {
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
         // Before the server, so a /webrtc request never finds it half made.
-        webRtc = WebRTCManager(applicationContext).also { it.init() }
+        // Without the manager the route answers 404 and no frame is pushed.
+        webRtc = if (Prefs.isCameraWebRtcEnabled) WebRTCManager(applicationContext).also { it.init() } else null
         serverThread = ServerThread(webRtc).also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -774,9 +776,14 @@ class CameraService : Service() {
                     answerTorch(sock, torch)
                 } else if (CameraHttp.isWebRtcRequest(requestLine)) {
                     answerWebRtc(sock, requestLine, headers, webRtc)
-                } else {
+                } else if (CameraHttp.isSnapshotRequest(requestLine) ||
+                    CameraStreams.servesStream(Prefs.isCameraMjpegEnabled, sock.inetAddress.isLoopbackAddress)
+                ) {
                     CameraHandlerThread(sock, requestLine)
                     handedOver = true
+                } else {
+                    // MJPEG is off and the viewer is on the LAN.
+                    sock.getOutputStream().apply { write(CameraHttp.statusResponse(404)); flush() }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Dropped a camera request: $e")
