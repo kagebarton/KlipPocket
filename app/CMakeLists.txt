@@ -28,6 +28,12 @@ add_library(beeper
         src/main/jni/beeper.cpp
 )
 
+add_library(camera_frame
+        SHARED
+        src/main/jni/camera_frame.c
+        src/main/jni/camera_frame_jni.c
+)
+
 add_library(klippy_chelper
         SHARED
         src/main/klipper/klippy/chelper/itersolve.c
