@@ -55,7 +55,7 @@ From Ken (2026-12-17, the GPU-surface spec, C12):
 
 - **Built only if G18 shows** less than the camera's frame rate with one viewer, or `:camera`'s
   busy threads together above about half of one core.
-- **WebRTC gets its own resolution setting**, the same three presets, default Medium (safe for
+- **WebRTC gets its own resolution setting**, the same presets as Camera resolution (five after C8b), default Medium (safe for
   weaker phones' encoders; Ken picks High).
 - **MJPEG keeps the Camera resolution setting**, which now sizes MJPEG, snapshots and timelapse
   only; a hint says so.
@@ -75,6 +75,12 @@ From Ken (2026-12-18, after the smoke test, §11 finding 3):
 - **The branch is rebuilt without C4** (C4R, §9), not reverted: f5699ad mixes C4 hardening with C3
   fixes, and the upstream PR should not add code only to delete it. The old tip stays reachable as
   `archive/feat/webrtc-camera-c4`.
+
+From Ken (2026-12-18, 4:3 sizes):
+
+- **Two 4:3 sizes in the Camera resolution setting**, 1280×960 and 1440×1080, as new entries after
+  High (C8b, §6 item 21). No separate aspect setting: the fewest places touched. On this branch, as
+  its own upstream commit, next to C8.
 
 Assumptions (say so if wrong):
 
@@ -296,6 +302,12 @@ is public in octo4a's history).
     doubles up to the frame's size, then `toByteArray` copies it again. octo4a `72627cd` keeps one.
     Here the bytes are still being written to viewers while the next frame encodes, so C10 pools
     two and gives them back through `deliverFrame`'s release callback, which is `{}` today.
+21. **Medium and High are 16:9; the sensor is 4:3.** Upstream's presets are 640×480, 1280×720 and
+    1920×1080. The Redmi's back sensor is 4208×3120 active (4:3), so the two larger presets are crops
+    of its view; at Ken's rotation 90 they cut the sides of the upright picture. The back camera
+    offers YUV 1280×960 and 1440×1080, every size at 30 fps (§11, "Camera sizes on the Redmi").
+    `onOpened` takes the offered size nearest the preset, so a camera without them gets a near one.
+    C8b adds them.
 14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
     run needs the workflow on `main`). A debug APK built on the dev machine has a different
     signature from the installed app, and uninstalling wipes the printer profile. See §10.
@@ -307,7 +319,7 @@ is public in octo4a's history).
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), WebRTC in the dashboard camera tab,
 strings in every locale, docs in every language, turning the JPEG frame without a second encode
-(C7), the frame-rate setting (C8), the CPU work per frame (C9-C11, §6 items 18-20), and the
+(C7), the frame-rate setting (C8), two 4:3 sizes (C8b), the CPU work per frame (C9-C11, §6 items 18-20), and the
 GPU-surface feed with its WebRTC resolution setting (C12, built only if G18 shows the need).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
@@ -915,7 +927,43 @@ Tests:
 
 Done: Kotlin and Python tests, build.
 
-Review: with C11. Stop: no, go on to C9.
+Review: with C11. Stop: no, go on to C8b.
+
+### C8b. `feat(camera): add 4:3 sizes to the resolution setting`
+
+Why: §6 item 21; ruling 2026-12-18.
+
+Files: `utils/Prefs.kt`, `utils/SettingsRules.kt`, `firmwareweb/AndroidControlBackend.kt`,
+`res/values*/strings.xml` (6 locales); tests `PrefsTest`, `PrefsSettersTest`, `SettingsRulesTest`.
+
+Steps:
+
+- `Prefs`: `CAMERA_RESOLUTION_MEDIUM_4_3 = 3`, `CAMERA_RESOLUTION_HIGH_4_3 = 4`; append
+  `1280 to 960` and `1440 to 1080` to `CAMERA_RESOLUTION_PRESETS`. Appended, so stored values 0-2
+  keep their meaning. The default stays Low; the comment on the presets names the two new ones.
+- `CameraResolutions.nameRes`: the two new strings.
+- `AndroidControlBackend`: the resolution options come from `CAMERA_RESOLUTION_PRESETS.indices`, and
+  `applySetting("cameraResolution")` accepts a value in those indices, not `0..2`. The picker lists
+  them in index order: Low, Medium, High, Medium 4:3, High 4:3.
+- No change to `CameraService`, the native converter or WebRTC: they take whatever size the camera
+  opens at.
+
+Strings (keep each locale's word for Medium and High; existing labels unchanged):
+
+| Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
+|---|---|---|---|---|---|---|
+| `CameraResolutionMedium43` | Medium 4:3 (1280×960) | Media 4:3 (1280×960) | Média 4:3 (1280×960) | Среднее 4:3 (1280×960) | 中 4:3（1280×960） | 中 4:3（1280×960） |
+| `CameraResolutionHigh43` | High 4:3 (1440×1080) | Alta 4:3 (1440×1080) | Alta 4:3 (1440×1080) | Высокое 4:3 (1440×1080) | 高 4:3（1440×1080） | 高 4:3（1440×1080） |
+
+Tests:
+
+- Stored 3 and 4 map to 1280×960 and 1440×1080; 0-2 unchanged.
+- Out of range clamps to the last preset (now High 4:3): update the two clamp tests
+  (`PrefsTest`, `PrefsSettersTest`) to expect the last index, not `CAMERA_RESOLUTION_HIGH`.
+- `nameRes`: each of the five has its own string.
+
+Done: tests and build. Review: Self-Review covers it (a few lines, no new logic). Stop: no, go on
+to C9.
 
 ### C9. `fix(camera): keep the WebRTC stream at the camera's resolution`
 
@@ -1158,6 +1206,7 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G21 | Picture with the GPU feed (C12) | WebRTC upright, not mirrored, correct colors, facing the same way as MJPEG at rotation 0, 90, 180 and 270; G19 still holds; dashboard tap-to-focus lands on the tapped spot at 0 and 90 |
 | G22 | Two sizes (C12): WebRTC High, Camera resolution Low | Inbound frame 1920×1080 in `chrome://webrtc-internals` while `/snapshot` is 640×480; a WebRTC and an MJPEG viewer play together; after the upgrade the WebRTC row reads Medium, app and dashboard; the hint shows under Camera resolution |
 | G23 | WebRTC off and the fallback (C12) | WebRTC switch off: logcat shows a one-output session and MJPEG plays. With a USB webcam, if one is at hand: either two outputs, or the refused line and WebRTC still plays at the MJPEG size. Without one: "not checked" |
+| G24 | 4:3 sizes (C8b) | The setting lists five sizes in the app and the dashboard; a saved Low, Medium or High is unchanged after the upgrade. At Medium 4:3 and High 4:3, rotation 0 and 90: `dumpsys media.camera` shows the ImageReader at 1280x960 / 1440x1080; `/snapshot` has that size (turned at 90); the WebRTC inbound frame matches; the picture is upright with correct colors and shows more of the scene than its 16:9 neighbour |
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
@@ -1220,6 +1269,7 @@ branch before C6 starts. C6 follows once Ken says the smoke test is done.
 | C6 | | | |
 | C7 | | | |
 | C8 | | | |
+| C8b | | | |
 | C9 | | | |
 | C10 | | | |
 | C11 | | | |
@@ -1245,6 +1295,18 @@ pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
 |---|---|---|---|---|
 | Room light off | 142 in 12 s (about 12 fps) | 83 ms | 28% of one core | about 10 Mbit/s |
 | Room light on | 238 in 12 s (about 20 fps) | 50 ms | 36% of one core | about 14 Mbit/s |
+
+### Camera sizes on the Redmi
+
+2026-12-18, `adb shell dumpsys media.camera`, back camera (id 0, the one the app had open, at
+1280x720). Raw dump not kept.
+
+| Item | Value |
+|---|---|
+| Active array | 4208×3120 (4:3) |
+| YUV sizes at 4:3 up to 1600 wide | 640×480, 1280×960, 1440×1080, 1600×1200 (and 2048×1536 up to 4160×3120) |
+| YUV sizes at 16:9 | 1280×720, 1920×1080 (and larger) |
+| Minimum frame duration | 33.3 ms for every listed size (30 fps) |
 
 ### C2 notes
 
@@ -1309,6 +1371,7 @@ green). Ken's browser was Firefox; Fluidd was not tested (Ken doesn't use it), s
 |---|---|---|
 | G1-G19 | | |
 | G20-G23 | | only if C12 is built |
+| G24 | | |
 
 ## 12. Risks
 
