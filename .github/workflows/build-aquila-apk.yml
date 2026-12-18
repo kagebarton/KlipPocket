@@ -7,7 +7,7 @@ name: Build Aquila APK
 # KEY_STORE_PASSWORD, KEY_PASSWORD. Touch this file (a comment) and push to rebuild.
 on:
   push:
-    branches: [aquila]
+    branches: [aquila, test/webrtc-smoke]
     paths: ['.github/workflows/build-aquila-apk.yml']
   workflow_dispatch:
 
