@@ -42,7 +42,9 @@ pela própria lista de webcams do Moonraker, não por algo que o KlipPocket
 registre automaticamente. Ative o servidor de câmera e adicione no Fluidd
 ou Mainsail uma vez (a config é compartilhada entre eles) e o
 OctoEverywhere pega automaticamente — guia completo com prints:
-[`webcam.md`](webcam.md).
+[`webcam.md`](webcam.md). O OctoEverywhere lê a câmera como MJPEG, mesmo que a
+câmera adicionada seja a WebRTC, então mantenha ligado **Configurações →
+Câmera → Stream MJPEG**.
 
 ## Observações e limitações
 

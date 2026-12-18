@@ -18,12 +18,39 @@ KlipPocket 可以推送实时摄像头画面用于监控打印——可以是设
      焦距——例如 "后置摄像头 1（26mm）" 对比 "后置摄像头 2（14mm）"——和手机宣传
      用的是同一个数字，所以真的能区分开。
 3. **摄像头旋转**在 0°/90°/180°/270° 之间循环，适用于横放或倒置安装的手机。
+4. **MJPEG 视频流**和 **WebRTC 视频流**选择摄像头提供哪些视频流（见下面的
+   “视频流：MJPEG 与 WebRTC”一节）。两者默认都开启。
 
-画面会通过 `http://<设备-ip>:8889/`（推流）和
+画面会通过 `http://<设备-ip>:8889/`（MJPEG 推流）、
+`http://<设备-ip>:8889/webrtc`（WebRTC）和
 `http://<设备-ip>:8889/snapshot`（单张 JPEG）提供；webcam 风格的地址
 `http://<设备-ip>:8889/webcam/?action=stream` 和
 `http://<设备-ip>:8889/webcam/?action=snapshot` 会返回相同的视频流和快照，供需要它们的工具使用。与 Fluidd/Mainsail 自己使用
 的端口无关。
+
+### 视频流：MJPEG 与 WebRTC
+
+除快照外，摄像头可以提供两种实时视频：
+
+- **MJPEG**（`/`）是一连串 JPEG 图片。所有浏览器和工具都能播放，但占用大量带宽
+  和手机 CPU，且随分辨率增加而增加。
+- **WebRTC**（`/webrtc`）是通过 UDP 在局域网内发送的 H.264 视频。在相同分辨率和
+  帧率下，对手机和网络的负担更小，分辨率越高越明显。Fluidd 和 Mainsail 用
+  camera-streamer 的 WebRTC 服务类型播放，[Dashboard](dashboard.md) 则自行播放。
+
+可以在 **设置 → 摄像头** 中关闭其中任何一个（**MJPEG 视频流**和 **WebRTC 视频
+流**开关；Dashboard 的设置标签页里有同样两个）：
+
+| MJPEG | WebRTC | 结果 |
+|---|---|---|
+| 开 | 开 | 两者都提供（默认）。 |
+| 关 | 开 | 网络上其他设备访问 MJPEG 地址会得到“未找到”。应用的预览标签页和 Dashboard 仍有画面，`/snapshot` 仍可用。 |
+| 开 | 关 | `/webrtc` 地址返回“未找到”。Dashboard 改用 MJPEG。 |
+| 关 | 关 | 即使**启用摄像头服务器**已开启，摄像头也不会启动。 |
+
+**启用摄像头服务器**仍是总开关：它关闭时，无论另外两个开关如何，都不会运行任何
+东西。应用的预览标签页通过手机本机连接显示 MJPEG 流，所以关闭 MJPEG 后仍可使用。
+更改开关会让摄像头服务器短暂重启。
 
 ### 实时预览标签页
 
@@ -148,8 +175,38 @@ service 类型 `UV4L-MJPEG`，配合上面同样的 stream/snapshot 地址。由
 一旦在这里配置好，OctoEverywhere 也会自动使用这同一个摄像头——参见
 [`octoeverywhere.md`](octoeverywhere.md)。
 
+### 添加 WebRTC 摄像头
+
+KlipPocket 不会替你在 Moonraker 配置中添加任何摄像头，所以 WebRTC 摄像头要像
+MJPEG 那样手动添加。它需要 **WebRTC 视频流**开关处于开启状态。在 Fluidd
+（**Cameras → + Add Camera**）或 Mainsail（**Machine → Webcams**）中：
+
+| 字段 | 值 |
+|---|---|
+| 名称 | 任意，例如 "USB 摄像头 WebRTC" |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<设备-ip>:8889/webrtc` |
+| Snapshot URL | `http://<设备-ip>:8889/snapshot` |
+
+- **快照地址要写完整**，带上手机的 IP，不能只写路径。延时摄影和 Obico 从摄像头
+  条目中获取快照。
+- 可以把 MJPEG 摄像头保留为第二个摄像头，也可以打开已有的摄像头，修改它的服务
+  类型和地址。
+- 两个地址都带有手机的 IP。给手机设一个**固定地址**（在路由器里做 DHCP 保留），
+  这样路由器分配新地址时它们不会失效。如果地址还是变了，请修改摄像头的地址。
+
 ## 故障排查
 
+- **WebRTC 摄像头画面一直是黑的（Fluidd/Mainsail），或 Dashboard 画面下方显示
+  “MJPEG”而不是“WebRTC”：** WebRTC 通过 UDP 在手机和浏览器之间传送视频，请确认
+  两者在同一局域网、路由器或防火墙没有拦截它们之间的 UDP，并且浏览器所在设备没有
+  开 VPN。确认 **WebRTC 视频流**开关已开启。视频是 H.264：如果手机没有硬件
+  H.264 编码器，WebRTC 可能无法启动，只剩 MJPEG。几秒钟没有画面后，Dashboard 会
+  自动切换到 MJPEG。
+- **手机地址变化后摄像头不能用了：** 在 Fluidd/Mainsail 中修改摄像头的流地址和快
+  照地址，或在路由器里给手机设固定地址。
+- **OctoEverywhere 没有实时视频：** 它以 MJPEG 方式读取摄像头，即使 Fluidd/
+  Mainsail 里的摄像头是 WebRTC 的。请开启 **MJPEG 视频流**开关。
 - **Fluidd/Mainsail 拒绝该摄像头/显示错误，但流地址在普通浏览器标签页或 `curl`
   中都正常：** 这曾是一个真实的 bug（已修复），`/snapshot` 发送了错误的
   `Content-Type`。确认你使用的版本已包含修复——响应应为

@@ -33,7 +33,8 @@ KlipPocket 运行的是真实的 OctoEverywhere Klipper/Moonraker 伴生程序�
 OctoEverywhere 查找摄像头画面的方式和 Fluidd/Mainsail 一样：通过 Moonraker 自
 己的摄像头列表，而不是 KlipPocket 自动注册的内容。启用摄像头服务器，并在
 Fluidd 或 Mainsail 中添加一次（两者共享同一份配置），OctoEverywhere 就会自动
-识别——完整图文指南见 [`webcam.md`](webcam.md)。
+识别——完整图文指南见 [`webcam.md`](webcam.md)。OctoEverywhere 以 MJPEG 方式读取摄像头，即使
+你添加的是 WebRTC 摄像头，所以请保持 **设置 → 摄像头 → MJPEG 视频流** 开启。
 
 ## 注意事项与限制
 

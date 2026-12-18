@@ -103,7 +103,7 @@ The **Settings** tab has the same settings as the app's Settings screen; a chang
 |---|---|
 | **Engine and front end** | Klipper or Kalico (Kalico only when it is installed) and the web front end (Fluidd, Mainsail, Voyager UI). |
 | **USB** | How USB devices are named (by path or by VID/PID). |
-| **Camera** | Turn the camera on or off, choose the source, rotation, resolution and zoom (the zoom steps depend on the camera). Android asks for the camera permission **on the phone** the first time. |
+| **Camera** | Turn the camera on or off, choose the source, rotation, resolution and zoom (the zoom steps depend on the camera), and turn the **MJPEG stream** and **WebRTC stream** on or off (see [Streams](webcam.md#streams-mjpeg-and-webrtc)). Android asks for the camera permission **on the phone** the first time. |
 | **Remote access** | **OctoEverywhere:** turn it on and open its link; the link shows up a few seconds after enabling. **Obico**, in the same card: turn it on, choose Obico Cloud or a self-hosted server (and save it), see if the printer is linked, read the code Obico generates (with its link) or type a code from the Obico app to link, and unlink. |
 
 ## Camera
@@ -111,7 +111,7 @@ The **Settings** tab has the same settings as the app's Settings screen; a chang
 ![The camera tab: tap the picture to focus.](images/dashboard/en/camera.jpg)
 *The camera tab: tap the picture to focus.*
 
-The **Camera** tab shows the live picture of the phone's camera, the same stream Fluidd and Mainsail use (with the rotation, resolution and zoom you chose). **Tap the picture to focus** on that point, like in the app: the focus is kept until you press **Reset focus**. The picture appears when the camera is on and a printer is running (the camera starts with it); if it is off, the tab offers to turn it on. Leaving the tab closes the connection, so the phone does not encode pictures for nobody.
+The **Camera** tab shows the live picture of the phone's camera, the same stream Fluidd and Mainsail use (with the rotation, resolution and zoom you chose). **Tap the picture to focus** on that point, like in the app: the focus is kept until you press **Reset focus**. The picture appears when the camera is on and a printer is running (the camera starts with it); if it is off, the tab offers to turn it on. The picture comes over **WebRTC** when the camera serves it, which is lighter on the phone, and over MJPEG otherwise, or when WebRTC shows no picture within a few seconds; a small label under the picture says which one is playing. Leaving the tab closes the connection, so the phone does not encode pictures for nobody.
 
 ## Logs
 
@@ -156,7 +156,7 @@ changes something, the header `X-KlipPocket: 1`. Dashboard routes:
 `GET /api/dashboard` (device, storage, printers, MCUs, USB; changes slowly),
 `GET /api/metrics` (live numbers; the answer is shared if asked more than once a
 second), `GET /api/logs` (sources), `GET /api/logs/read?id=…` and
-`POST /api/logs/clear`; `GET`/`POST /api/settings` (the setting is `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, no `id` = all printers), `GET /api/printers/new` and `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (multipart MJPEG), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) and `POST /api/camera/focus/reset`. The firmware routes are in the
+`POST /api/logs/clear`; `GET`/`POST /api/settings` (the setting is `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, no `id` = all printers), `GET /api/printers/new` and `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (multipart MJPEG), `POST /api/camera/webrtc` (the page's WebRTC offer, passed to the camera server), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) and `POST /api/camera/focus/reset`. The firmware routes are in the
 [firmware page guide](firmware-web.md#for-developers). The code is in
 `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/` (`DashboardCollector`
 reads the numbers, `DashboardRules` has the parts that are tested on the JVM) and

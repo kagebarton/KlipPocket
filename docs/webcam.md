@@ -22,13 +22,45 @@ device's own built-in camera, or a USB UVC webcam plugged in via OTG/a hub.
      apart.
 3. **Camera rotation** cycles 0°/90°/180°/270°, for a phone mounted
    sideways or upside-down.
+4. **MJPEG stream** and **WebRTC stream** choose which streams the camera
+   serves (see [Streams: MJPEG and WebRTC](#streams-mjpeg-and-webrtc)). Both
+   are on by default.
 
-The feed is served at `http://<device-ip>:8889/` (stream) and
+The feed is served at `http://<device-ip>:8889/` (MJPEG stream),
+`http://<device-ip>:8889/webrtc` (WebRTC) and
 `http://<device-ip>:8889/snapshot` (single JPEG), independent of whichever
 port Fluidd/Mainsail themselves are running on. The webcam-style addresses
 `http://<device-ip>:8889/webcam/?action=stream` and
 `http://<device-ip>:8889/webcam/?action=snapshot` answer with the same stream
 and snapshot, for tools that expect them.
+
+### Streams: MJPEG and WebRTC
+
+The camera can serve two kinds of live video next to the snapshot:
+
+- **MJPEG** (`/`) is a series of JPEG pictures. Every browser and tool plays
+  it, but it uses a lot of bandwidth and the phone's CPU, which grows with the
+  resolution.
+- **WebRTC** (`/webrtc`) is H.264 video, sent over UDP on your local network.
+  It is lighter on the phone and on the network at the same resolution and
+  frame rate, which matters most at the higher resolutions. Fluidd and
+  Mainsail play it with their camera-streamer WebRTC service type, and the
+  [Dashboard](dashboard.md) plays it by itself.
+
+Turn either off under **Settings → Camera** (the **MJPEG stream** and **WebRTC
+stream** switches; the Dashboard's Settings tab has the same two):
+
+| MJPEG | WebRTC | What happens |
+|---|---|---|
+| on | on | Both are served (default). |
+| off | on | The MJPEG address answers "not found" to other devices on the network. The app's preview tab and the Dashboard still get a picture, and `/snapshot` still works. |
+| on | off | The `/webrtc` address answers "not found". The Dashboard falls back to MJPEG. |
+| off | off | The camera does not start, even with **Enable camera server** on. |
+
+**Enable camera server** stays the master switch: with it off, nothing runs
+whatever the two switches say. The app's preview tab shows the MJPEG stream
+over the phone's own connection, so it keeps working with MJPEG off.
+Changing a switch briefly restarts the camera server.
 
 ### Live preview tab
 
@@ -178,8 +210,44 @@ being added once in Fluidd:
 OctoEverywhere picks up this same webcam automatically too, once it's
 configured here — see [`octoeverywhere.md`](octoeverywhere.md).
 
+### Adding the WebRTC camera
+
+KlipPocket does not add any camera to Moonraker's configuration for you, so
+the WebRTC camera is added by hand, like the MJPEG one. It needs the **WebRTC
+stream** switch on. In Fluidd (**Cameras → + Add Camera**) or Mainsail
+(**Machine → Webcams**):
+
+| Field | Value |
+|---|---|
+| Name | anything, e.g. "USB Cam WebRTC" |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<device-ip>:8889/webrtc` |
+| Snapshot URL | `http://<device-ip>:8889/snapshot` |
+
+- **Give the snapshot URL as the full address**, with the phone's IP, not a
+  path alone. Timelapse and Obico take the snapshot from the camera's entry.
+- Keep the MJPEG camera as a second camera, or open the existing one and
+  change its service type and URLs.
+- Both URLs carry the phone's address. Give the phone a **fixed address** (a
+  DHCP reservation in your router) so they do not stop working when the router
+  hands out a new one. If the address changes anyway, edit the camera's URLs.
+
 ## Troubleshooting
 
+- **The WebRTC camera tile stays black (Fluidd/Mainsail), or the Dashboard
+  shows "MJPEG" under the picture instead of "WebRTC":** WebRTC sends video
+  over UDP between the phone and the browser, so check that both are on the
+  same local network, that the router or a firewall does not block UDP between
+  them, and that no VPN is running on the browser's device. Check that the
+  **WebRTC stream** switch is on. The video is H.264: if the phone has no
+  hardware H.264 encoder, WebRTC may not start, and MJPEG remains. The
+  Dashboard switches to MJPEG by itself after a few seconds without a picture.
+- **The camera stopped working after the phone's address changed:** edit the
+  camera's stream and snapshot URLs in Fluidd/Mainsail, or give the phone a
+  fixed address in your router.
+- **OctoEverywhere shows no live video:** it reads the camera as MJPEG, even
+  when the camera in Fluidd/Mainsail is the WebRTC one. Turn the **MJPEG
+  stream** switch on.
 - **Fluidd/Mainsail rejects the webcam / shows an error, but the stream
   URL works fine in a plain browser tab or `curl`:** this was a real bug
   (fixed) where `/snapshot` sent the wrong `Content-Type`. Make sure

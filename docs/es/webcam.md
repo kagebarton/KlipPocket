@@ -23,13 +23,47 @@ UVC conectada mediante OTG o un hub.
      distinguir.
 3. **Rotación de la cámara** recorre 0°/90°/180°/270°, para un teléfono montado
    de lado o al revés.
+4. **Transmisión MJPEG** y **Transmisión WebRTC** eligen qué transmisiones sirve
+   la cámara (ver [Streams: MJPEG y WebRTC](#streams-mjpeg-y-webrtc)). Ambas
+   vienen activadas por defecto.
 
-La imagen se sirve en `http://<IP-del-dispositivo>:8889/` (transmisión) y
+La imagen se sirve en `http://<IP-del-dispositivo>:8889/` (transmisión MJPEG),
+`http://<IP-del-dispositivo>:8889/webrtc` (WebRTC) y
 `http://<IP-del-dispositivo>:8889/snapshot` (un solo JPEG), con independencia del
 puerto en el que estén funcionando Fluidd/Mainsail. Las direcciones al estilo
 webcam `http://<IP-del-dispositivo>:8889/webcam/?action=stream` y
 `http://<IP-del-dispositivo>:8889/webcam/?action=snapshot` responden con la misma
 transmisión e instantánea, para las herramientas que las esperan.
+
+### Streams: MJPEG y WebRTC
+
+Además de la instantánea, la cámara puede servir dos tipos de vídeo en vivo:
+
+- **MJPEG** (`/`) es una sucesión de imágenes JPEG. Todos los navegadores y
+  herramientas lo reproducen, pero usa mucho ancho de banda y CPU del teléfono,
+  y crece con la resolución.
+- **WebRTC** (`/webrtc`) es vídeo H.264 enviado por UDP dentro de tu red local.
+  Pesa menos en el teléfono y en la red con la misma resolución y fotogramas
+  por segundo, sobre todo en las resoluciones altas. Fluidd y Mainsail lo
+  reproducen con su tipo de servicio WebRTC de camera-streamer, y el
+  [Dashboard](dashboard.md) lo reproduce por sí solo.
+
+Desactiva cualquiera en **Ajustes → Cámara** (los interruptores **Transmisión
+MJPEG** y **Transmisión WebRTC**; la pestaña Settings del Dashboard tiene los
+mismos dos):
+
+| MJPEG | WebRTC | Qué ocurre |
+|---|---|---|
+| sí | sí | Se sirven ambas (por defecto). |
+| no | sí | La dirección MJPEG responde «no encontrado» a los demás dispositivos de la red. La pestaña de vista previa de la app y el Dashboard siguen recibiendo imagen, y `/snapshot` sigue funcionando. |
+| sí | no | La dirección `/webrtc` responde «no encontrado». El Dashboard recurre a MJPEG. |
+| no | no | La cámara no se inicia, aunque **Activar servidor de cámara** esté activado. |
+
+**Activar servidor de cámara** sigue siendo el interruptor general: si está
+desactivado, no se ejecuta nada sea cual sea el valor de los otros dos. La
+pestaña de vista previa de la app muestra la transmisión MJPEG por la conexión
+propia del teléfono, así que sigue funcionando con MJPEG desactivado. Cambiar un
+interruptor reinicia brevemente el servidor de cámara.
 
 ### Pestaña de vista previa en vivo
 
@@ -190,8 +224,46 @@ el dashboard de Mainsail tras añadirla una vez en Fluidd:
 OctoEverywhere también detecta automáticamente esta misma webcam una vez
 configurada aquí — consulta [`octoeverywhere.md`](octoeverywhere.md).
 
+### Añadir la cámara WebRTC
+
+KlipPocket no añade ninguna cámara a la configuración de Moonraker por ti, así
+que la cámara WebRTC se añade a mano, igual que la MJPEG. Necesita el
+interruptor **Transmisión WebRTC** activado. En Fluidd (**Cameras → + Add
+Camera**) o en Mainsail (**Machine → Webcams**):
+
+| Campo | Valor |
+|---|---|
+| Name | lo que quieras, p. ej. «USB Cam WebRTC» |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<IP-del-dispositivo>:8889/webrtc` |
+| Snapshot URL | `http://<IP-del-dispositivo>:8889/snapshot` |
+
+- **Pon la URL de la instantánea completa**, con la IP del teléfono, no solo la
+  ruta. El timelapse y Obico toman la instantánea de la entrada de la cámara.
+- Mantén la cámara MJPEG como segunda cámara, o abre la existente y cambia su
+  tipo de servicio y sus URL.
+- Las dos URL llevan la dirección del teléfono. Dale al teléfono una **dirección
+  fija** (una reserva DHCP en tu router) para que no dejen de funcionar cuando
+  el router asigne otra. Si la dirección cambia igualmente, edita las URL de la
+  cámara.
+
 ## Solución de problemas
 
+- **El recuadro de la cámara WebRTC se queda en negro (Fluidd/Mainsail), o el
+  Dashboard muestra «MJPEG» bajo la imagen en lugar de «WebRTC»:** WebRTC envía
+  el vídeo por UDP entre el teléfono y el navegador, así que comprueba que
+  ambos están en la misma red local, que el router o un cortafuegos no bloquea
+  el UDP entre ellos y que no hay una VPN activa en el dispositivo del
+  navegador. Comprueba que el interruptor **Transmisión WebRTC** está activado.
+  El vídeo es H.264: si el teléfono no tiene codificador H.264 por hardware,
+  WebRTC puede no iniciarse y queda MJPEG. El Dashboard pasa solo a MJPEG tras
+  unos segundos sin imagen.
+- **La cámara dejó de funcionar al cambiar la dirección del teléfono:** edita
+  las URL de transmisión e instantánea de la cámara en Fluidd/Mainsail, o dale
+  al teléfono una dirección fija en tu router.
+- **OctoEverywhere no muestra vídeo en vivo:** lee la cámara como MJPEG, aunque
+  la cámara en Fluidd/Mainsail sea la WebRTC. Activa el interruptor
+  **Transmisión MJPEG**.
 - **Fluidd/Mainsail rechaza la webcam / muestra un error, pero la URL de la
   transmisión funciona bien en una pestaña normal del navegador o con `curl`:**
   era un fallo real (ya corregido) en el que `/snapshot` enviaba un

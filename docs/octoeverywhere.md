@@ -37,7 +37,9 @@ OctoEverywhere finds its webcam feed the same way Fluidd/Mainsail do: through
 Moonraker's own webcam list, not through anything KlipPocket registers
 automatically. Enable the camera server and add it to Fluidd or Mainsail once
 (config is shared between them) and OctoEverywhere picks it up automatically —
-full walkthrough with screenshots: [`webcam.md`](webcam.md).
+full walkthrough with screenshots: [`webcam.md`](webcam.md). OctoEverywhere
+reads the camera as MJPEG, even if the camera you added is the WebRTC one, so
+keep **Settings → Camera → MJPEG stream** on.
 
 ## Notes and limitations
 
