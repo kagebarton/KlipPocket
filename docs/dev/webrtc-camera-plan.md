@@ -918,7 +918,7 @@ Not covered on device: the release build's R8 rules (checked statically in C2).
 |---|---|---|---|
 | C1 | 4b51d05 | 594 run, 0 failed, 4 skipped (588 + 6 new); Python pass; six APKs build (CI run on `ci/webrtc-c1`, 2026-12-16; two earlier runs failed on a compile slip and a test slip of mine, one on a Maven Central 429) reviewed with C2 |
 | C2 | cb2aaa0 | 625 run, 0 failed, 4 skipped (594 + 31 new); six APKs build; each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no `.ninja_*` or `libwebrtc.jar` (CI run on `ci/webrtc-c2`, 2026-12-16; one compile slip of mine, then green; four reruns for Maven Central 429s, two of them Robolectric's android-all download failing 96 tests) `/code-review high` C1^..C2 (Opus): 2 findings, both fixed in c2aed47 (rewind the frame planes before each copy, so a JPEG after WebRTC no longer reads empty buffers; read the request headers on every route, so snapshot and torch replies don't reset the connection) |
-| C3 | | | |
+| C3 | 1a26910 | 634 run, 0 failed, 4 skipped (625 + 9 new); Python pass; six APKs build; packaging and R8 results as for C2 (CI run on `ci/webrtc-c3`, 2026-12-18, green on the first run) | reviewed with C4 |
 | C4 | | | |
 | C5 | | | |
 | C6 | | | |
