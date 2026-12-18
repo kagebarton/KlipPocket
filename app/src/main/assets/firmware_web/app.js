@@ -1030,6 +1030,8 @@
 
   function startStream() {
     stopStream();
+    // A /api/camera reply or WebRTC fallback can land after the user left the tab.
+    if (tab !== 'camera') return;
     if (!cam || !cam.running || !cam.permission) return;
     if (cam.webrtc && !camMjpegOnly && window.RTCPeerConnection) startWebRtc(camGen);
     else startMjpeg();
