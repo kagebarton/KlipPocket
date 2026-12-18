@@ -17,8 +17,11 @@ import ru.ytkab0bp.beamklipper.events.InstanceStateChangedEvent
 import ru.ytkab0bp.beamklipper.events.InstancesRefreshedEvent
 import ru.ytkab0bp.beamklipper.events.WebStateChangedEvent
 import ru.ytkab0bp.beamklipper.service.*
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
+import ru.ytkab0bp.beamklipper.utils.LanAddress
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class KlipperInstance {
@@ -105,6 +108,16 @@ class KlipperInstance {
         instanceBySlotId[instIdForSlot] = this
         @Suppress("DEPRECATION")
         slots[this] = slot
+        // Before Moonraker starts, so the include its config names exists.
+        try {
+            MoonrakerWebcam.write(
+                cfg,
+                CameraStreams.listed(Prefs.isCameraEnabled, Prefs.isCameraMjpegEnabled, Prefs.isCameraWebRtcEnabled),
+                LanAddress.resolve()
+            )
+        } catch (e: IOException) {
+            Log.w(TAG, "start: could not write the camera entry for Moonraker (id=$id)", e)
+        }
         val instId = id
         mainHandler.post {
             if (stopRequested || stopSentinel.get()) {

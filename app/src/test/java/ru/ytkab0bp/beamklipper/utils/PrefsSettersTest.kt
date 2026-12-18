@@ -109,6 +109,15 @@ class PrefsSettersTest {
     }
 
     @Test
+    fun `the last LAN address is stored and can be cleared`() {
+        assertNull(Prefs.lastLanHost)
+        Prefs.lastLanHost = "192.168.1.3"
+        assertEquals("192.168.1.3", Prefs.lastLanHost)
+        Prefs.lastLanHost = null
+        assertNull(Prefs.lastLanHost)
+    }
+
+    @Test
     fun `the camera runs only with the permission and a stream on`() {
         Prefs.isCameraEnabled = true
         assertFalse("no camera permission", Prefs.isCameraRunning)

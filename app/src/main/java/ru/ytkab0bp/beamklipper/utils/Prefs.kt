@@ -257,6 +257,16 @@ object Prefs {
             AppState.updateCameraStreams()
         }
 
+    // The phone's last known LAN address, for the Moonraker camera entry when
+    // the printer starts before Wi-Fi is up (see LanAddress).
+    var lastLanHost: String?
+        get() = getSafeStringNullable("camera_last_lan_host")
+        set(value) {
+            mPrefs.edit().apply {
+                if (value == null) remove("camera_last_lan_host") else putString("camera_last_lan_host", value)
+            }.apply()
+        }
+
     // Whether the camera server should be up: the master switch with at least
     // one stream on. Everything that starts or shows the camera asks this.
     val isCameraRunning: Boolean
