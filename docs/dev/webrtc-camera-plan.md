@@ -891,6 +891,28 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 
 Not covered on device: the release build's R8 rules (checked statically in C2).
 
+### Early smoke test (after C5, before C6)
+
+Decided 2026-12-18, with Ken. C1..C5 hold everything WebRTC needs, and C7 and C8 change only the MJPEG
+rotation and the frame rate. So a short run on the phone now finds a WebRTC bug while it is one fix, not
+after C7 and C8 are stacked on top. The dashboard player has only run against a mocked peer connection,
+and libwebrtc, the H.264 encoder and Mainsail's client have never met on the Redmi. The full GATE stays
+after C8.
+
+Build under test: `feat/webrtc-camera` at 275c35b (C5 and its review fix). Same install rules as the
+GATE above: same signing key, never uninstall.
+
+Run G1, G2, G3 or G4, G5, G7, G8, as written in the table. Leave G9..G16 for the GATE: G12 should run
+once, on the final build, and G15 and G16 test C7 and C8, which do not exist yet.
+
+The APK: CI (`ci-check.yml`) builds the APKs but uploads none. `build-aquila-apk.yml` builds the arm64
+debug APK and re-signs it with Ken's key, but runs only on a push to `aquila` that touches the workflow
+file, or by hand once the file is on `main`. Ken decides how to get a build: a test branch off `aquila`
+holding the feature commits, or another way. Do not push the feature commits to `aquila` itself.
+
+Record the results in §11, "Smoke test (after C5)". A failure becomes a fix commit on the feature
+branch before C6 starts. C6 follows once Ken says the smoke test is done.
+
 ## 11. Results
 
 ### Baseline (C0)
@@ -954,6 +976,12 @@ pick). From the `curl` count, `top -H` and `dumpsys media.camera`.
 
 - R8 (`assembleRelease`, all three ABIs): 420 `org.webrtc` classes in each mapping; 30 map to a new name. The three sampled are compiler-generated (`Camera1Session$$ExternalSyntheticLambda0`, `CameraSession$-CC`), which the keep rule cannot match because they do not exist until desugaring. The other 27 were not inspected. No missing-class errors, so no `-dontwarn` lines.
 - The sizes are from the green run; a rerun of the same code differed by a few KB.
+
+### Smoke test (after C5)
+
+| # | Result | Notes |
+|---|---|---|
+| G1, G2, G3 or G4, G5, G7, G8 | pending | build 275c35b |
 
 ### GATE (date, app build hash)
 
