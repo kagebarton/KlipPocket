@@ -201,9 +201,11 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
 
     // [enabled] is the master switch; [running] says whether the camera is up,
     // which also needs a stream on: the tab shows the stream only then.
+    // [webrtc] tells the tab to try WebRTC before falling back to MJPEG.
     override fun camera(): JSONObject = JSONObject()
         .put("enabled", Prefs.isCameraEnabled)
         .put("running", Prefs.isCameraRunning)
+        .put("webrtc", Prefs.isCameraWebRtcEnabled)
         .put("permission", hasCameraPermission())
         .put("focusSupported", try { CameraFocus.isSupportedForSelectedCamera(ctx) } catch (_: Throwable) { false })
         .put("flashSupported", CameraFlash.isSupportedForSelectedCamera(ctx))
