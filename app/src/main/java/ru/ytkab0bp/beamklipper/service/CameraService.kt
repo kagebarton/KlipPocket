@@ -45,13 +45,14 @@ import ru.ytkab0bp.beamklipper.utils.CameraZoom
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
+import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
 import java.io.BufferedOutputStream
-import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
-import java.io.InputStreamReader
+import java.io.IOException
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -81,6 +82,12 @@ class CameraService : Service() {
         private const val ID = 400000
         private const val WRITE_TIMEOUT_MS = 4000L
         private val IO_POOL = Executors.newSingleThreadExecutor()
+        private const val REQUEST_TIMEOUT_MS = 5000
+        // One task per connection, so a client that stalls while sending its
+        // request line holds only its own thread, not the accept loop.
+        private val REQUEST_POOL = Executors.newCachedThreadPool { r ->
+            Thread(r, "beam_camera_request").apply { isDaemon = true }
+        }
         // Only used to force-close a socket whose write() has been blocking
         // past WRITE_TIMEOUT_MS (a client on a bad/dead connection) — plain
         // java.net.Socket has no write timeout of its own, and without this a
@@ -93,6 +100,9 @@ class CameraService : Service() {
 
     private var notificationManager: NotificationManager? = null
     private var serverThread: ServerThread? = null
+    private var webRtc: WebRTCManager? = null
+    // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
+    private val framePool = FrameBufferPool()
     private lateinit var cameraManager: CameraManager
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -360,7 +370,10 @@ class CameraService : Service() {
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
-        serverThread = ServerThread().also { it.start() }
+        // Before the server, so a /webrtc request never finds it half made.
+        // Without the manager the route answers 404 and no frame is pushed.
+        webRtc = if (Prefs.isCameraWebRtcEnabled) WebRTCManager(applicationContext).also { it.init() } else null
+        serverThread = ServerThread(webRtc).also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
@@ -501,9 +514,31 @@ class CameraService : Service() {
         imageReader = null
     }
 
+    // The frame's planes as one array: Y, then V, then U. Taken from the pool;
+    // whoever ends up done with it gives it back.
+    // getPlanes() hands back the same buffers every time and get() moves their
+    // position, so they are rewound first: WebRTC and the JPEG each copy the
+    // same image, and the second copy would otherwise read empty buffers.
+    private fun nv21Of(img: Image): ByteArray {
+        val yBuffer = img.planes[0].buffer
+        val uBuffer = img.planes[1].buffer
+        val vBuffer = img.planes[2].buffer
+        yBuffer.rewind()
+        uBuffer.rewind()
+        vBuffer.rewind()
+
+        val ySize = yBuffer.remaining()
+        val uSize = uBuffer.remaining()
+        val vSize = vBuffer.remaining()
+
+        val buffer = framePool.take(ySize + uSize + vSize)
+        yBuffer.get(buffer, 0, ySize)
+        vBuffer.get(buffer, ySize, vSize)
+        uBuffer.get(buffer, ySize + vSize, uSize)
+        return buffer
+    }
+
     private inner class CaptureStateCallback : CameraDevice.StateCallback() {
-        private val bufferStack = java.util.Stack<ByteArray>()
-        private var bufferSize = 0
         // At most one frame is encoded at a time. Encoding a full-size YUV frame
         // is slower than the sensor delivers them, so queueing every image on
         // IO_POOL left all of the reader's buffers held by pending tasks and the
@@ -548,53 +583,47 @@ class CameraService : Service() {
                         Log.w(TAG, "Image buffers exhausted, dropping frame", e)
                         null
                     } ?: return@setOnImageAvailableListener
-                    if (handlerThreads.isEmpty() || !encoding.compareAndSet(false, true)) {
+                    // Frames nobody watches are not encoded.
+                    val toWebRtc = webRtc?.isStreaming == true
+                    val toJpeg = handlerThreads.isNotEmpty()
+                    if ((!toWebRtc && !toJpeg) || !encoding.compareAndSet(false, true)) {
                         img.close()
                         return@setOnImageAvailableListener
                     }
                     try {
                         IO_POOL.submit {
                           try {
-                        val yBuffer = img.planes[0].buffer
-                        val uBuffer = img.planes[1].buffer
-                        val vBuffer = img.planes[2].buffer
-
-                        val ySize = yBuffer.remaining()
-                        val uSize = uBuffer.remaining()
-                        val vSize = vBuffer.remaining()
-
-                        val bufSize = ySize + uSize + vSize
-                        if (bufferSize < bufSize) {
-                            bufferStack.clear()
-                            bufferSize = bufSize
+                        // WebRTC first: the picture should not wait for a JPEG.
+                        // libwebrtc gives its array back when it is done with it.
+                        if (toWebRtc) {
+                            val nv21 = nv21Of(img)
+                            webRtc?.pushFrame(nv21, img.width, img.height, Prefs.cameraRotation) { framePool.give(nv21) }
                         }
-                        val buffer = if (bufferStack.isEmpty()) ByteArray(bufferSize) else bufferStack.pop()
+                        if (toJpeg) {
+                            val buffer = nv21Of(img)
+                            val yuvImage = YuvImage(buffer, ImageFormat.NV21, img.width, img.height, null)
+                            val conv = ByteArrayOutputStream()
+                            // Base quality 75 rather than 85: this feed can be
+                            // relayed through OctoEverywhere's cloud connection,
+                            // not just served over LAN — see the
+                            // cameraWidth/cameraHeight comment in Prefs.kt for
+                            // the measured bandwidth reasoning. jpegQuality can
+                            // drop further (down to MIN_JPEG_QUALITY) on its own
+                            // when a viewer's network is struggling — see
+                            // onFrameWriteTiming().
+                            yuvImage.compressToJpeg(Rect(0, 0, img.width, img.height), jpegQuality, conv)
+                            framePool.give(buffer)
 
-                        yBuffer.get(buffer, 0, ySize)
-                        vBuffer.get(buffer, ySize, vSize)
-                        uBuffer.get(buffer, ySize + vSize, uSize)
-
-                        val yuvImage = YuvImage(buffer, ImageFormat.NV21, img.width, img.height, null)
-                        val conv = ByteArrayOutputStream()
-                        // Base quality 75 rather than 85: this feed can be
-                        // relayed through OctoEverywhere's cloud connection,
-                        // not just served over LAN — see the
-                        // cameraWidth/cameraHeight comment in Prefs.kt for
-                        // the measured bandwidth reasoning. jpegQuality can
-                        // drop further (down to MIN_JPEG_QUALITY) on its own
-                        // when a viewer's network is struggling — see
-                        // onFrameWriteTiming().
-                        yuvImage.compressToJpeg(Rect(0, 0, img.width, img.height), jpegQuality, conv)
-                        bufferStack.push(buffer)
-
-                        // Rotation is the uncommon case (mounting-dependent),
-                        // so it's an extra decode/re-encode pass only when
-                        // actually configured — the 0° fast path (nearly
-                        // every user) is untouched.
-                        val converted = Prefs.cameraRotation.let { deg ->
-                            if (deg == 0) conv.toByteArray() else rotateJpeg(conv.toByteArray(), deg)
+                            // Rotation is the uncommon case (mounting-dependent),
+                            // so it's an extra decode/re-encode pass only when
+                            // actually configured — the 0° fast path (nearly
+                            // every user) is untouched. WebRTC carries the
+                            // rotation as frame metadata instead.
+                            val converted = Prefs.cameraRotation.let { deg ->
+                                if (deg == 0) conv.toByteArray() else rotateJpeg(conv.toByteArray(), deg)
+                            }
+                            deliverFrame(converted, converted.size) {}
                         }
-                        deliverFrame(converted, converted.size) {}
                           } catch (e: Exception) {
                               Log.e(TAG, "Frame encode failed", e)
                           } finally {
@@ -685,6 +714,9 @@ class CameraService : Service() {
         closeActiveCamera()
         for (h in handlerThreads) h.quit()
         handlerThreads.clear()
+        // The process is killed below before this finishes, and does not need
+        // to; it is here so the code stays right if the kill ever goes.
+        webRtc?.release()
         serverThread?.interrupt()
         cameraThread?.quit()
         cameraHandler = null
@@ -695,7 +727,7 @@ class CameraService : Service() {
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    private class ServerThread : Thread() {
+    private class ServerThread(private val webRtc: WebRTCManager?) : Thread() {
         init {
             name = "beam_camera_server"
             isDaemon = true
@@ -707,27 +739,61 @@ class CameraService : Service() {
                 val socket = ServerSocket(PORT)
                 while (!isInterrupted) {
                     val sock = socket.accept()
-                    // Nagle's algorithm batches small writes to wait for an
-                    // ACK, adding latency to every single frame (headers +
-                    // JPEG body are separate write() calls below) — not
-                    // needed on a streaming connection like this one.
-                    try { sock.tcpNoDelay = true } catch (_: Exception) {}
-                    // Same blocking read the handler always did, moved here
-                    // so a /torch request can be answered without a stream.
-                    val requestLine = try {
-                        BufferedReader(InputStreamReader(sock.getInputStream())).readLine()
-                    } catch (_: Exception) { null }
-                    val torch = CameraHttp.torchAction(requestLine)
-                    if (torch != null) answerTorch(sock, torch) else CameraHandlerThread(sock, requestLine)
+                    // Reading the request line blocks on a silent client, so
+                    // it happens off the accept loop.
+                    REQUEST_POOL.execute { handleRequest(sock) }
                 }
                 socket.close()
             } catch (e: Exception) {
                 throw RuntimeException(e)
             }
         }
+
+        // Reads the request line and headers and routes the socket: a /torch
+        // or /webrtc request is answered here, anything else becomes a stream
+        // or snapshot handler. The headers are read for every route: closing a
+        // socket with request bytes unread resets the connection, which throws
+        // away any reply still being sent, such as a snapshot's JPEG.
+        // A client that sends no line within REQUEST_TIMEOUT_MS, or closes
+        // first, is just closed. Nothing may escape: an uncaught throwable on
+        // a pool thread would kill the whole :camera process.
+        private fun handleRequest(sock: Socket) {
+            var handedOver = false
+            try {
+                // Nagle's algorithm batches small writes to wait for an ACK,
+                // adding latency to every single frame (headers + JPEG body
+                // are separate write() calls) — not needed on a streaming
+                // connection like this one.
+                sock.tcpNoDelay = true
+                sock.soTimeout = REQUEST_TIMEOUT_MS
+                val input = sock.getInputStream()
+                val requestLine = CameraHttp.readLine(input) ?: return
+                // Null when they are cut off or too long: only /webrtc needs
+                // them, the other routes are served as before.
+                val headers = CameraHttp.readHeaders(input)
+                val torch = CameraHttp.torchAction(requestLine)
+                if (torch != null) {
+                    answerTorch(sock, torch)
+                } else if (CameraHttp.isWebRtcRequest(requestLine)) {
+                    answerWebRtc(sock, requestLine, headers, webRtc)
+                } else if (CameraHttp.isSnapshotRequest(requestLine) ||
+                    CameraStreams.servesStream(Prefs.isCameraMjpegEnabled, sock.inetAddress.isLoopbackAddress)
+                ) {
+                    CameraHandlerThread(sock, requestLine)
+                    handedOver = true
+                } else {
+                    // MJPEG is off and the viewer is on the LAN.
+                    sock.getOutputStream().apply { write(CameraHttp.statusResponse(404)); flush() }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Dropped a camera request: $e")
+            } finally {
+                if (!handedOver) try { sock.close() } catch (_: IOException) {}
+            }
+        }
     }
 
-    private class CameraHandlerThread(sock: Socket, requestLine: String?) : HandlerThread("beam_camera_handler", -10) {
+    private class CameraHandlerThread(sock: Socket, requestLine: String) : HandlerThread("beam_camera_handler", -10) {
         val socket: Socket = sock
         // Buffered so the boundary/headers/JPEG-body writes for one frame
         // coalesce into a single flush() instead of 3-4 separate small

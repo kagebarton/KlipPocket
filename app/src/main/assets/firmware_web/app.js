@@ -188,7 +188,7 @@
     return h('header', { class: 'top' }, h('h1', { text: t('pageTitle') }), tools);
   }
 
-  async function logout() { try { await api('POST', '/api/logout', {}); } catch (e) { /* ignore */ } authed = false; st = null; dash = null; live = null; hist = []; cfg = null; cam = null; stopStream(); logs = { sources: [], id: null, text: '', loading: false, live: false, tried: false }; render(true); }
+  async function logout() { try { await api('POST', '/api/logout', {}); } catch (e) { /* ignore */ } authed = false; st = null; dash = null; live = null; hist = []; cfg = null; cam = null; camMjpegOnly = false; stopStream(); logs = { sources: [], id: null, text: '', loading: false, live: false, tried: false }; render(true); }
 
   function loginView() {
     let input;
@@ -827,7 +827,7 @@
     if (tab === 'dashboard') { pollDashboard(); pollMetrics(); }
     if (tab === 'settings') { loadSettings(); if (authed) api('POST', '/api/settings', { key: 'appUpdateCheck' }).catch(() => {}); }
     if (tab === 'hh') mmuOpen();
-    if (tab === 'camera') loadCamera().then(startStream);
+    if (tab === 'camera') { camMjpegOnly = false; loadCamera().then(startStream); }
     render(true);
   }
 
@@ -909,6 +909,9 @@
         settingsCard(t('USB'), [selectRow(t('USBDeviceNaming'), cfg.usbNaming, (v) => setSetting('usbNaming', { value: Number(v) }), 's-usb')]),
         settingsCard(t('Camera'), [
           switchRow(t('EnableCamera'), cam.enabled, (v) => setSetting('cameraEnabled', { value: v }), 's-cam'),
+          switchRow(t('CameraMjpeg'), cam.mjpeg, (v) => setSetting('cameraMjpeg', { value: v }), 's-cammjpeg'),
+          switchRow(t('CameraWebRtc'), cam.webrtc, (v) => setSetting('cameraWebRtc', { value: v }), 's-camwebrtc'),
+          h('p', { class: 'muted small', text: t('CameraStreamsHint') }),
           selectRow(t('CameraSource'), cam.source, (v) => setSetting('cameraSource', { value: v }), 's-camsrc'),
           selectRow(t('CameraRotation'), cam.rotation, (v) => setSetting('cameraRotation', { value: Number(v) }), 's-camrot'),
           selectRow(t('CameraResolution'), cam.resolution, (v) => setSetting('cameraResolution', { value: Number(v) }), 's-camres'),
@@ -1007,10 +1010,19 @@
   }
 
   // ---- camera -------------------------------------------------------------------------------------------------
+  // The picture comes over WebRTC when the camera offers it, else (or when WebRTC does not work) as the MJPEG stream.
   let cam = null;                    // last /api/camera
-  let camImg = null;                 // the same <img> across renders, so the stream is not restarted
+  let camImg = null;                 // the same <img> across renders, so the MJPEG stream is not restarted
+  let camVideo = null;               // the same <video> across renders, so the WebRTC stream is not restarted
   let camState = 'idle';             // idle | live | down
+  let camProto = 'mjpeg';            // what is playing, or being tried: webrtc | mjpeg
+  let camMjpegOnly = false;          // WebRTC did not work: MJPEG until the tab is opened again
+  let camPc = null;                  // the WebRTC peer connection
+  let camGen = 0;                    // counts stream starts, so the late answer of an earlier start does nothing
   let camRetry = null;
+  let camTimer = null;
+
+  const CAM_PICTURE_MS = 10000;      // how long a WebRTC stream gets to show a picture before MJPEG takes over
 
   async function loadCamera() {
     try { const c = await api('GET', '/api/camera'); const changed = JSON.stringify(c) !== JSON.stringify(cam); cam = c; if (changed) render(false); } catch (e) { /* ignore */ }
@@ -1018,24 +1030,99 @@
 
   function startStream() {
     stopStream();
-    if (!cam || !cam.enabled || !cam.permission) return;
+    // A /api/camera reply or WebRTC fallback can land after the user left the tab.
+    if (tab !== 'camera') return;
+    if (!cam || !cam.running || !cam.permission) return;
+    if (cam.webrtc && !camMjpegOnly && window.RTCPeerConnection) startWebRtc(camGen);
+    else startMjpeg();
+    render(true);
+  }
+
+  function startMjpeg() {
+    camProto = 'mjpeg';
     camImg = camImg || h('img', { class: 'camimg', alt: '', draggable: 'false' });
     camImg.onload = () => { if (camState !== 'live') { camState = 'live'; render(true); } };
     camImg.onerror = () => { camState = 'down'; render(true); camRetry = setTimeout(() => { if (tab === 'camera') startStream(); }, 3000); };
     camImg.src = '/api/camera/stream?t=' + Date.now();
   }
 
-  // leaving the tab closes the connection: the camera service does not encode frames for nobody
+  // The server-offer flow of Mainsail, through the dashboard's relay: request, the server's offer, our answer, then our candidates.
+  async function startWebRtc(gen) {
+    camProto = 'webrtc';
+    camVideo = camVideo || h('video', { class: 'camimg' });
+    camVideo.muted = true; camVideo.autoplay = true; camVideo.playsInline = true;
+    camVideo.onplaying = () => { if (gen === camGen && camState !== 'live') { camState = 'live'; render(true); } };
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    camPc = pc;
+    const alive = () => gen === camGen;
+    const signal = (msg) => api('POST', '/api/camera/webrtc', msg);
+    // no picture, or no connection, in time
+    const watch = () => {
+      clearTimeout(camTimer);
+      camTimer = setTimeout(() => { if (alive() && (camState !== 'live' || pc.connectionState !== 'connected')) webRtcFailed(gen); }, CAM_PICTURE_MS);
+    };
+    let id = null;
+    const queued = [];            // our candidates wait for the answer: the server cannot take one before it
+    pc.ontrack = (e) => { camVideo.srcObject = e.streams[0] || new MediaStream([e.track]); camVideo.play().catch(() => {}); };
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const c = { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex };
+      if (id === null) queued.push(c); else signal({ type: 'remote_candidate', id, candidates: [c] }).catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (!alive()) return;
+      if (pc.connectionState === 'failed') webRtcFailed(gen);
+      else if (pc.connectionState === 'disconnected') watch();
+    };
+    try {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      const offer = await signal({ type: 'request' });
+      if (!alive()) return;
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      if (!alive()) return;
+      const answer = await pc.createAnswer();
+      if (!alive()) return;
+      await pc.setLocalDescription(answer);
+      if (!alive()) return;
+      await signal({ type: 'answer', id: offer.id, sdp: answer.sdp });
+      if (!alive()) return;
+      id = offer.id;
+      watch();
+      if (queued.length) signal({ type: 'remote_candidate', id, candidates: queued }).catch(() => {});
+    } catch (e) {
+      // a relay that answers 404 (WebRTC is off) or 503 (no camera), a refused offer, a browser without H.264: MJPEG
+      if (!alive()) return;
+      if (authed) webRtcFailed(gen); else stopStream();
+    }
+  }
+
+  function webRtcFailed(gen) {
+    if (gen !== camGen) return;
+    camMjpegOnly = true;
+    startStream();
+  }
+
+  // leaving the tab closes the connection (and the peer): the camera service does not encode frames for nobody
   function stopStream() {
+    camGen++;
     clearTimeout(camRetry);
+    clearTimeout(camTimer);
+    if (camPc) {
+      const pc = camPc;
+      camPc = null;
+      pc.ontrack = null; pc.onicecandidate = null; pc.onconnectionstatechange = null;
+      try { pc.close(); } catch (e) { /* closed already */ }
+    }
+    if (camVideo) { camVideo.onplaying = null; camVideo.srcObject = null; }
     if (camImg) { camImg.onload = null; camImg.onerror = null; camImg.removeAttribute('src'); }
     camState = 'idle';
   }
 
   function tapFocus(e) {
-    if (!camImg || camState !== 'live' || !cam.focusSupported) return;
+    const el = camProto === 'webrtc' ? camVideo : camImg;
+    if (!el || camState !== 'live' || !cam.focusSupported) return;
     const box = e.currentTarget.getBoundingClientRect();
-    const iw = camImg.naturalWidth, ih = camImg.naturalHeight;
+    const iw = el.videoWidth || el.naturalWidth, ih = el.videoHeight || el.naturalHeight;
     if (!iw || !ih) return;
     const aspect = iw / ih;
     const w = box.width / box.height > aspect ? box.height * aspect : box.width;
@@ -1059,12 +1146,17 @@
         h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => { if (await setSetting('cameraEnabled', { value: true })) { await loadCamera(); startStream(); } } }, t('EnableCamera'))));
     } else if (!cam.permission) {
       body = h('div', { class: 'box', text: t('cameraPermission') });
+    } else if (!cam.running) {
+      body = h('div', { class: 'box', text: t('cameraStreamsOff') });
     } else {
-      body = h('div', { class: 'camwrap', onclick: tapFocus }, camImg || h('span'),
+      body = h('div', { class: 'camwrap', onclick: tapFocus }, (camProto === 'webrtc' ? camVideo : camImg) || h('span'),
         camState !== 'live' ? h('div', { class: 'camnote', text: camState === 'down' ? t('cameraDown') : t('CameraPreviewConnecting') }) : null);
+      // a <video> moved into the redrawn page may be left paused
+      if (camProto === 'webrtc') setTimeout(() => { if (camVideo && camVideo.srcObject && camVideo.paused) camVideo.play().catch(() => {}); }, 0);
     }
     return h('div', {}, body,
-      cam.enabled && cam.permission ? h('div', {},
+      cam.running && cam.permission && camState === 'live' ? h('p', { class: 'muted small', text: camProto === 'webrtc' ? 'WebRTC' : 'MJPEG' }) : null,
+      cam.running && cam.permission ? h('div', {},
         h('p', { class: 'muted small', text: t(cam.focusSupported ? 'CameraPreviewFocusHint' : 'CameraPreviewFocusUnsupported') }),
         cam.flashSupported
           ? h('div', { class: 'actions' }, h('button', { class: 'btn secondary', onclick: async () => {
@@ -1267,7 +1359,7 @@
 
   // ---- render -------------------------------------------------------------------------------------------------
   function signature() {
-    return JSON.stringify([authed, view, Object.assign({}, wiz, { start: null }), modal && modal.type, modal && modal.name, modal && modal.info, modal && modal.busy, upload && upload.name, offline, lang, theme, showLog, tab, tab === 'hh' && [mmu, st && st.devices], cfg, form.obicoCloud, cam, camState, dash, logs.sources, logs.id, logs.live, st && [st.files, st.devices, st.download, st.flash],
+    return JSON.stringify([authed, view, Object.assign({}, wiz, { start: null }), modal && modal.type, modal && modal.name, modal && modal.info, modal && modal.busy, upload && upload.name, offline, lang, theme, showLog, tab, tab === 'hh' && [mmu, st && st.devices], cfg, form.obicoCloud, cam, camState, camProto, dash, logs.sources, logs.id, logs.live, st && [st.files, st.devices, st.download, st.flash],
       st && Object.keys(experimentalCache).length]);
   }
 

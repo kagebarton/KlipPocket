@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper.utils
 
+import java.io.InputStream
 import kotlin.math.sqrt
 
 // Camera choices and math, free of Camera2 types so they can be unit-tested.
@@ -114,9 +115,57 @@ class JpegQualityController(
     }
 }
 
-// The HTTP the camera server speaks: an MJPEG stream and single snapshots.
+// Which camera streams run and which one Moonraker lists. The master switch
+// ("Enable camera server") comes first: with both streams off there is nothing
+// to serve, so the camera does not start at all.
+object CameraStreams {
+    // The camera service as Moonraker names it in a [webcam] section.
+    enum class Service(val moonrakerName: String) {
+        WEBRTC("webrtc-camerastreamer"),
+        MJPEG("mjpegstreamer")
+    }
+
+    fun shouldRun(enabled: Boolean, mjpeg: Boolean, webrtc: Boolean): Boolean = enabled && (mjpeg || webrtc)
+
+    // MJPEG off refuses the stream to the LAN only: the app's preview tab and
+    // the dashboard's relay read it over loopback.
+    fun servesStream(mjpeg: Boolean, loopback: Boolean): Boolean = mjpeg || loopback
+
+    // The one camera Fluidd and Mainsail are told about: WebRTC when it is on,
+    // else MJPEG, else none.
+    fun listed(enabled: Boolean, mjpeg: Boolean, webrtc: Boolean): Service? = when {
+        !shouldRun(enabled, mjpeg, webrtc) -> null
+        webrtc -> Service.WEBRTC
+        else -> Service.MJPEG
+    }
+}
+
+// A small pool of frame-sized arrays, so a frame costs no allocation at 30 fps.
+// Arrays come back from several threads, libwebrtc's among them, sometimes after
+// the call that took them has returned.
+class FrameBufferPool(private val max: Int = 3) {
+    private val free = ArrayDeque<ByteArray>()
+
+    // A pooled array of exactly [size] bytes, else a new one. Arrays of any other
+    // size are left over from another resolution and are dropped.
+    @Synchronized
+    fun take(size: Int): ByteArray {
+        free.removeAll { it.size != size }
+        return if (free.isEmpty()) ByteArray(size) else free.removeLast()
+    }
+
+    // Keeps at most [max] arrays; the rest are left to the garbage collector.
+    @Synchronized
+    fun give(array: ByteArray) {
+        if (free.size < max) free.addLast(array)
+    }
+}
+
+// The HTTP the camera server speaks: an MJPEG stream, single snapshots and the
+// WebRTC signaling.
 object CameraHttp {
     private val PATH = Regex("GET ([^\\r\\n]+) HTTP/1\\.[0-1]")
+    private val REQUEST = Regex("([A-Z]+) ([^\\r\\n ]+) HTTP/1\\.[0-1]")
     private const val CORS = "Access-Control-Allow-Origin: *\r\n"
 
     // Fluidd/Mainsail's webcam viewer runs on another origin (their own
@@ -133,9 +182,60 @@ object CameraHttp {
     fun framePartHeader(size: Int): String =
         "--camera-frame\r\nContent-Type: image/jpeg\r\nContent-Length: $size\r\n\r\n"
 
+    const val MAX_LINE = 2048
+
+    // One line of the request, read a byte at a time so nothing past it is
+    // consumed: the headers and body stay in the socket for whoever handles
+    // the request. Bytes map to chars one to one. Null for end of stream
+    // before any byte, or a line longer than [MAX_LINE]; a stalled or broken
+    // socket throws its IOException.
+    fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString().trimEnd('\r')
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            if (sb.length >= MAX_LINE) return null
+            sb.append(c.toChar())
+        }
+    }
+
+    const val MAX_HEADERS = 8 * 1024
+
+    // The headers after the request line, names lower-cased, read up to the
+    // blank line and no further, so the body stays in the socket. Null when
+    // they run past [MAX_HEADERS] or a line past [MAX_LINE], or the stream ends
+    // before the blank line.
+    fun readHeaders(input: InputStream): Map<String, String>? {
+        val headers = HashMap<String, String>()
+        var total = 0
+        while (true) {
+            val line = readLine(input) ?: return null
+            if (line.isEmpty()) return headers
+            total += line.length + 2
+            if (total > MAX_HEADERS) return null
+            val colon = line.indexOf(':')
+            if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+        }
+    }
+
+    // The method of a request line, e.g. "POST"; null if it is not one.
+    fun requestMethod(requestLine: String?): String? {
+        if (requestLine == null) return null
+        return REQUEST.find(requestLine)?.groupValues?.get(1)
+    }
+
+    // A request for the WebRTC signaling, whatever its method, so that a stray
+    // GET can be answered with a 405 instead of getting the MJPEG stream.
+    fun isWebRtcRequest(requestLine: String?): Boolean {
+        val target = REQUEST.find(requestLine ?: return false)?.groupValues?.get(2) ?: return false
+        return target.substringBefore('?') == "/webrtc"
+    }
+
     // One frame is requested by "GET /snapshot ..." or by the webcam-style
     // "GET /webcam/?action=snapshot"; anything else ("/", "/webcam/?action=stream",
-    // a missing request line, ...) gets the stream.
+    // ...) gets the stream. A request with no line at all is closed before it
+    // gets here.
     fun isSnapshotRequest(requestLine: String?): Boolean {
         if (requestLine == null) return false
         val target = PATH.find(requestLine)?.groupValues?.get(1) ?: return false
@@ -182,4 +282,35 @@ object CameraHttp {
         return "HTTP/1.0 $code $reason\r\nConnection: close\r\nCache-Control: no-cache, private\r\n" +
             CORS + "Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n" + body
     }
+
+    private fun reason(code: Int) = when (code) {
+        200 -> "OK"
+        204 -> "No Content"
+        400 -> "Bad Request"
+        404 -> "Not Found"
+        405 -> "Method Not Allowed"
+        411 -> "Length Required"
+        413 -> "Payload Too Large"
+        else -> "Internal Server Error"
+    }
+
+    // A complete answer. The CORS header is on every one, errors included:
+    // without it a browser cannot read the status (Mainsail's STUN fallback
+    // depends on reading a 500). Content-Length counts bytes, not characters.
+    private fun answer(code: Int, contentType: String?, extraHeaders: String, body: String): ByteArray {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val type = if (contentType == null) "" else "Content-Type: $contentType\r\n"
+        val head = "HTTP/1.0 $code ${reason(code)}\r\nConnection: close\r\nCache-Control: no-cache, private\r\n" +
+            CORS + extraHeaders + type + "Content-Length: ${bytes.size}\r\n\r\n"
+        return head.toByteArray(Charsets.ISO_8859_1) + bytes
+    }
+
+    fun jsonResponse(body: String): ByteArray = answer(200, "application/json", "", body)
+
+    // A plain-text answer: an error, with the reason as its text.
+    fun statusResponse(code: Int): ByteArray = answer(code, "text/plain", "", reason(code))
+
+    // The answer to a browser's CORS preflight for the signaling POSTs.
+    fun preflightResponse(): ByteArray =
+        answer(204, null, "Access-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\n", "")
 }

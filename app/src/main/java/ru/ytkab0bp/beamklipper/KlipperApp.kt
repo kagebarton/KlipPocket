@@ -91,6 +91,28 @@ class KlipperApp : MultiDexApplication() {
                 // The firmware page (port 4400) is always available once the app is open.
                 ru.ytkab0bp.beamklipper.firmwareweb.FirmwareWebHost.start(this@KlipperApp)
             }
+            watchLanAddress()
+        }
+    }
+
+    // Fluidd and Mainsail reach the camera at the phone's LAN address, which is
+    // written into each printer's Moonraker config. Wi-Fi and Ethernet changes
+    // (a printer autostarted before Wi-Fi was up, a new DHCP lease) rewrite it.
+    private fun watchLanAddress() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val request = android.net.NetworkRequest.Builder()
+                .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            cm.registerNetworkCallback(request, object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) = KlipperInstance.refreshCameraEntries()
+                override fun onLinkPropertiesChanged(network: android.net.Network, lp: android.net.LinkProperties) =
+                    KlipperInstance.refreshCameraEntries()
+            })
+        } catch (t: Throwable) {
+            Log.w("beam_app", "Cannot watch the network for the camera address", t)
         }
     }
 

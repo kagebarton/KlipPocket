@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +60,10 @@ import kotlinx.coroutines.withContext
 import ru.ytkab0bp.beamklipper.KlipperApp
 import ru.ytkab0bp.beamklipper.R
 import ru.ytkab0bp.beamklipper.service.CameraService
+import ru.ytkab0bp.beamklipper.ui.state.AppState
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
+import ru.ytkab0bp.beamklipper.utils.LanAddress
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.CameraFocus
 import ru.ytkab0bp.beamklipper.utils.CameraTorchClient
@@ -68,8 +72,6 @@ import ru.ytkab0bp.beamklipper.ui.theme.Ink
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.InputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.coroutineContext
@@ -125,20 +127,14 @@ fun CameraPreviewScreen() {
         }
     }
 
-    var addresses by remember { mutableStateOf(emptyList<String>()) }
+    // The MJPEG stream's address on the LAN, from the same rule as the one
+    // Moonraker lists. With MJPEG off the LAN gets no stream, so none is shown.
+    val mjpeg by AppState.cameraMjpegEnabled.collectAsStateWithLifecycle()
+    val lanStream = CameraStreams.servesStream(mjpeg, loopback = false)
+    var address by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         while (true) {
-            addresses = withContext(Dispatchers.IO) {
-                try {
-                    NetworkInterface.getNetworkInterfaces().toList()
-                        .filter { it.isUp && !it.isLoopback }
-                        .flatMap { it.inetAddresses.toList() }
-                        .filterIsInstance<Inet4Address>()
-                        .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-                        .map { "http://${it.hostAddress}:${CameraService.PORT}/" }
-                        .distinct()
-                } catch (_: Exception) { emptyList() }
-            }
+            address = withContext(Dispatchers.IO) { LanAddress.onInterfaces(LanAddress.candidates()) }
             delay(5000)
         }
     }
@@ -149,10 +145,11 @@ fun CameraPreviewScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text(stringResource(R.string.CameraPreview), style = MaterialTheme.typography.headlineMedium, color = Ink)
         Spacer(Modifier.height(12.dp))
-        Text(stringResource(R.string.CameraServerAddress), style = MaterialTheme.typography.labelMedium, color = Ink)
-        if (addresses.isEmpty()) Text(stringResource(R.string.CameraServerNoAddress), color = Ink)
-        else addresses.forEach { Text(it, color = Ink) }
-        Spacer(Modifier.height(12.dp))
+        if (lanStream) {
+            Text(stringResource(R.string.CameraServerAddress), style = MaterialTheme.typography.labelMedium, color = Ink)
+            Text(address?.let { "http://$it:${CameraService.PORT}/" } ?: stringResource(R.string.CameraServerNoAddress), color = Ink)
+            Spacer(Modifier.height(12.dp))
+        }
         if (!granted) {
             Text(stringResource(R.string.CameraPreviewPermission), color = Ink)
             Spacer(Modifier.height(12.dp))

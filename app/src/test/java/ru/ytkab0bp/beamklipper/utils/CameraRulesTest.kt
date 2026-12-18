@@ -2,6 +2,7 @@ package ru.ytkab0bp.beamklipper.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -263,7 +264,44 @@ class CameraHttpTest {
     }
 
     @Test
-    fun `a missing or malformed request line gets the stream`() {
+    fun `a request line ends at LF or CRLF`() {
+        assertEquals("GET / HTTP/1.1", CameraHttp.readLine("GET / HTTP/1.1\r\n".byteInputStream()))
+        assertEquals("GET / HTTP/1.1", CameraHttp.readLine("GET / HTTP/1.1\n".byteInputStream()))
+    }
+
+    @Test
+    fun `no bytes at all is no request line`() {
+        assertNull(CameraHttp.readLine("".byteInputStream()))
+    }
+
+    @Test
+    fun `a line cut off by the end of the stream is returned as it is`() {
+        assertEquals("GET /sn", CameraHttp.readLine("GET /sn".byteInputStream()))
+    }
+
+    @Test
+    fun `a line longer than the limit is refused`() {
+        assertNull(CameraHttp.readLine("G".repeat(CameraHttp.MAX_LINE + 1).plus("\n").byteInputStream()))
+        assertEquals("G".repeat(CameraHttp.MAX_LINE), CameraHttp.readLine("G".repeat(CameraHttp.MAX_LINE).plus("\n").byteInputStream()))
+    }
+
+    @Test
+    fun `the bytes after the request line stay unread`() {
+        val input = "POST /x HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}".byteInputStream()
+        assertEquals("POST /x HTTP/1.1", CameraHttp.readLine(input))
+        assertEquals("Content-Length: 2", CameraHttp.readLine(input))
+        assertEquals("", CameraHttp.readLine(input))
+        assertEquals("{}", CameraHttp.readLine(input))
+    }
+
+    @Test
+    fun `non-ascii bytes do not throw`() {
+        val line = CameraHttp.readLine(byteArrayOf(0x47, 0xC3.toByte(), 0xA9.toByte(), 0xFF.toByte(), 0x0A).inputStream())
+        assertEquals("G\u00C3\u00A9\u00FF", line)
+    }
+
+    @Test
+    fun `no request line is not a snapshot`() {
         assertFalse(CameraHttp.isSnapshotRequest(null))
         assertFalse(CameraHttp.isSnapshotRequest(""))
         assertFalse(CameraHttp.isSnapshotRequest("hello"))
@@ -353,5 +391,176 @@ class CameraHttpTest {
         assertNull(CameraHttp.parseTorchState(null))
         val sent = CameraHttp.torchResponse(200, true, true).substringAfter("\r\n\r\n")
         assertEquals(true, CameraHttp.parseTorchState(sent))
+    }
+
+    @Test
+    fun `headers are read up to the blank line with lower-cased names`() {
+        val input = "Content-Length: 2\r\nContent-Type:  application/json \r\nno colon here\r\n\r\n{}".byteInputStream()
+        val headers = CameraHttp.readHeaders(input)
+        assertEquals(mapOf("content-length" to "2", "content-type" to "application/json"), headers)
+        // the body is still there
+        assertEquals("{}", CameraHttp.readLine(input))
+    }
+
+    @Test
+    fun `headers over the limit are refused`() {
+        val line = "X-Pad: " + "a".repeat(1000) + "\r\n"
+        assertNull(CameraHttp.readHeaders((line.repeat(9) + "\r\n").byteInputStream()))
+        assertNotNull(CameraHttp.readHeaders((line.repeat(8) + "\r\n").byteInputStream()))
+    }
+
+    @Test
+    fun `headers cut off before the blank line are refused`() {
+        assertNull(CameraHttp.readHeaders("Content-Length: 2\r\n".byteInputStream()))
+        assertNull(CameraHttp.readHeaders("".byteInputStream()))
+    }
+
+    @Test
+    fun `the webrtc route matches by path whatever the method`() {
+        assertTrue(CameraHttp.isWebRtcRequest("POST /webrtc HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("OPTIONS /webrtc HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("POST /webrtc?x=1 HTTP/1.1"))
+        assertTrue(CameraHttp.isWebRtcRequest("GET /webrtc HTTP/1.0"))
+        assertFalse(CameraHttp.isWebRtcRequest("POST /webrtcx HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest("POST /webcam/webrtc HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest("GET /snapshot HTTP/1.1"))
+        assertFalse(CameraHttp.isWebRtcRequest(null))
+        assertFalse(CameraHttp.isWebRtcRequest("hello"))
+    }
+
+    @Test
+    fun `the request method is read from the request line`() {
+        assertEquals("POST", CameraHttp.requestMethod("POST /webrtc HTTP/1.1"))
+        assertEquals("OPTIONS", CameraHttp.requestMethod("OPTIONS /webrtc HTTP/1.1"))
+        assertNull(CameraHttp.requestMethod("hello"))
+        assertNull(CameraHttp.requestMethod(null))
+    }
+
+    @Test
+    fun `a webrtc request is neither a snapshot nor a torch request`() {
+        assertFalse(CameraHttp.isSnapshotRequest("POST /webrtc HTTP/1.1"))
+        assertNull(CameraHttp.torchAction("POST /webrtc HTTP/1.1"))
+    }
+
+    private fun text(bytes: ByteArray) = String(bytes, Charsets.ISO_8859_1)
+
+    @Test
+    fun `a json answer has cors, its type and the exact byte length`() {
+        val body = "{\"sdp\":\"caf\u00E9 \u4E2D\"}"
+        val bytes = CameraHttp.jsonResponse(body)
+        val answer = text(bytes)
+        assertTrue(answer.startsWith("HTTP/1.0 200 OK\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Content-Type: application/json\r\n"))
+        assertTrue(answer.contains("Connection: close\r\n"))
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        assertTrue(bodyBytes.size > body.length)
+        assertTrue(answer.contains("Content-Length: ${bodyBytes.size}\r\n\r\n"))
+        assertEquals(bodyBytes.toList(), bytes.takeLast(bodyBytes.size))
+    }
+
+    @Test
+    fun `an error answer still has cors`() {
+        val answer = text(CameraHttp.statusResponse(500))
+        assertTrue(answer.startsWith("HTTP/1.0 500 Internal Server Error\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Content-Type: text/plain\r\n"))
+        assertTrue(answer.endsWith("\r\n\r\nInternal Server Error"))
+        assertTrue(text(CameraHttp.statusResponse(405)).startsWith("HTTP/1.0 405 Method Not Allowed\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(404)).startsWith("HTTP/1.0 404 Not Found\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(411)).startsWith("HTTP/1.0 411 Length Required\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(413)).startsWith("HTTP/1.0 413 Payload Too Large\r\n"))
+    }
+
+    @Test
+    fun `the preflight is a 204 that allows the signaling POST`() {
+        val answer = text(CameraHttp.preflightResponse())
+        assertTrue(answer.startsWith("HTTP/1.0 204 No Content\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Origin: *\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Methods: POST, OPTIONS\r\n"))
+        assertTrue(answer.contains("Access-Control-Allow-Headers: *\r\n"))
+        assertTrue(answer.contains("Content-Length: 0\r\n\r\n"))
+        assertTrue(answer.endsWith("\r\n\r\n"))
+    }
+}
+
+class FrameBufferPoolTest {
+    @Test
+    fun `a given array of the right size comes back`() {
+        val pool = FrameBufferPool()
+        val a = pool.take(10)
+        pool.give(a)
+        assertTrue(pool.take(10) === a)
+    }
+
+    @Test
+    fun `an empty pool allocates`() {
+        val pool = FrameBufferPool()
+        assertEquals(10, pool.take(10).size)
+    }
+
+    @Test
+    fun `arrays of another size are dropped, not handed out`() {
+        val pool = FrameBufferPool()
+        val old = ByteArray(10)
+        pool.give(old)
+        val fresh = pool.take(20)
+        assertEquals(20, fresh.size)
+        assertFalse(fresh === old)
+        // the old one is gone for good
+        assertFalse(pool.take(10) === old)
+    }
+
+    @Test
+    fun `it keeps at most the limit`() {
+        val pool = FrameBufferPool(max = 2)
+        val arrays = List(3) { ByteArray(10) }
+        arrays.forEach { pool.give(it) }
+        val taken = List(3) { pool.take(10) }
+        assertEquals(2, taken.count { t -> arrays.any { it === t } })
+    }
+}
+
+class CameraStreamsTest {
+    @Test
+    fun `the camera runs only when enabled with at least one stream`() {
+        for (enabled in listOf(false, true)) for (mjpeg in listOf(false, true)) for (webrtc in listOf(false, true)) {
+            assertEquals(
+                "enabled=$enabled mjpeg=$mjpeg webrtc=$webrtc",
+                enabled && (mjpeg || webrtc),
+                CameraStreams.shouldRun(enabled, mjpeg, webrtc)
+            )
+        }
+    }
+
+    @Test
+    fun `the stream is served to the LAN only with MJPEG on`() {
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = true, loopback = true))
+        assertFalse(CameraStreams.servesStream(mjpeg = false, loopback = false))
+        assertTrue(CameraStreams.servesStream(mjpeg = false, loopback = true))
+    }
+
+    @Test
+    fun `WebRTC is listed when both streams are on`() {
+        assertEquals(CameraStreams.Service.WEBRTC, CameraStreams.listed(enabled = true, mjpeg = true, webrtc = true))
+        assertEquals(CameraStreams.Service.WEBRTC, CameraStreams.listed(enabled = true, mjpeg = false, webrtc = true))
+    }
+
+    @Test
+    fun `MJPEG is listed when it is the only stream`() {
+        assertEquals(CameraStreams.Service.MJPEG, CameraStreams.listed(enabled = true, mjpeg = true, webrtc = false))
+    }
+
+    @Test
+    fun `nothing is listed when the camera does not run`() {
+        assertNull(CameraStreams.listed(enabled = true, mjpeg = false, webrtc = false))
+        assertNull(CameraStreams.listed(enabled = false, mjpeg = true, webrtc = true))
+    }
+
+    @Test
+    fun `the services carry Moonraker's names`() {
+        assertEquals("webrtc-camerastreamer", CameraStreams.Service.WEBRTC.moonrakerName)
+        assertEquals("mjpegstreamer", CameraStreams.Service.MJPEG.moonrakerName)
     }
 }

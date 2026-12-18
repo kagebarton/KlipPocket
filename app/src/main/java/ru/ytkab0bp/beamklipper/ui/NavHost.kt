@@ -74,10 +74,10 @@ fun NavHost(
     var nav by remember { mutableStateOf(NAV_HOME) }
     // Log source the Logs tab opens on (set when jumping there from the firmware flow).
     var logsSource by remember { mutableStateOf<String?>(null) }
-    // The preview tab exists only while the camera server is enabled.
-    val cameraEnabled by AppState.cameraEnabled.collectAsStateWithLifecycle()
-    LaunchedEffect(cameraEnabled) {
-        if (!cameraEnabled && nav == NAV_CAMERA) nav = NAV_HOME
+    // The preview tab exists only while the camera server runs.
+    val cameraRunning by AppState.cameraRunning.collectAsStateWithLifecycle()
+    LaunchedEffect(cameraRunning) {
+        if (!cameraRunning && nav == NAV_CAMERA) nav = NAV_HOME
     }
     // The "update available" notification was tapped: show Settings.
     val openUpdate by ru.ytkab0bp.beamklipper.update.AppUpdateChecker.openRequest.collectAsStateWithLifecycle()
@@ -107,7 +107,7 @@ fun NavHost(
             Text(
                 text = stringResource(R.string.AppName),
                 // Shrinks when the extra camera tab makes the button row wider.
-                style = MaterialTheme.typography.headlineLarge.copy(fontSize = if (cameraEnabled) 22.sp else 26.sp),
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = if (cameraRunning) 22.sp else 26.sp),
                 color = Ink,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -121,7 +121,7 @@ fun NavHost(
                     icon = R.drawable.ic_home_outline_28,
                     onClick = { nav = NAV_HOME }
                 )
-                if (cameraEnabled) {
+                if (cameraRunning) {
                     NavTabButton(
                         active = nav == NAV_CAMERA,
                         icon = R.drawable.ic_camera_outline_28,

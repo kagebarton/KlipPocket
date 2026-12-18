@@ -236,9 +236,43 @@ object Prefs {
         get() = (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || KlipperApp.INSTANCE.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) &&
                 getSafeBoolean("camera_enabled", false)
         set(value) {
-            mPrefs.edit().putBoolean("camera_enabled", value).apply()
+            mPrefs.edit().putBoolean("camera_enabled", value).commit()
             AppState.updateCameraEnabled()
         }
+
+    // The two streams the camera server offers, both on unless turned off.
+    // :camera reads them only as they were when it started, so the setters'
+    // callers restart it (KlipperInstance.onCameraStreamsChanged). These three
+    // switches are saved with commit(), not apply(): the new :camera process
+    // reads them from disk, and apply() may not have written them yet.
+    var isCameraMjpegEnabled: Boolean
+        get() = getSafeBoolean("camera_mjpeg", true)
+        set(value) {
+            mPrefs.edit().putBoolean("camera_mjpeg", value).commit()
+            AppState.updateCameraStreams()
+        }
+
+    var isCameraWebRtcEnabled: Boolean
+        get() = getSafeBoolean("camera_webrtc", true)
+        set(value) {
+            mPrefs.edit().putBoolean("camera_webrtc", value).commit()
+            AppState.updateCameraStreams()
+        }
+
+    // The phone's last known LAN address, for the Moonraker camera entry when
+    // the printer starts before Wi-Fi is up (see LanAddress).
+    var lastLanHost: String?
+        get() = getSafeStringNullable("camera_last_lan_host")
+        set(value) {
+            mPrefs.edit().apply {
+                if (value == null) remove("camera_last_lan_host") else putString("camera_last_lan_host", value)
+            }.apply()
+        }
+
+    // Whether the camera server should be up: the master switch with at least
+    // one stream on. Everything that starts or shows the camera asks this.
+    val isCameraRunning: Boolean
+        get() = CameraStreams.shouldRun(isCameraEnabled, isCameraMjpegEnabled, isCameraWebRtcEnabled)
 
     var isOctoEverywhereEnabled: Boolean
         get() = getSafeBoolean("octoeverywhere_enabled", false)

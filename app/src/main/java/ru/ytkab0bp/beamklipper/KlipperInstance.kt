@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,14 +12,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import ru.ytkab0bp.beamklipper.events.InstanceStateChangedEvent
 import ru.ytkab0bp.beamklipper.events.InstancesRefreshedEvent
 import ru.ytkab0bp.beamklipper.events.WebStateChangedEvent
 import ru.ytkab0bp.beamklipper.service.*
+import ru.ytkab0bp.beamklipper.utils.CameraStreams
+import ru.ytkab0bp.beamklipper.utils.LanAddress
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class KlipperInstance {
@@ -105,6 +111,19 @@ class KlipperInstance {
         instanceBySlotId[instIdForSlot] = this
         @Suppress("DEPRECATION")
         slots[this] = slot
+        // Before Moonraker starts, so the include its config names exists.
+        try {
+            MoonrakerWebcam.write(
+                cfg,
+                CameraStreams.listed(Prefs.isCameraEnabled, Prefs.isCameraMjpegEnabled, Prefs.isCameraWebRtcEnabled),
+                LanAddress.resolve()
+            )
+        } catch (e: IOException) {
+            Log.w(TAG, "start: could not write the camera entry for Moonraker (id=$id)", e)
+            // Moonraker exits if the include is missing; BaseMoonrakerService
+            // tries again before it starts.
+            try { MoonrakerWebcam.ensureIncludeFile(cfg) } catch (_: IOException) {}
+        }
         val instId = id
         mainHandler.post {
             if (stopRequested || stopSentinel.get()) {
@@ -451,7 +470,9 @@ class KlipperInstance {
                     }.also { webServerConnection = it }, Context.BIND_AUTO_CREATE)
                 }
 
-                if (Prefs.isCameraEnabled) bindCameraServer()
+                if (Prefs.isCameraRunning) bindCameraServer()
+                // The LAN address may have changed while this printer started.
+                refreshCameraEntries()
 
                 // OctoEverywhere is one companion process for the whole app (like the
                 // camera server), bound to whichever instance happened to reach RUNNING
@@ -669,9 +690,31 @@ class KlipperInstance {
             }
         }
 
+        // CameraService kills its own :camera process in onDestroy. A bind made
+        // before that process is gone is delivered to it and dies with it, and
+        // Android then brings the service back only after a crash backoff that
+        // grows with every switch change. So after a stop the next bind waits,
+        // up to CAMERA_EXIT_WAIT_MS, until the process has exited.
+        private const val CAMERA_EXIT_WAIT_MS = 5000L
+        private var cameraExitDeadline = 0L
+        private val cameraBindRetry = Runnable { if (Prefs.isCameraRunning) bindCameraServer() }
+
+        private fun isCameraProcessAlive(): Boolean {
+            val app = KlipperApp.INSTANCE
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val name = app.packageName + ":camera"
+            return try { am.runningAppProcesses?.any { it.processName == name } == true } catch (_: Throwable) { false }
+        }
+
         // Must run on the main thread (all callers post to mainHandler).
         private fun bindCameraServer() {
             if (cameraServerConnection != null) return
+            mainHandler.removeCallbacks(cameraBindRetry)
+            if (SystemClock.uptimeMillis() < cameraExitDeadline && isCameraProcessAlive()) {
+                mainHandler.postDelayed(cameraBindRetry, 100)
+                return
+            }
+            cameraExitDeadline = 0L
             KlipperApp.INSTANCE.bindService(Intent(KlipperApp.INSTANCE, CameraService::class.java), object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, service: IBinder) {}
                 override fun onServiceDisconnected(name: ComponentName) {}
@@ -683,7 +726,7 @@ class KlipperInstance {
         // can't be started from the background on recent Android versions).
         @JvmStatic
         fun ensureCameraServer() {
-            mainHandler.post { if (Prefs.isCameraEnabled) bindCameraServer() }
+            mainHandler.post { if (Prefs.isCameraRunning) bindCameraServer() }
         }
 
         @JvmStatic
@@ -691,27 +734,74 @@ class KlipperInstance {
             mainHandler.post {
                 if (enable) {
                     bindCameraServer()
-                } else if (cameraServerConnection != null && !enable) {
-                    try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
-                    try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
-                    cameraServerConnection = null
+                } else {
+                    unbindCameraServer()
                 }
             }
         }
 
+        // Must run on the main thread. Stops the camera server if it is bound,
+        // and drops a bind still waiting for the old process to exit.
+        private fun unbindCameraServer() {
+            mainHandler.removeCallbacks(cameraBindRetry)
+            if (cameraServerConnection == null) return
+            try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
+            try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
+            cameraServerConnection = null
+            cameraExitDeadline = SystemClock.uptimeMillis() + CAMERA_EXIT_WAIT_MS
+        }
+
+        // CameraService lives in its own :camera process, so it never observes a
+        // SharedPreferences write made from here — only a fresh process start reads
+        // the new Prefs truthfully. Bounce it so a change takes effect.
+        private fun restartCameraServer() {
+            unbindCameraServer()
+            if (Prefs.isCameraRunning) bindCameraServer()
+        }
+
         @JvmStatic
         fun onCameraSourceChanged() {
-            mainHandler.post {
-                // CameraService lives in its own :camera process, so it never observes a
-                // SharedPreferences write made from here — only a fresh process start reads
-                // Prefs.cameraId truthfully. Bounce it so the new pick takes effect.
-                if (cameraServerConnection != null) {
-                    try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
-                    try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
-                    cameraServerConnection = null
-                    if (Prefs.isCameraEnabled) bindCameraServer()
+            mainHandler.post { if (cameraServerConnection != null) restartCameraServer() }
+        }
+
+        // A stream switch changed: the camera may have to start, stop or restart,
+        // whether or not it is up now.
+        @JvmStatic
+        fun onCameraStreamsChanged() {
+            mainHandler.post { restartCameraServer() }
+        }
+
+        // Moonraker reads the camera entry only when it starts. When the phone's
+        // LAN address appears or changes (Wi-Fi up after a boot autostart, a new
+        // DHCP lease), each running printer's entry is rewritten and, if it
+        // changed, its Moonraker restarted. Not while printing: then the entry
+        // waits for the next Moonraker start.
+        private val cameraEntryExecutor = Executors.newSingleThreadExecutor()
+        private val cameraEntryRefresh = Runnable {
+            val dirs = instanceBySlotId.values.filter { it.getState() == State.RUNNING }.map { File(it.publicDirectory, "config") }
+            if (dirs.isEmpty()) return@Runnable
+            cameraEntryExecutor.execute {
+                val host = LanAddress.resolve() ?: return@execute
+                val listed = CameraStreams.listed(Prefs.isCameraEnabled, Prefs.isCameraMjpegEnabled, Prefs.isCameraWebRtcEnabled)
+                for (cfg in dirs) {
+                    try {
+                        if (!MoonrakerWebcam.write(cfg, listed, host)) continue
+                        if (!MoonrakerWebcam.restartMoonrakerUnlessPrinting(cfg)) {
+                            Log.i(TAG, "camera entry for $cfg now names $host; Moonraker picks it up on its next start")
+                        }
+                    } catch (e: IOException) {
+                        Log.w(TAG, "could not refresh the camera entry in $cfg", e)
+                    }
                 }
             }
+        }
+
+        // Called on network changes, which come in bursts: one refresh, 2 s
+        // after the last.
+        @JvmStatic
+        fun refreshCameraEntries() {
+            mainHandler.removeCallbacks(cameraEntryRefresh)
+            mainHandler.postDelayed(cameraEntryRefresh, 2000)
         }
 
         @JvmStatic

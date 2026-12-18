@@ -17,6 +17,7 @@ import ru.ytkab0bp.beamklipper.ui.state.InstanceEditorViewModel
 import ru.ytkab0bp.beamklipper.ui.state.MainViewModel
 import ru.ytkab0bp.beamklipper.ui.state.SettingsViewModel
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
+import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraFocus
 import ru.ytkab0bp.beamklipper.utils.CameraTorchClient
 import ru.ytkab0bp.beamklipper.utils.CameraZoom
@@ -32,8 +33,8 @@ import ru.ytkab0bp.beamklipper.update.AppUpdateChecker
 import ru.ytkab0bp.beamklipper.update.AppUpdateStep
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.UsbNaming
+import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
-import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -60,6 +61,8 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
             .put("language", JSONObject().put("value", Prefs.appLanguage).put("options", options(Languages.ALL, { it }, { settings.languageTitle(it) })))
             .put("camera", JSONObject()
                 .put("enabled", Prefs.isCameraEnabled)
+                .put("mjpeg", Prefs.isCameraMjpegEnabled)
+                .put("webrtc", Prefs.isCameraWebRtcEnabled)
                 .put("permission", hasCameraPermission())
                 .put("source", JSONObject().put("value", Prefs.cameraId ?: "").put("options", options(settings.cameraSourceOptions(), { it.id }, { it.label })))
                 .put("rotation", JSONObject().put("value", Prefs.cameraRotation).put("options", options(listOf(0, 90, 180, 270), { it }, { "$it°" })))
@@ -122,6 +125,8 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
                 val on = value as? Boolean ?: return "value"
                 if (on && !hasCameraPermission()) "permission" else { settings.setCameraEnabled(on); null }
             }
+            "cameraMjpeg" -> { settings.setCameraMjpegEnabled(value as? Boolean ?: return "value"); null }
+            "cameraWebRtc" -> { settings.setCameraWebRtcEnabled(value as? Boolean ?: return "value"); null }
             "cameraSource" -> { val v = (value as? String ?: return "value").ifEmpty { null }; if (v != null && settings.cameraSourceOptions().none { it.id == v }) "value" else { settings.setCameraSource(v); null } }
             "cameraRotation" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in listOf(0, 90, 180, 270)) "value" else { Prefs.cameraRotation = v; null } }
             "cameraResolution" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in 0..2) "value" else { Prefs.cameraResolution = v; null } }
@@ -194,15 +199,20 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
         return if (done.await(30, java.util.concurrent.TimeUnit.SECONDS)) null else "server"
     }
 
+    // [enabled] is the master switch; [running] says whether the camera is up,
+    // which also needs a stream on: the tab shows the stream only then.
+    // [webrtc] tells the tab to try WebRTC before falling back to MJPEG.
     override fun camera(): JSONObject = JSONObject()
         .put("enabled", Prefs.isCameraEnabled)
+        .put("running", Prefs.isCameraRunning)
+        .put("webrtc", Prefs.isCameraWebRtcEnabled)
         .put("permission", hasCameraPermission())
         .put("focusSupported", try { CameraFocus.isSupportedForSelectedCamera(ctx) } catch (_: Throwable) { false })
         .put("flashSupported", CameraFlash.isSupportedForSelectedCamera(ctx))
         .put("flash", CameraTorchClient.request("status") ?: Prefs.isFlashlightEnabled)
 
     override fun openCameraStream(): CameraFeed? {
-        if (!Prefs.isCameraEnabled) return null
+        if (!Prefs.isCameraRunning) return null
         val socket = Socket()
         return try {
             socket.connect(InetSocketAddress("127.0.0.1", CAMERA_PORT), 1500)
@@ -211,7 +221,7 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
             // skip the status line and headers of the camera service's answer
             var contentType = "multipart/x-mixed-replace; boundary=camera-frame"
             while (true) {
-                val line = readLine(input) ?: throw java.io.IOException("closed")
+                val line = CameraHttp.readLine(input) ?: throw java.io.IOException("closed")
                 if (line.isEmpty()) break
                 if (line.startsWith("Content-Type:", ignoreCase = true)) contentType = line.substringAfter(':').trim()
             }
@@ -224,15 +234,8 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
         }
     }
 
-    private fun readLine(input: InputStream): String? {
-        val sb = StringBuilder()
-        while (true) {
-            val c = input.read()
-            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
-            if (c == '\n'.code) return sb.toString().trimEnd('\r')
-            sb.append(c.toChar())
-        }
-    }
+    override fun webRtcSignal(body: String): CameraReply? =
+        if (Prefs.isCameraRunning) relayWebRtcSignal(CAMERA_PORT, body) else null
 
     override fun focusAt(x: Float, y: Float) {
         KlipperApp.INSTANCE.sendBroadcast(
@@ -251,4 +254,44 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
     }
 
     private companion object { const val CAMERA_PORT = 8889 }
+}
+
+// The camera server's signaling answer is a few KB of SDP; the cap only guards against a broken peer.
+private const val MAX_REPLY_BYTES = 64 * 1024
+
+/**
+ * Posts one signaling message to the camera server's /webrtc on this phone and reads its whole answer. The connect timeout is the one the stream
+ * relay uses; the read timeout is longer than the 10 s the server takes at most to set a peer up. Null when the server cannot be reached,
+ * answers too slowly or answers something that is not HTTP.
+ */
+internal fun relayWebRtcSignal(port: Int, body: String, connectMs: Int = 1500, readMs: Int = 15_000): CameraReply? {
+    val payload = body.toByteArray(Charsets.UTF_8)
+    return try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), connectMs)
+            socket.soTimeout = readMs
+            socket.getOutputStream().apply {
+                write("POST /webrtc HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: ${payload.size}\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+                write(payload)
+                flush()
+            }
+            val input = socket.getInputStream()
+            val status = CameraHttp.readLine(input)?.split(' ')?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 100..599 } ?: return null
+            val headers = CameraHttp.readHeaders(input) ?: return null
+            val declared = headers["content-length"]?.toIntOrNull()
+            if (declared != null && declared !in 0..MAX_REPLY_BYTES) return null
+            val limit = declared ?: MAX_REPLY_BYTES
+            val bytes = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (bytes.size() < limit) {
+                val n = input.read(buffer, 0, minOf(buffer.size, limit - bytes.size()))
+                if (n < 0) break
+                bytes.write(buffer, 0, n)
+            }
+            if (declared != null && bytes.size() < declared) return null
+            CameraReply(status, headers["content-type"] ?: "application/json", bytes.toString("UTF-8"))
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

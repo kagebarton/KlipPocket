@@ -163,6 +163,13 @@ open class BaseMoonrakerService(private val num: Int) : BasePythonService() {
                     }
                 }
             }
+            // The config includes the camera file: without it Moonraker exits.
+            // Covers a watchdog restart, which does not go through start().
+            try {
+                MoonrakerWebcam.ensureIncludeFile(config)
+            } catch (e: IOException) {
+                Log.w("moonraker_$num", "Cannot create ${MoonrakerConfig.WEBCAM_INCLUDE}", e)
+            }
             val timelapseCfg = File(config, "timelapse.cfg")
             if (!timelapseCfg.exists()) {
                 FileOutputStream(timelapseCfg).use { fos ->

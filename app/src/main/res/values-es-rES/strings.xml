@@ -48,6 +48,9 @@
     <string name="Settings">Ajustes</string>
     <string name="Camera">Cámara</string>
     <string name="EnableCamera">Activar servidor de cámara</string>
+    <string name="CameraMjpeg">Transmisión MJPEG</string>
+    <string name="CameraWebRtc">Transmisión WebRTC</string>
+    <string name="CameraStreamsHint">Fluidd y Mainsail reciben WebRTC cuando está activado; si no, MJPEG. Verán el cambio tras el próximo arranque de la impresora. Con ambos desactivados, la cámara no se inicia.</string>
     <string name="CameraSource">Fuente de cámara</string>
     <string name="CameraSourceTitle">Seleccionar fuente de cámara</string>
     <string name="CameraSourceAuto">Automática (prioriza webcam USB)</string>

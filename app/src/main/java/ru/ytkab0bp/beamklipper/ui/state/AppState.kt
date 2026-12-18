@@ -67,6 +67,16 @@ object AppState {
     private val _cameraEnabled = MutableStateFlow(Prefs.isCameraEnabled)
     val cameraEnabled: StateFlow<Boolean> = _cameraEnabled.distinct()
 
+    private val _cameraMjpegEnabled = MutableStateFlow(Prefs.isCameraMjpegEnabled)
+    val cameraMjpegEnabled: StateFlow<Boolean> = _cameraMjpegEnabled.distinct()
+
+    private val _cameraWebRtcEnabled = MutableStateFlow(Prefs.isCameraWebRtcEnabled)
+    val cameraWebRtcEnabled: StateFlow<Boolean> = _cameraWebRtcEnabled.distinct()
+
+    // The master switch with a stream on: what the preview tab follows.
+    private val _cameraRunning = MutableStateFlow(Prefs.isCameraRunning)
+    val cameraRunning: StateFlow<Boolean> = _cameraRunning.distinct()
+
     private val _cameraSourceId = MutableStateFlow(Prefs.cameraId)
     val cameraSourceId: StateFlow<String?> = _cameraSourceId.distinct()
 
@@ -112,7 +122,8 @@ object AppState {
         started = true
         _appLanguage.value = Prefs.appLanguage
         _usbNaming.value = Prefs.usbDeviceNaming
-        _cameraEnabled.value = Prefs.isCameraEnabled
+        updateCameraEnabled()
+        updateCameraStreams()
         _cameraSourceId.value = Prefs.cameraId
         _cameraRotation.value = Prefs.cameraRotation
         _cameraResolution.value = Prefs.cameraResolution
@@ -192,6 +203,13 @@ object AppState {
 
     fun updateCameraEnabled() {
         _cameraEnabled.value = Prefs.isCameraEnabled
+        _cameraRunning.value = Prefs.isCameraRunning
+    }
+
+    fun updateCameraStreams() {
+        _cameraMjpegEnabled.value = Prefs.isCameraMjpegEnabled
+        _cameraWebRtcEnabled.value = Prefs.isCameraWebRtcEnabled
+        _cameraRunning.value = Prefs.isCameraRunning
     }
 
     fun updateCameraSourceId() {
