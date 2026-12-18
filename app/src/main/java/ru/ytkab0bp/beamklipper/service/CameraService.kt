@@ -8,10 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
-import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.hardware.camera2.CameraAccessException
@@ -43,6 +40,7 @@ import ru.ytkab0bp.beamklipper.R
 import ru.ytkab0bp.beamklipper.utils.CameraFocus
 import ru.ytkab0bp.beamklipper.utils.CameraZoom
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
+import ru.ytkab0bp.beamklipper.utils.CameraFrameNative
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
 import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
@@ -102,6 +100,8 @@ class CameraService : Service() {
     private var webRtc: WebRTCManager? = null
     // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
     private val framePool = FrameBufferPool()
+    // Reset on each camera open, so a camera the converter refuses is logged once, not per frame.
+    private val frameRefusedLogged = AtomicBoolean(false)
     private lateinit var cameraManager: CameraManager
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -402,22 +402,6 @@ class CameraService : Service() {
         }
     }
 
-    private fun rotateJpeg(data: ByteArray, degrees: Int): ByteArray {
-        return try {
-            val src = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return data
-            val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
-            val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
-            val out = ByteArrayOutputStream()
-            rotated.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
-            if (rotated != src) rotated.recycle()
-            src.recycle()
-            out.toByteArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to rotate frame", e)
-            data
-        }
-    }
-
     private fun deliverFrame(data: ByteArray, size: Int, onRelease: () -> Unit) {
         // A viewer that hasn't finished writing the previous frame yet (slow
         // client, backgrounded tab, congested WiFi) is skipped instead of
@@ -512,28 +496,49 @@ class CameraService : Service() {
         imageReader = null
     }
 
-    // The frame's planes as one array: Y, then V, then U. Taken from the pool;
-    // whoever ends up done with it gives it back.
-    // getPlanes() hands back the same buffers every time and get() moves their
-    // position, so they are rewound first: WebRTC and the JPEG each copy the
-    // same image, and the second copy would otherwise read empty buffers.
-    private fun nv21Of(img: Image): ByteArray {
-        val yBuffer = img.planes[0].buffer
-        val uBuffer = img.planes[1].buffer
-        val vBuffer = img.planes[2].buffer
-        yBuffer.rewind()
-        uBuffer.rewind()
-        vBuffer.rewind()
-
-        val ySize = yBuffer.remaining()
-        val uSize = uBuffer.remaining()
-        val vSize = vBuffer.remaining()
-
-        val buffer = framePool.take(ySize + uSize + vSize)
-        yBuffer.get(buffer, 0, ySize)
-        vBuffer.get(buffer, ySize, vSize)
-        uBuffer.get(buffer, ySize + vSize, uSize)
+    // The frame as a tight NV21 array, turned clockwise by [rotation], taken from the
+    // pool; whoever ends up done with it gives it back. Null, and the frame should be
+    // dropped, when the converter refuses it.
+    private fun nv21Of(img: Image, rotation: Int): ByteArray? {
+        val buffer = framePool.take(img.width * img.height * 3 / 2)
+        val planes = img.planes
+        if (!CameraFrameNative.toNv21(
+                planes[0].buffer, planes[1].buffer, planes[2].buffer,
+                planes[0].rowStride, planes[1].rowStride, planes[1].pixelStride,
+                img.width, img.height, rotation, buffer)) {
+            framePool.give(buffer)
+            if (frameRefusedLogged.compareAndSet(false, true)) {
+                Log.w(TAG, "Frame refused by the converter: ${img.width}x${img.height}, rotation $rotation, " +
+                    "strides ${planes[0].rowStride}/${planes[1].rowStride}/${planes[1].pixelStride}")
+            }
+            return null
+        }
         return buffer
+    }
+
+    // A JPEG of the frame, turned by the rotation setting, or null when the converter
+    // refuses the frame. The converter turns the frame as it copies it out of the camera,
+    // so a rotation costs no extra pass. WebRTC carries the rotation as frame metadata
+    // instead.
+    private fun jpegOf(img: Image): ByteArray? {
+        val rotation = Prefs.cameraRotation
+        val buffer = nv21Of(img, rotation) ?: return null
+        val quarterTurn = rotation == 90 || rotation == 270
+        val width = if (quarterTurn) img.height else img.width
+        val height = if (quarterTurn) img.width else img.height
+        val yuvImage = YuvImage(buffer, ImageFormat.NV21, width, height, null)
+        val conv = ByteArrayOutputStream()
+        // Base quality 75 rather than 85: this feed can be
+        // relayed through OctoEverywhere's cloud connection,
+        // not just served over LAN — see the
+        // cameraWidth/cameraHeight comment in Prefs.kt for
+        // the measured bandwidth reasoning. jpegQuality can
+        // drop further (down to MIN_JPEG_QUALITY) on its own
+        // when a viewer's network is struggling — see
+        // onFrameWriteTiming().
+        yuvImage.compressToJpeg(Rect(0, 0, width, height), jpegQuality, conv)
+        framePool.give(buffer)
+        return conv.toByteArray()
     }
 
     private inner class CaptureStateCallback : CameraDevice.StateCallback() {
@@ -554,6 +559,7 @@ class CameraService : Service() {
                 return
             }
             openCameraDevice = camera
+            frameRefusedLogged.set(false)
             try {
                 var width = Prefs.cameraWidth
                 var height = Prefs.cameraHeight
@@ -594,33 +600,13 @@ class CameraService : Service() {
                         // WebRTC first: the picture should not wait for a JPEG.
                         // libwebrtc gives its array back when it is done with it.
                         if (toWebRtc) {
-                            val nv21 = nv21Of(img)
-                            webRtc?.pushFrame(nv21, img.width, img.height, Prefs.cameraRotation) { framePool.give(nv21) }
+                            val nv21 = nv21Of(img, 0)
+                            if (nv21 != null) {
+                                webRtc?.pushFrame(nv21, img.width, img.height, Prefs.cameraRotation) { framePool.give(nv21) }
+                            }
                         }
                         if (toJpeg) {
-                            val buffer = nv21Of(img)
-                            val yuvImage = YuvImage(buffer, ImageFormat.NV21, img.width, img.height, null)
-                            val conv = ByteArrayOutputStream()
-                            // Base quality 75 rather than 85: this feed can be
-                            // relayed through OctoEverywhere's cloud connection,
-                            // not just served over LAN — see the
-                            // cameraWidth/cameraHeight comment in Prefs.kt for
-                            // the measured bandwidth reasoning. jpegQuality can
-                            // drop further (down to MIN_JPEG_QUALITY) on its own
-                            // when a viewer's network is struggling — see
-                            // onFrameWriteTiming().
-                            yuvImage.compressToJpeg(Rect(0, 0, img.width, img.height), jpegQuality, conv)
-                            framePool.give(buffer)
-
-                            // Rotation is the uncommon case (mounting-dependent),
-                            // so it's an extra decode/re-encode pass only when
-                            // actually configured — the 0° fast path (nearly
-                            // every user) is untouched. WebRTC carries the
-                            // rotation as frame metadata instead.
-                            val converted = Prefs.cameraRotation.let { deg ->
-                                if (deg == 0) conv.toByteArray() else rotateJpeg(conv.toByteArray(), deg)
-                            }
-                            deliverFrame(converted, converted.size) {}
+                            jpegOf(img)?.let { deliverFrame(it, it.size) {} }
                         }
                           } catch (e: Exception) {
                               Log.e(TAG, "Frame encode failed", e)
