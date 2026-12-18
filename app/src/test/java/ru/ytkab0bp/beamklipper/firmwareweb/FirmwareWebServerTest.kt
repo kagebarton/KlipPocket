@@ -73,6 +73,8 @@ private class FakeControl : ControlBackend {
     var focusReset = false
     var flashOn = false
     var cameraOn = true
+    val signals = ArrayList<String>()
+    var signalReply: CameraReply? = CameraReply(200, "application/json", "{}")
     override fun settings() = JSONObject("{\"engine\":{\"value\":\"klipper\",\"options\":[]}}")
     override fun applySetting(key: String, body: JSONObject): String? {
         if (key == "cameraEnabled" && body.optBoolean("value")) return "permission"
@@ -96,6 +98,7 @@ private class FakeControl : ControlBackend {
     override fun camera() = JSONObject("{\"enabled\":$cameraOn,\"running\":$cameraOn,\"permission\":true,\"focusSupported\":true,\"flashSupported\":true,\"flash\":$flashOn}")
     override fun openCameraStream() = if (cameraOn) CameraFeed("multipart/x-mixed-replace; boundary=camera-frame",
         ByteArrayInputStream("--camera-frame\r\nframe".toByteArray())) else null
+    override fun webRtcSignal(body: String): CameraReply? { signals += body; return signalReply }
     override fun focusAt(x: Float, y: Float) { focus = x to y }
     override fun resetFocus() { focusReset = true }
     override fun setFlash(on: Boolean) { flashOn = on }
@@ -182,7 +185,7 @@ class FirmwareWebServerTest {
     }
 
     @Test fun everyApiRouteNeedsTheLogin() {
-        for ((m, p) in listOf("GET" to "/api/state", "GET" to "/api/files", "GET" to "/api/devices", "GET" to "/api/flash", "GET" to "/api/log", "GET" to "/api/dashboard", "GET" to "/api/metrics", "GET" to "/api/logs", "GET" to "/api/logs/read?id=app", "POST" to "/api/logs/clear", "GET" to "/api/settings", "POST" to "/api/settings", "POST" to "/api/control", "GET" to "/api/printers/new", "POST" to "/api/printers", "GET" to "/api/camera", "GET" to "/api/camera/stream", "POST" to "/api/camera/focus", "POST" to "/api/camera/flash", "POST" to "/api/flash", "GET" to "/api/mmu/printers", "POST" to "/api/mmu")) {
+        for ((m, p) in listOf("GET" to "/api/state", "GET" to "/api/files", "GET" to "/api/devices", "GET" to "/api/flash", "GET" to "/api/log", "GET" to "/api/dashboard", "GET" to "/api/metrics", "GET" to "/api/logs", "GET" to "/api/logs/read?id=app", "POST" to "/api/logs/clear", "GET" to "/api/settings", "POST" to "/api/settings", "POST" to "/api/control", "GET" to "/api/printers/new", "POST" to "/api/printers", "GET" to "/api/camera", "GET" to "/api/camera/stream", "POST" to "/api/camera/webrtc", "POST" to "/api/camera/focus", "POST" to "/api/camera/flash", "POST" to "/api/flash", "GET" to "/api/mmu/printers", "POST" to "/api/mmu")) {
             assertEquals("$m $p", 401, call(m, p, withCookie = false).code)
         }
         assertEquals(false, call("GET", "/api/session", withCookie = false).json().getBoolean("authenticated"))
@@ -420,6 +423,86 @@ class FirmwareWebServerTest {
         assertTrue(control.focusReset)
         control.cameraOn = false
         assertEquals(503, call("GET", "/api/camera/stream").code)
+    }
+
+    @Test fun theCameraSwitchesGoThroughTheSettings() {
+        login()
+        assertEquals(200, call("POST", "/api/settings", json = JSONObject().put("key", "cameraMjpeg").put("value", false)).code)
+        assertEquals("cameraMjpeg" to false, control.applied.last().let { it.first to it.second.getBoolean("value") })
+        assertEquals(200, call("POST", "/api/settings", json = JSONObject().put("key", "cameraWebRtc").put("value", true)).code)
+        assertEquals("cameraWebRtc" to true, control.applied.last().let { it.first to it.second.getBoolean("value") })
+    }
+
+    @Test fun webRtcSignalingNeedsTheSessionAndTheGuardHeader() {
+        val offer = JSONObject().put("type", "request")
+        assertEquals(401, call("POST", "/api/camera/webrtc", json = offer, withCookie = false).code)
+        login()
+        assertEquals(403, call("POST", "/api/camera/webrtc", json = offer, guard = false).code)
+        assertTrue("nothing reached the camera", control.signals.isEmpty())
+        assertEquals(200, call("POST", "/api/camera/webrtc", json = offer).code)
+    }
+
+    @Test fun webRtcSignalingPassesTheBodyAndTheAnswerThrough() {
+        login()
+        val offer = JSONObject().put("type", "answer").put("id", "p1").put("sdp", "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n")
+        control.signalReply = CameraReply(200, "application/json", "{\"type\":\"offer\",\"id\":\"p1\"}")
+        val ok = call("POST", "/api/camera/webrtc", json = offer)
+        assertEquals(200, ok.code)
+        assertEquals(offer.toString(), control.signals.single())
+        assertEquals("application/json", ok.headers["Content-Type"]!!.first().substringBefore(';'))
+        assertEquals("{\"type\":\"offer\",\"id\":\"p1\"}", ok.body)
+
+        for (code in listOf(400, 404, 500)) {
+            control.signalReply = CameraReply(code, "text/plain", "camera says $code")
+            val r = call("POST", "/api/camera/webrtc", json = offer)
+            assertEquals(code, r.code)
+            assertEquals("text/plain", r.headers["Content-Type"]!!.first().substringBefore(';'))
+            assertEquals("camera says $code", r.body)
+        }
+    }
+
+    @Test fun webRtcSignalingIs503WhenTheCameraCannotBeReached() {
+        login()
+        control.signalReply = null
+        val r = call("POST", "/api/camera/webrtc", json = JSONObject().put("type", "request"))
+        assertEquals(503, r.code)
+        assertEquals("camera", r.json().getString("error"))
+    }
+
+    @Test fun webRtcSignalingTakesBodiesPastTheJsonCapUpTo64Kb() {
+        login()
+        // the 8 KB cap of the other JSON routes does not apply here: an offer with its candidates is longer
+        val nine = JSONObject().put("type", "offer").put("sdp", "a".repeat(9 * 1024))
+        assertEquals(200, call("POST", "/api/camera/webrtc", json = nine).code)
+        assertEquals(nine.toString(), control.signals.last())
+        // exactly 64 KB is still taken
+        val full = JSONObject().put("sdp", "a".repeat(64 * 1024 - 10))
+        assertEquals(64 * 1024, full.toString().length)
+        assertEquals(200, call("POST", "/api/camera/webrtc", json = full).code)
+        assertEquals(full.toString(), control.signals.last())
+        // the exemption is this route's alone: another JSON route still refuses 9 KB, before reading it
+        Socket("127.0.0.1", server.listeningPort).use { s ->
+            s.soTimeout = 5000
+            val cookieLine = cookie?.let { "Cookie: $it\r\n" }.orEmpty()
+            s.getOutputStream().write(("POST /api/camera/focus HTTP/1.1\r\nHost: x\r\nX-KlipPocket: 1\r\nContent-Type: application/json\r\n$cookieLine" +
+                    "Content-Length: ${9 * 1024}\r\n\r\n").toByteArray())
+            val line = s.getInputStream().bufferedReader().readLine()
+            assertTrue(line, line.contains("413"))
+        }
+        assertNull(control.focus)
+    }
+
+    @Test fun webRtcSignalingRefusesBodiesOver64KbBeforeReadingThem() {
+        login()
+        Socket("127.0.0.1", server.listeningPort).use { s ->
+            s.soTimeout = 5000
+            val cookieLine = cookie?.let { "Cookie: $it\r\n" }.orEmpty()
+            s.getOutputStream().write(("POST /api/camera/webrtc HTTP/1.1\r\nHost: x\r\nX-KlipPocket: 1\r\nContent-Type: application/json\r\n$cookieLine" +
+                    "Content-Length: ${64 * 1024 + 1}\r\n\r\n").toByteArray())
+            val line = s.getInputStream().bufferedReader().readLine()
+            assertTrue(line, line.contains("413"))
+        }
+        assertTrue(control.signals.isEmpty())
     }
 
     @Test fun theSerialSpeedOfABoardGoesThroughTheSettings() {

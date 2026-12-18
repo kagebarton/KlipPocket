@@ -6,6 +6,9 @@ import java.io.InputStream
 /** A running camera stream of the app's camera service: [input] is the multipart/x-mixed-replace body. */
 class CameraFeed(val contentType: String, val input: InputStream)
 
+/** What the camera server answered to one WebRTC signaling message: status, content type and body, as it sent them. */
+data class CameraReply(val status: Int, val contentType: String, val body: String)
+
 /** What the dashboard's Settings, Camera and start/stop controls need from the app; the web server only talks to this. */
 interface ControlBackend {
     /** Every setting of the app with its current value and the options the app offers. */
@@ -32,6 +35,9 @@ interface ControlBackend {
 
     /** Opens the camera stream, or null when the camera is off or not running. */
     fun openCameraStream(): CameraFeed?
+
+    /** Passes one WebRTC signaling message of the page on to the camera server. Returns its answer, or null when the camera is not running or cannot be reached. */
+    fun webRtcSignal(body: String): CameraReply?
 
     /** Tap-to-focus at a point of the frame, 0..1 each way. */
     fun focusAt(x: Float, y: Float)
