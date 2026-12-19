@@ -635,7 +635,13 @@ class CameraService : Service() {
         captureRequestBuilder = null
         try { openCameraDevice?.close() } catch (_: Exception) {}
         openCameraDevice = null
-        try { imageReader?.close() } catch (_: Exception) {}
+        // IO_POOL may still be converting a frame of this reader, and closing the reader
+        // frees that frame's buffers under the native converter. IO_POOL has one thread,
+        // so the close queued there runs after that frame. Frames the reader still reports
+        // are not taken: its listener only serves the current reader.
+        imageReader?.let { reader ->
+            IO_POOL.execute { try { reader.close() } catch (_: Exception) {} }
+        }
         imageReader = null
     }
 
@@ -726,6 +732,10 @@ class CameraService : Service() {
                 val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 4)
                 imageReader = reader
                 reader.setOnImageAvailableListener({ r ->
+                    // A closed reader's frame, reported before the close: its close is
+                    // queued on IO_POOL, and a frame taken now would be converted after it.
+                    // Both run on cameraHandler, so this check cannot race the close.
+                    if (r !== imageReader) return@setOnImageAvailableListener
                     val img = try {
                         r.acquireLatestImage()
                     } catch (e: IllegalStateException) {
