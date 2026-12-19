@@ -169,6 +169,13 @@ object CameraDemand {
     const val STREAM_GRACE_MS = 10_000L
     const val SNAPSHOT_GRACE_MS = 60_000L
 
+    // Whether someone watches: a stream or snapshot client, a WebRTC peer, or the
+    // torch on. The torch counts only on a camera with a flash: the pref can be
+    // set for one without (a macro, or the app while the server is down), and
+    // would keep the camera open with nothing lit. [hasFlash] is asked only then.
+    fun isWanted(clients: Boolean, webRtcStreaming: Boolean, torchOn: Boolean, hasFlash: () -> Boolean): Boolean =
+        clients || webRtcStreaming || (torchOn && hasFlash())
+
     // [lastSnapshotAt] is on the same clock as [now]; null when there was none.
     // A snapshot "in the future" (clock quirk) counts as just taken.
     fun closeDelayMs(now: Long, lastSnapshotAt: Long?): Long {
