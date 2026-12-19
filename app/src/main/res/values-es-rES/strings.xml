@@ -65,6 +65,9 @@
     <string name="CameraResolutionLow">Baja (640×480) — ideal para acceso remoto/OctoEverywhere</string>
     <string name="CameraResolutionMedium">Media (1280×720)</string>
     <string name="CameraResolutionHigh">Alta (1920×1080) — ideal en una LAN rápida</string>
+    <string name="CameraFrameRate">Velocidad de fotogramas de la cámara</string>
+    <string name="CameraFrameRateAuto">Automática — baja con poca luz</string>
+    <string name="CameraFrameRate24">Fija a 24 fps, si la cámara lo admite — más grano con poca luz</string>
     <string name="OctoEverywhereDescription">El complemento de OctoEverywhere se está ejecutando en segundo plano…</string>
     <string name="RemoteAccess">Acceso remoto</string>
     <string name="LinkOctoEverywhere">Vincular impresora</string>

@@ -64,6 +64,18 @@ class PrefsTest {
     }
 
     @Test
+    fun `the frame rate is Auto unless 24 is saved`() {
+        prefs()
+        assertEquals(0, Prefs.cameraFixedFps)
+        prefs("camera_fixed_fps" to 24)
+        assertEquals(24, Prefs.cameraFixedFps)
+        prefs("camera_fixed_fps" to 30)
+        assertEquals(0, Prefs.cameraFixedFps)
+        prefs("camera_fixed_fps" to -1)
+        assertEquals(0, Prefs.cameraFixedFps)
+    }
+
+    @Test
     fun `a saved rotation is normalised`() {
         prefs("camera_rotation" to 450)
         assertEquals(90, Prefs.cameraRotation)

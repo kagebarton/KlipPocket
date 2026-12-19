@@ -185,6 +185,19 @@ object Prefs {
             KlipperApp.EVENT_BUS.fireEvent(CameraSourceChangedEvent())
         }
 
+    // 0 is Auto (the camera's own pick, which slows down in dim light), 24 asks for a
+    // fixed 24 fps range when the camera offers one. Read at camera-open time in
+    // ":camera" like cameraResolution, so a change restarts the camera.
+    val CAMERA_FIXED_FPS_OPTIONS = listOf(0, 24)
+
+    var cameraFixedFps: Int
+        get() = PrefValues.fixedFps(getSafeInt("camera_fixed_fps", 0), CAMERA_FIXED_FPS_OPTIONS)
+        set(value) {
+            mPrefs.edit().putInt("camera_fixed_fps", PrefValues.fixedFps(value, CAMERA_FIXED_FPS_OPTIONS)).apply()
+            AppState.updateCameraSourceId()
+            KlipperApp.EVENT_BUS.fireEvent(CameraSourceChangedEvent())
+        }
+
     val cameraWidth: Int
         get() = CAMERA_RESOLUTION_PRESETS[cameraResolution].first
 

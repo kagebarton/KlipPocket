@@ -915,6 +915,7 @@
           selectRow(t('CameraSource'), cam.source, (v) => setSetting('cameraSource', { value: v }), 's-camsrc'),
           selectRow(t('CameraRotation'), cam.rotation, (v) => setSetting('cameraRotation', { value: Number(v) }), 's-camrot'),
           selectRow(t('CameraResolution'), cam.resolution, (v) => setSetting('cameraResolution', { value: Number(v) }), 's-camres'),
+          selectRow(t('CameraFrameRate'), cam.frameRate, (v) => setSetting('cameraFrameRate', { value: Number(v) }), 's-camfps'),
           zoomOk ? selectRow(t('CameraZoom'), cam.zoom, (v) => setSetting('cameraZoom', { value: Number(v) }), 's-camzoom')
             : h('div', { class: 'frow' }, h('span', { class: 'flabel', text: t('CameraZoom') }), h('span', { class: 'muted', text: t('CameraZoomUnsupported') }))]),
         settingsCard(t('RemoteAccess'), [

@@ -119,6 +119,7 @@ fun ConfigScreen(
     val cameraSourceId by viewModel.cameraSourceId.collectAsStateWithLifecycle()
     val cameraRotation by viewModel.cameraRotation.collectAsStateWithLifecycle()
     val cameraResolution by viewModel.cameraResolution.collectAsStateWithLifecycle()
+    val cameraFixedFps by viewModel.cameraFixedFps.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
     val octoEverywhereEnabled by viewModel.octoEverywhereEnabled.collectAsStateWithLifecycle()
     val obicoEnabled by viewModel.obicoEnabled.collectAsStateWithLifecycle()
@@ -143,6 +144,7 @@ fun ConfigScreen(
     var showCameraSource by remember { mutableStateOf(false) }
     var showCameraRotation by remember { mutableStateOf(false) }
     var showCameraResolution by remember { mutableStateOf(false) }
+    var showCameraFrameRate by remember { mutableStateOf(false) }
     var showCameraZoom by remember { mutableStateOf(false) }
     var octoEverywhereLinkUrl by remember { mutableStateOf<String?>(null) }
     var showOctoEverywhereNotReady by remember { mutableStateOf(false) }
@@ -392,6 +394,12 @@ fun ConfigScreen(
             title = stringResource(R.string.CameraResolution),
             value = viewModel.cameraResolutionTitle(cameraResolution),
             onClick = { showCameraResolution = true }
+        )
+        Spacer(Modifier.height(8.dp))
+        KlipValueRow(
+            title = stringResource(R.string.CameraFrameRate),
+            value = viewModel.cameraFixedFpsTitle(cameraFixedFps),
+            onClick = { showCameraFrameRate = true }
         )
         Spacer(Modifier.height(8.dp))
         // Re-read on every source change: the steps depend on the camera.
@@ -688,6 +696,16 @@ fun ConfigScreen(
             label = { viewModel.cameraResolutionTitle(it) },
             onSelect = { viewModel.setCameraResolution(it) },
             onDismiss = { showCameraResolution = false }
+        )
+    }
+    if (showCameraFrameRate) {
+        ValueListDialog(
+            title = stringResource(R.string.CameraFrameRate),
+            options = viewModel.cameraFixedFpsOptions(),
+            selected = cameraFixedFps,
+            label = { viewModel.cameraFixedFpsTitle(it) },
+            onSelect = { viewModel.setCameraFixedFps(it) },
+            onDismiss = { showCameraFrameRate = false }
         )
     }
     if (showCameraZoom) {

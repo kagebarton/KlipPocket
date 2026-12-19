@@ -67,6 +67,9 @@
     <string name="CameraResolutionLow">Low (640×480) — best for remote/OctoEverywhere</string>
     <string name="CameraResolutionMedium">Medium (1280×720)</string>
     <string name="CameraResolutionHigh">High (1920×1080) — best on a strong LAN</string>
+    <string name="CameraFrameRate">Camera frame rate</string>
+    <string name="CameraFrameRateAuto">Auto — slows down in dim light</string>
+    <string name="CameraFrameRate24">Fixed 24 fps, when the camera offers it — grainier in dim light</string>
     <string name="OctoEverywhereTitle" translatable="false">OctoEverywhere</string>
     <string name="OctoEverywhereDescription">OctoEverywhere companion is running in background…</string>
     <string name="RemoteAccess">Remote access</string>

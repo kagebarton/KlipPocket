@@ -66,6 +66,13 @@ class SettingsRulesTest {
         assertEquals(CameraResolutions.nameRes(Prefs.CAMERA_RESOLUTION_LOW), CameraResolutions.nameRes(9))
     }
 
+    @Test
+    fun `camera frame rates have distinct names and unknown ones read as auto`() {
+        val names = Prefs.CAMERA_FIXED_FPS_OPTIONS.map { CameraFrameRates.nameRes(it) }
+        assertEquals(Prefs.CAMERA_FIXED_FPS_OPTIONS.size, names.toSet().size)
+        assertEquals(CameraFrameRates.nameRes(0), CameraFrameRates.nameRes(30))
+    }
+
     private fun instance(name: String): File = tmp.newFolder(name)
 
     @Test

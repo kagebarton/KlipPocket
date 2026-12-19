@@ -86,6 +86,9 @@ object AppState {
     private val _cameraResolution = MutableStateFlow(Prefs.cameraResolution)
     val cameraResolution: StateFlow<Int> = _cameraResolution.distinct()
 
+    private val _cameraFixedFps = MutableStateFlow(Prefs.cameraFixedFps)
+    val cameraFixedFps: StateFlow<Int> = _cameraFixedFps.distinct()
+
     private val _cameraZoom = MutableStateFlow(Prefs.cameraZoom)
     val cameraZoom: StateFlow<Float> = _cameraZoom.distinct()
 
@@ -127,6 +130,7 @@ object AppState {
         _cameraSourceId.value = Prefs.cameraId
         _cameraRotation.value = Prefs.cameraRotation
         _cameraResolution.value = Prefs.cameraResolution
+        _cameraFixedFps.value = Prefs.cameraFixedFps
         _cameraZoom.value = Prefs.cameraZoom
         _octoEverywhereEnabled.value = Prefs.isOctoEverywhereEnabled
         _obicoEnabled.value = Prefs.isObicoEnabled
@@ -193,6 +197,7 @@ object AppState {
         _cameraSourceId.value = Prefs.cameraId
         _cameraRotation.value = Prefs.cameraRotation
         _cameraResolution.value = Prefs.cameraResolution
+        _cameraFixedFps.value = Prefs.cameraFixedFps
         _cameraZoom.value = Prefs.cameraZoom
         KlipperInstance.onCameraSourceChanged()
     }
@@ -216,6 +221,7 @@ object AppState {
         _cameraSourceId.value = Prefs.cameraId
         _cameraRotation.value = Prefs.cameraRotation
         _cameraResolution.value = Prefs.cameraResolution
+        _cameraFixedFps.value = Prefs.cameraFixedFps
         _cameraZoom.value = Prefs.cameraZoom
     }
 

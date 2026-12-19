@@ -634,18 +634,13 @@ class CameraService : Service() {
                             // crashed the :camera process otherwise. Just skip it if absent.
                             val rangeArray = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                             if (rangeArray != null && rangeArray.isNotEmpty()) {
-                                // Fastest range that still caps at a sane
-                                // ceiling for a remote-monitoring feed — not
-                                // the sensor's absolute max, which can be
-                                // 60fps+ and would undo the bandwidth work in
-                                // cameraWidth/cameraHeight (Prefs.kt). Falls
-                                // back to the slowest available range if
-                                // every one exceeds the cap.
-                                val targetFpsCap = 30
-                                val selectedRange = rangeArray.filter { it.upper <= targetFpsCap }.maxByOrNull { it.upper }
-                                    ?: rangeArray.minByOrNull { it.upper }
-                                    ?: rangeArray[0]
-                                captureRequestBuilder!!.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedRange)
+                                // The range rule (fixed rate or Auto's capped pick) lives in
+                                // CameraRules so it can be unit-tested.
+                                val index = CameraRules.fpsRangeIndex(
+                                    rangeArray.map { it.lower..it.upper }, Prefs.cameraFixedFps)
+                                if (index != null) {
+                                    captureRequestBuilder!!.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, rangeArray[index])
+                                }
                             }
                             captureRequestBuilder!!.set(CaptureRequest.FLASH_MODE,
                                 if (Prefs.isFlashlightEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)

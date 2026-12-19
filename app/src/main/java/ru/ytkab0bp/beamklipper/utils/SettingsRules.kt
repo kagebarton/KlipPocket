@@ -56,6 +56,13 @@ object CameraResolutions {
     }
 }
 
+object CameraFrameRates {
+    fun nameRes(fps: Int): Int = when (fps) {
+        24 -> R.string.CameraFrameRate24
+        else -> R.string.CameraFrameRateAuto
+    }
+}
+
 // Files a running companion writes under an instance's own directory, which
 // the app reads for the Settings -> Link printer flows.
 object CompanionFiles {

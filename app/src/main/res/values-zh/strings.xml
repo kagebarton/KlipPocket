@@ -66,6 +66,9 @@
     <string name="CameraResolutionLow">低（640×480）——远程/OctoEverywhere 最佳</string>
     <string name="CameraResolutionMedium">中（1280×720）</string>
     <string name="CameraResolutionHigh">高（1920×1080）——局域网信号良好时最佳</string>
+    <string name="CameraFrameRate">摄像头帧率</string>
+    <string name="CameraFrameRateAuto">自动——光线暗时会降低</string>
+    <string name="CameraFrameRate24">固定 24 fps（如摄像头支持）——光线暗时噪点更多</string>
     <string name="OctoEverywhereDescription">OctoEverywhere 伴生程序正在后台运行…</string>
     <string name="RemoteAccess">远程访问</string>
     <string name="LinkOctoEverywhere">关联打印机</string>

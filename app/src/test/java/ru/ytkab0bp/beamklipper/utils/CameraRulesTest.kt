@@ -8,6 +8,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraRulesTest {
+    // The Redmi Note 4 back camera's list.
+    private val redmi = listOf(15..15, 20..20, 7..24, 24..24, 7..30, 30..30)
+
+    @Test
+    fun `auto picks the first range with the highest upper bound at or under 30`() {
+        assertEquals(4, CameraRules.fpsRangeIndex(redmi, 0))
+    }
+
+    @Test
+    fun `24 picks the range fixed at 24`() {
+        assertEquals(3, CameraRules.fpsRangeIndex(redmi, 24))
+    }
+
+    @Test
+    fun `24 without a fixed 24 range gives auto's pick`() {
+        val ranges = listOf(10..15, 15..30, 30..30)
+        assertEquals(CameraRules.fpsRangeIndex(ranges, 0), CameraRules.fpsRangeIndex(ranges, 24))
+        assertEquals(1, CameraRules.fpsRangeIndex(ranges, 24))
+    }
+
+    @Test
+    fun `when every range is over 30 the lowest upper bound wins`() {
+        assertEquals(1, CameraRules.fpsRangeIndex(listOf(60..60, 45..45, 90..90), 0))
+        assertEquals(1, CameraRules.fpsRangeIndex(listOf(60..60, 45..45, 90..90), 24))
+    }
+
+    @Test
+    fun `no ranges gives no pick`() {
+        assertNull(CameraRules.fpsRangeIndex(emptyList(), 0))
+        assertNull(CameraRules.fpsRangeIndex(emptyList(), 24))
+    }
+
     @Test
     fun `a pinned camera is used when it still exists`() {
         assertEquals("2", CameraRules.resolveId(listOf("0", "1", "2"), "2") { it == "1" })

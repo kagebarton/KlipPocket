@@ -69,6 +69,16 @@ class PrefsSettersTest {
     }
 
     @Test
+    fun `a frame rate other than Auto or 24 is saved as Auto`() {
+        Prefs.cameraFixedFps = 24
+        assertEquals(24, raw().getInt("camera_fixed_fps", -1))
+        Prefs.cameraFixedFps = 30
+        assertEquals(0, raw().getInt("camera_fixed_fps", -1))
+        Prefs.cameraFixedFps = -1
+        assertEquals(0, Prefs.cameraFixedFps)
+    }
+
+    @Test
     fun `a zoom below 1x is preserved`() {
         Prefs.cameraZoom = 0.3f
         assertEquals(0.3f, raw().getFloat("camera_zoom", 0f), 0f)

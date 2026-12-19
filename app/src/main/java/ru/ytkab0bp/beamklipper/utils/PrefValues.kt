@@ -28,6 +28,9 @@ object PrefValues {
 
     fun resolution(value: Int, presetCount: Int): Int = value.coerceIn(0, presetCount - 1)
 
+    // 0 is Auto; only the listed fixed rates are valid, anything else reads as Auto.
+    fun fixedFps(value: Int, options: List<Int>): Int = if (value in options) value else 0
+
     fun zoom(value: Float): Float = if (value.isFinite() && value > 0f) value else 1f
 
     // Any URL is accepted (Obico Cloud or a self-hosted server); a blank one

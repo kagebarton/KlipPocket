@@ -17,6 +17,23 @@ object CameraRules {
         return ids[0]
     }
 
+    // Index of the AE target range to ask for. A fixed rate wants a range with that rate
+    // as both ends; without one (some USB webcams) it falls back to Auto's pick: the
+    // highest upper bound at or under 30 (a feed for monitoring, not the sensor's 60+),
+    // else the lowest upper bound. The first range wins a tie. Null with no ranges.
+    fun fpsRangeIndex(ranges: List<IntRange>, fixedFps: Int): Int? {
+        if (ranges.isEmpty()) return null
+        if (fixedFps > 0) {
+            val fixed = ranges.indexOfFirst { it.first == fixedFps && it.last == fixedFps }
+            if (fixed >= 0) return fixed
+        }
+        val capped = ranges.indices.filter { ranges[it].last <= AUTO_FPS_CAP }
+            .maxByOrNull { ranges[it].last }
+        return capped ?: ranges.indices.minByOrNull { ranges[it].last }
+    }
+
+    private const val AUTO_FPS_CAP = 30
+
     // Next zoom step in the list the current camera offers (wraps around).
     fun nextZoom(current: Float, options: List<Float>): Float {
         if (options.size <= 1) return current

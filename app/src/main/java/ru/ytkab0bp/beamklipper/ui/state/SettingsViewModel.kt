@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import ru.ytkab0bp.beamklipper.KlipperApp
 import ru.ytkab0bp.beamklipper.KlipperInstance
+import ru.ytkab0bp.beamklipper.utils.CameraFrameRates
 import ru.ytkab0bp.beamklipper.utils.CameraResolutions
 import ru.ytkab0bp.beamklipper.utils.CameraRules
 import ru.ytkab0bp.beamklipper.utils.CompanionFiles
@@ -60,6 +61,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val cameraSourceId: StateFlow<String?> = AppState.cameraSourceId
     val cameraRotation: StateFlow<Int> = AppState.cameraRotation
     val cameraResolution: StateFlow<Int> = AppState.cameraResolution
+    val cameraFixedFps: StateFlow<Int> = AppState.cameraFixedFps
     val cameraZoom: StateFlow<Float> = AppState.cameraZoom
     val octoEverywhereEnabled: StateFlow<Boolean> = AppState.octoEverywhereEnabled
     val obicoEnabled: StateFlow<Boolean> = AppState.obicoEnabled
@@ -228,6 +230,12 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         Prefs.cameraResolution = resolution
     }
 
+    fun cameraFixedFpsOptions(): List<Int> = Prefs.CAMERA_FIXED_FPS_OPTIONS
+
+    fun setCameraFixedFps(fps: Int) {
+        Prefs.cameraFixedFps = fps
+    }
+
     // Mirrors CameraService.resolveCameraId() so the zoom steps offered here
     // match the camera the service will really open (a pinned id, else a USB
     // webcam if one is plugged in, else the first camera).
@@ -259,6 +267,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cameraResolutionTitle(resolution: Int): String =
         localizedContext().getString(CameraResolutions.nameRes(resolution))
+
+    fun cameraFixedFpsTitle(fps: Int): String =
+        localizedContext().getString(CameraFrameRates.nameRes(fps))
 
     fun cameraSourceOptions(): List<CameraSourceOption> {
         val options = mutableListOf(
