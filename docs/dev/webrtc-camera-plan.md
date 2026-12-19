@@ -1284,7 +1284,7 @@ branch before C6 starts. C6 follows once Ken says the smoke test is done.
 | C4R | bf2e778 (tip) | 640 run, 0 failed, 4 skipped (675 minus C4's 35); Python 219 run, 0 failed, 8 skipped (run here); six APKs build; arm64 debug 67,240,848 bytes; packaging and R8 results as for C2 (CI runs on `ci/webrtc-c4r-1`, `-2`, `-3` and `ci/webrtc-c4r`, one per rebuilt commit, 2026-12-18, all green on the first run; the branches are deleted). Kotlin tests per commit: 630 at C3 and at the C3 fixes, 640 at C5 and at the C5 fix | Self-Review (step 8's checks all hold). Old to new hashes: C3 1a26910 to 45d85df, C3 fixes f5699ad to 553e97a, C5 8fefb29 to 2871b1d, C5 review fix 275c35b to bf2e778; faa8389 (C4) skipped. Old tip kept as `archive/feat/webrtc-camera-c4` (pushed, checked); `feat/webrtc-camera` force-pushed to bf2e778 with Ken's approval. The Python run counts one page test more than C5's row, added by 275c35b |
 | C6 | 59d5132 | Docs only: no build or tests run. Markdown links in the 12 changed files resolve, and the four `webcam.md` files have the same 12 headings | Self-Review. Service-type label read from the bundled frontends (Fluidd v1.37.5, Mainsail v2.19.0, downloaded from the release zips): `WebRTC (camera-streamer)` in both. Also changed beyond the plan's list: the Dashboard settings row and Camera paragraph, plus `POST /api/camera/webrtc` in the API list (four languages), and the OctoEverywhere page's Webcam section (four languages: needs MJPEG on). `obico.md`, `simplyprint.md` and `timelapse.md` need no change: they read the snapshot, which stays on. Not changed, upstream wording: the table says Fluidd's service is `MJPEG-Streamer`, but Fluidd v1.37.5 labels it `MJPEG Stream` (Mainsail's `MJPEG-Streamer` and `UV4L-MJPEG` match). Not checked: that Fluidd or Mainsail play the `/webrtc` camera (G-gate job, on the phone). Guessed: the Spanish, Portuguese and Chinese texts are mine, written from the app's own string wording |
 | C7 | d360562 | 640 run, 0 failed, 4 skipped (no new Kotlin test: the JVM can't load the native library, so the converter is tested on the host); Python 220 run, 0 failed, 8 skipped (219 + 1 new, `test_camera_frame.py`, run here; it builds the C test with `-fsanitize=address,undefined`); six APKs build; arm64 debug 67,243,358 bytes (C4R: 67,240,848); each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no junk files; R8 ran (CI run 50408856621 on `ci/webrtc-c7` = d360562 + the CI workflow, 2026-12-18, green on the first run; the branch is deleted). The C test was checked to fail: with V and U swapped (291 checks fail) and with 90 and 270 swapped (96 fail) | Self-Review (the staged diff read against §9 C7 before the commit). `/code-review` with C11, as planned. `libcamera_frame.so` is in the arm64 APK built for G15 (the other ABIs' APKs were not opened). G15 ran on the phone and passes: see "G15: MJPEG with rotation (C7)" below. **Guessed:** (1) the converter refuses a frame whose plane is shorter than its strides need, or whose stride is smaller than a row, not only the cases in step 2: a skewed camera then costs a dropped frame and a log line, not a native crash that kills `:camera`; that check is a C function, `camera_frame_check`, so the host test covers it. (2) The JPEG step moved into its own `jpegOf(img)` so the frame loop stays flat; the quality comment moved with it, unchanged. (3) The "refused" log line is reset in `onOpened`, and says the size, rotation and strides. (4) The unturned-row copies are keyed on `rotation == 0`, not on the step being 1 or 2 (octo4a's test), which reads as the same thing but doesn't depend on a stride happening to equal 1 or 2. (5) `camera_frame` is not linked to the log library: it logs nothing. Also: the converter reads by address, so the plane rewinds and their comment are gone, as step 5 said. |
-| C8 | | | |
+| C8 | f19fcc0 | 648 run, 0 failed, 4 skipped (640 + 8 new: 5 in `CameraRulesTest`, 1 in `PrefsTest`, 1 in `PrefsSettersTest`, 1 in `SettingsRulesTest`); Python 220 run, 0 failed (CI); six APKs build; arm64 debug 67,253,125 bytes (C7: 67,243,358); each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no junk files (CI run 50417494112 on `ci/webrtc-c8` = f19fcc0 + the CI workflow, 2026-12-18, green on the first run; the branch is deleted). Run here: Python 210 passed, 8 skipped, 2 failed (`test_bootloader_fakes.py` `HidAgainstHidFlash` `test_1k_pages` and `test_2k_pages_are_completed_with_an_extra_sector`, which fail the same way on d360562 without C8; CI passes them); `app.js` parses (deno; `node` is not installed here) | Self-Review (the staged diff read against §9 C8 before the commit). `/code-review` with C11, as planned. G16 ran on the phone, and its Fixed 24 part does not pass: see "G16" below. **Guessed:** (1) the option list lives in `Prefs.CAMERA_FIXED_FPS_OPTIONS` and the 0-or-24 rule in `PrefValues.fixedFps(value, options)`, so a third rate is one list entry. (2) The dashboard's `cameraFrameRate` setting rejects a value outside that list with 400 `value`, as the other selects do. (3) The Auto cap of 30 became a private constant in `CameraRules`. (4) No Spanish name in `i18n.js`: the generator has no `es` table, as for the other camera strings. |
 | C8b | | | |
 | C9 | | | |
 | C10 | | | |
@@ -1349,6 +1349,37 @@ C7, not mirrored, with correct colors (2026-12-18). Not compared by eye: the `/s
 **G15 passes.** About 2x the frames at about 40% of the CPU per frame. The rate is below the roughly 20 fps
 of §11 "Frame rate in dim light" (rotation 0, room light on); whether the light or the encode limits it was
 not measured, and C8 is where that is looked at.
+
+### G16: frame rate (C8)
+
+2026-12-18, Redmi Note 4, app 0.0.12 installed over the old build with `adb install -r` (same key, no uninstall). Build:
+`test/webrtc-g16` = `aquila` 128923c + a merge of `feat/webrtc-camera` f19fcc0 (C8) + a one-line workflow change (CI run
+50419666416, green; the branch is deleted). Set through the dashboard's API (`POST /api/settings`), which also shows the
+row is there. Rotation 0, WebRTC off, one `curl` on the laptop, `timeout 10 curl -s -o s.bin http://192.168.1.3:8889/stream`,
+frames counted with `grep -ac "Content-Type: image/jpeg"`; three runs each. **Room light: whatever it was at about 19:45 local, not
+controlled and not noted** (the sensor read ISO 565-587 and a 58 ms exposure in Auto, so the scene was dim to the camera). The
+phone's own settings (rotation 90, Medium, Auto) were put back afterwards.
+
+| Setting | Size | Frames in 10 s | `IO_POOL` thread | `dumpsys media.camera`, latest result |
+|---|---|---|---|---|
+| Auto | Medium | 168, 169, 169 | 37% of one core | `aeTargetFpsRange [7 30]`, exposure 58.3 ms, frame duration 58.4 ms |
+| Fixed 24 | Medium | 175, 176, 176 | 34% | `[24 24]`, exposure 56.2 ms, frame duration 56.2 ms, ISO 587 |
+| Fixed 24 | Low (640x480) | 175, 176, 176 | 18% | not read |
+| Auto | Low | 169, 169, 170 | 16% | `[7 30]`, exposure 58.3 ms, ISO 565 |
+| Fixed 24, from the phone to itself (`nc` on 127.0.0.1) | Medium | 176 | not read | not read |
+
+What this shows, and what it does not:
+
+- The setting is in the dashboard (default 0, options Auto and Fixed 24), a value of 30 is refused (400), the stored
+  value is read back as 24 and as 0, and `dumpsys` shows `[24 24]` in the request after choosing Fixed 24.
+- **Fixed 24 did not give 24 fps here.** It gave about 17.6 fps against Auto's 16.9. The camera's own result frames show
+  why: with the range at `[24 24]` the exposure was still 56 ms (17.8 fps), not 41.7 ms or less. This phone's camera
+  service did not hold the fixed range in this light. The same count came from the phone's own loopback, and at Low
+  with the CPU at 18%, so the network and the encode are not the limit.
+- **Not measured:** the room light on (G16 asks for it), the room light off, the picture's grain, and whether the choice
+  survives an app restart. A bright scene is where a 24-24 range would show whether the phone honours it at all.
+- Camera access: once, the camera refused to open ("disabled by policy", `CAMERA_DISABLED`) after the screen had timed
+  out; the app in the foreground opens it. `CameraService` does not retry after that error.
 
 ### C2 notes
 
