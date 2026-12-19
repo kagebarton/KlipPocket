@@ -60,9 +60,8 @@ class SettingsRulesTest {
 
     @Test
     fun `camera resolutions have distinct names and unknown ones read as low`() {
-        val names = listOf(Prefs.CAMERA_RESOLUTION_LOW, Prefs.CAMERA_RESOLUTION_MEDIUM, Prefs.CAMERA_RESOLUTION_HIGH)
-            .map { CameraResolutions.nameRes(it) }
-        assertEquals(3, names.toSet().size)
+        val names = Prefs.CAMERA_RESOLUTION_PRESETS.indices.map { CameraResolutions.nameRes(it) }
+        assertEquals(5, names.toSet().size)
         assertEquals(CameraResolutions.nameRes(Prefs.CAMERA_RESOLUTION_LOW), CameraResolutions.nameRes(9))
     }
 
