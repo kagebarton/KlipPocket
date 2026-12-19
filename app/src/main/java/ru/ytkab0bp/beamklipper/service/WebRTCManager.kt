@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import ru.ytkab0bp.beamklipper.utils.WebRtcSignal
 import org.webrtc.*
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -160,10 +161,24 @@ class WebRTCManager(private val context: Context) {
         peerEvents.shutdown()
     }
 
-    // Sends a frame to the connected peers. release runs once libwebrtc is done with nv21, which
-    // can be after pushFrame returns.
-    fun pushFrame(nv21: ByteArray, width: Int, height: Int, rotation: Int, release: () -> Unit = {}) {
-        val buffer = NV21Buffer(nv21, width, height, Runnable { release() })
+    // Sends a frame to the connected peers: [frame] is a direct buffer holding tight I420
+    // (Y, U, V), which libwebrtc encodes as it is. release runs once libwebrtc is done with it,
+    // which can be after pushFrame returns, and runs even when the frame can't be wrapped.
+    fun pushFrame(frame: ByteBuffer, width: Int, height: Int, rotation: Int, release: () -> Unit = {}) {
+        val ySize = width * height
+        val chromaSize = ySize / 4
+        val buffer = try {
+            JavaI420Buffer.wrap(
+                width, height,
+                plane(frame, 0, ySize), width,
+                plane(frame, ySize, chromaSize), width / 2,
+                plane(frame, ySize + chromaSize, chromaSize), width / 2,
+                Runnable { release() })
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not wrap a frame", e)
+            release()
+            return
+        }
         try {
             if (streaming) {
                 synchronized(frameLock) {
@@ -175,6 +190,15 @@ class WebRTCManager(private val context: Context) {
         } finally {
             buffer.release()
         }
+    }
+
+    // A view of [length] bytes of [frame] from [offset], sharing its memory; frame's own
+    // position and limit stay as they are.
+    private fun plane(frame: ByteBuffer, offset: Int, length: Int): ByteBuffer {
+        val view = frame.duplicate()
+        view.position(offset)
+        view.limit(offset + length)
+        return view.slice()
     }
 
     // Posts a peer's ICE events to peerEvents. onGatheringComplete runs once its local

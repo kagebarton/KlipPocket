@@ -17,4 +17,15 @@ object CameraFrameNative {
         yRowStride: Int, uvRowStride: Int, uvPixelStride: Int,
         width: Int, height: Int, rotation: Int, out: ByteArray
     ): Boolean
+
+    // Writes a YUV_420_888 frame, not turned, into the direct buffer [out] as tight I420 (Y, then U,
+    // then V, chroma rows of width / 2), scaled from the camera's full range to the limited range
+    // H.264 is taken as. The planes are read by their strides and [out] by its address, so no
+    // position or limit matters. False, with [out] untouched, when a buffer is not direct, [out]
+    // holds fewer than width * height * 3 / 2 bytes, the size is odd, or a plane doesn't fit.
+    @JvmStatic external fun toI420(
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        yRowStride: Int, uvRowStride: Int, uvPixelStride: Int,
+        width: Int, height: Int, out: ByteBuffer
+    ): Boolean
 }

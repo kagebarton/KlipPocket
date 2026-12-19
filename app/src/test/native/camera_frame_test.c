@@ -300,6 +300,107 @@ static void test_v_and_u_stay_paired(void) {
     free(src);
 }
 
+// The range scaling from its definition (camera_frame.c's tables are checked against it).
+static uint8_t limited_y(int y) { return (uint8_t)(16 + (438 * y + 255) / 510); }
+static uint8_t limited_c(int c) {
+    int d = c - 128;
+    int scaled = (448 * (d < 0 ? -d : d) + 255) / 510;
+    return (uint8_t)(128 + (d < 0 ? -scaled : scaled));
+}
+
+// Runs the I420 converter on frame f; the result is checked for guard bytes after the frame.
+static uint8_t *convert_i420(const struct frame *f, int width, int height) {
+    size_t n = (size_t)CAMERA_FRAME_NV21_SIZE(width, height);
+    uint8_t *out = malloc(n + 8);
+    memset(out, 0x55, n + 8);
+    if (!camera_frame_check(f->y_size, f->u_size, f->v_size, f->y_stride, f->uv_stride,
+                            f->uv_pixel, width, height, 0)) {
+        failures++;
+        printf("FAIL camera_frame_check refused a good %dx%d frame\n", width, height);
+        return out;
+    }
+    camera_frame_to_i420(f->y, f->u, f->v, f->y_stride, f->uv_stride, f->uv_pixel, width, height,
+                         out);
+    for (int i = 0; i < 8; i++) {
+        if (out[n + i] != 0x55) {
+            failures++;
+            printf("FAIL write past the end of the %dx%d I420 frame\n", width, height);
+            break;
+        }
+    }
+    return out;
+}
+
+// The I420 frame a tight NV21 frame should give: planes Y, U, V, each value scaled.
+static uint8_t *reference_i420(const uint8_t *nv21, int w, int h) {
+    uint8_t *out = malloc((size_t)CAMERA_FRAME_NV21_SIZE(w, h));
+    int n = w * h, cn = n / 4;
+    for (int i = 0; i < n; i++) out[i] = limited_y(nv21[i]);
+    for (int i = 0; i < cn; i++) {
+        out[n + i] = limited_c(nv21[n + i * 2 + 1]);       // U plane
+        out[n + cn + i] = limited_c(nv21[n + i * 2]);      // V plane
+    }
+    return out;
+}
+
+static void test_i420_matches_the_scaled_frame(void) {
+    static const int sizes[][2] = {{2, 2}, {4, 2}, {2, 4}, {6, 4}, {4, 6}, {8, 6}, {16, 10}, {2, 16}, {16, 2}};
+    for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++) {
+        int w = sizes[s][0], h = sizes[s][1];
+        uint8_t *src = make_source(w, h);
+        uint8_t *want = reference_i420(src, w, h);
+        for (int l = 0; l < LAYOUTS; l++) {
+            struct frame f = make_frame(src, w, h, l);
+            uint8_t *got = convert_i420(&f, w, h);
+            char what[96];
+            snprintf(what, sizeof what, "I420 %dx%d, %s", w, h, layout_name[l]);
+            expect_bytes(what, got, want, (size_t)CAMERA_FRAME_NV21_SIZE(w, h));
+            free(got);
+            free_frame(&f);
+        }
+        free(want);
+        free(src);
+    }
+}
+
+static void test_i420_range_tables(void) {
+    // 32x32: Y runs 0..255 four times, and the 256 chroma pixels hold every value as V, with U
+    // the other way round, so each table entry is read once.
+    int w = 32, h = 32;
+    uint8_t *src = malloc((size_t)CAMERA_FRAME_NV21_SIZE(w, h));
+    for (int i = 0; i < w * h; i++) src[i] = (uint8_t)i;
+    for (int i = 0; i < w * h / 4; i++) {
+        src[w * h + i * 2] = (uint8_t)i;
+        src[w * h + i * 2 + 1] = (uint8_t)(255 - i);
+    }
+    struct frame f = make_frame(src, w, h, TIGHT_NV21);
+    uint8_t *got = convert_i420(&f, w, h);
+    int n = w * h, cn = n / 4;
+    EXPECT(got[0] == 16 && got[255] == 235, "Y 0 and 255 give %d and %d", got[0], got[255]);
+    EXPECT(got[n] == limited_c(255) && got[n + 255] == 16 && got[n + 127] == 128,
+           "U table ends: %d %d", got[n], got[n + 255]);
+    EXPECT(got[n + cn] == 16 && got[n + cn + 255] == 240 && got[n + cn + 128] == 128,
+           "V table ends: %d %d %d", got[n + cn], got[n + cn + 255], got[n + cn + 128]);
+    for (int i = 0; i < 256; i++) {
+        EXPECT(got[i] == limited_y(i), "Y %d gives %d, not %d", i, got[i], limited_y(i));
+        EXPECT(got[n + cn + i] == limited_c(i), "V %d gives %d, not %d", i, got[n + cn + i], limited_c(i));
+        EXPECT(got[n + i] == limited_c(255 - i), "U %d gives %d, not %d", 255 - i, got[n + i], limited_c(255 - i));
+        if (i > 0) {
+            EXPECT(got[i] >= got[i - 1], "Y table decreases at %d", i);
+            EXPECT(got[n + cn + i] >= got[n + cn + i - 1], "chroma table decreases at %d", i);
+        }
+    }
+    free(got);
+    free_frame(&f);
+    free(src);
+}
+
+static void test_nv21_is_not_scaled(void) {
+    // The MJPEG feed is full range like JFIF: a frame with 0 and 255 keeps them.
+    static const uint8_t src[12] = {0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 0};
+    check_all_layouts("full range", src, 4, 2, 0, src);
+}
+
 static void test_check_refuses_bad_frames(void) {
     // A 4x2 frame: Y needs 8 bytes at stride 4; chroma needs 3 per plane at pixel stride 2 (the
     // second pair starts 2 bytes in).
@@ -328,6 +429,9 @@ int main(void) {
     test_against_reference();
     test_round_trips();
     test_v_and_u_stay_paired();
+    test_i420_matches_the_scaled_frame();
+    test_i420_range_tables();
+    test_nv21_is_not_scaled();
     test_check_refuses_bad_frames();
     if (failures) {
         printf("%d check(s) failed\n", failures);

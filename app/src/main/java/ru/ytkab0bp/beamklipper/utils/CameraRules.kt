@@ -140,24 +140,28 @@ class JpegQualityController(
     }
 }
 
-// A small pool of frame-sized arrays, so a frame costs no allocation at 30 fps.
-// Arrays come back from several threads, libwebrtc's among them, sometimes after
-// the call that took them has returned.
-class FrameBufferPool(private val max: Int = 3) {
-    private val free = ArrayDeque<ByteArray>()
+// A small pool of frame-sized buffers (arrays, or direct ByteBuffers), so a frame costs
+// no allocation at 30 fps. Buffers come back from several threads, libwebrtc's among
+// them, sometimes after the call that took them has returned.
+class FrameBufferPool<T : Any>(
+    private val max: Int = 3,
+    private val allocate: (Int) -> T,
+    private val sizeOf: (T) -> Int
+) {
+    private val free = ArrayDeque<T>()
 
-    // A pooled array of exactly [size] bytes, else a new one. Arrays of any other
+    // A pooled buffer of exactly [size] bytes, else a new one. Buffers of any other
     // size are left over from another resolution and are dropped.
     @Synchronized
-    fun take(size: Int): ByteArray {
-        free.removeAll { it.size != size }
-        return if (free.isEmpty()) ByteArray(size) else free.removeLast()
+    fun take(size: Int): T {
+        free.removeAll { sizeOf(it) != size }
+        return if (free.isEmpty()) allocate(size) else free.removeLast()
     }
 
-    // Keeps at most [max] arrays; the rest are left to the garbage collector.
+    // Keeps at most [max] buffers; the rest are left to the garbage collector.
     @Synchronized
-    fun give(array: ByteArray) {
-        if (free.size < max) free.addLast(array)
+    fun give(buffer: T) {
+        if (free.size < max) free.addLast(buffer)
     }
 }
 

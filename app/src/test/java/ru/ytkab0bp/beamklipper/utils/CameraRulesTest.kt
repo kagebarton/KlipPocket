@@ -492,7 +492,7 @@ class CameraHttpTest {
 class FrameBufferPoolTest {
     @Test
     fun `a given array of the right size comes back`() {
-        val pool = FrameBufferPool()
+        val pool = FrameBufferPool<ByteArray>(allocate = { ByteArray(it) }, sizeOf = { it.size })
         val a = pool.take(10)
         pool.give(a)
         assertTrue(pool.take(10) === a)
@@ -500,13 +500,13 @@ class FrameBufferPoolTest {
 
     @Test
     fun `an empty pool allocates`() {
-        val pool = FrameBufferPool()
+        val pool = FrameBufferPool<ByteArray>(allocate = { ByteArray(it) }, sizeOf = { it.size })
         assertEquals(10, pool.take(10).size)
     }
 
     @Test
     fun `arrays of another size are dropped, not handed out`() {
-        val pool = FrameBufferPool()
+        val pool = FrameBufferPool<ByteArray>(allocate = { ByteArray(it) }, sizeOf = { it.size })
         val old = ByteArray(10)
         pool.give(old)
         val fresh = pool.take(20)
@@ -518,11 +518,25 @@ class FrameBufferPoolTest {
 
     @Test
     fun `it keeps at most the limit`() {
-        val pool = FrameBufferPool(max = 2)
+        val pool = FrameBufferPool<ByteArray>(max = 2, allocate = { ByteArray(it) }, sizeOf = { it.size })
         val arrays = List(3) { ByteArray(10) }
         arrays.forEach { pool.give(it) }
         val taken = List(3) { pool.take(10) }
         assertEquals(2, taken.count { t -> arrays.any { it === t } })
+    }
+
+    @Test
+    fun `a pool of direct buffers reuses the same capacity and drops another`() {
+        val pool = FrameBufferPool<java.nio.ByteBuffer>(allocate = { java.nio.ByteBuffer.allocateDirect(it) }, sizeOf = { it.capacity() })
+        val a = pool.take(16)
+        assertTrue(a.isDirect)
+        pool.give(a)
+        assertTrue(pool.take(16) === a)
+        pool.give(a)
+        val b = pool.take(32)
+        assertEquals(32, b.capacity())
+        assertFalse(b === a)
+        assertFalse(pool.take(16) === a)
     }
 
     @Test
