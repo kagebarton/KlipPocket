@@ -43,9 +43,11 @@ import ru.ytkab0bp.beamklipper.utils.CameraFlash
 import ru.ytkab0bp.beamklipper.utils.CameraFrameNative
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
+import ru.ytkab0bp.beamklipper.utils.CameraSettings
 import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.Prefs
+import ru.ytkab0bp.beamklipper.utils.SettingsChange
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -73,6 +75,12 @@ class CameraService : Service() {
         const val KEY_TAP_Y = "tap_y"
         const val KEY_AUTOFOCUS = "autofocus"
         const val KEY_FOCUS = "focus"
+        const val ACTION_CAMERA_SETTINGS = "${BuildConfig.APPLICATION_ID}.action.CAMERA_SETTINGS"
+        private const val KEY_CAMERA_ID = "camera_id"
+        private const val KEY_ROTATION = "rotation"
+        private const val KEY_WIDTH = "width"
+        private const val KEY_HEIGHT = "height"
+        private const val KEY_ZOOM = "zoom"
         private const val TAG = "beam_camera"
         private const val DESCRIPTOR = "ru.ytkab0bp.beamklipper.ICameraService"
         const val PORT = 8889
@@ -93,6 +101,29 @@ class CameraService : Service() {
             Thread(r, "beam_camera_watchdog").apply { isDaemon = true }
         }
         private val handlerThreads = CopyOnWriteArrayList<CameraHandlerThread>()
+
+        // The camera settings as a broadcast for the ":camera" process. The
+        // camera id is left out for "auto".
+        fun settingsIntent(s: CameraSettings): Intent = Intent(ACTION_CAMERA_SETTINGS).apply {
+            if (s.cameraId != null) putExtra(KEY_CAMERA_ID, s.cameraId)
+            putExtra(KEY_ROTATION, s.rotation)
+            putExtra(KEY_WIDTH, s.width)
+            putExtra(KEY_HEIGHT, s.height)
+            putExtra(KEY_ZOOM, s.zoom)
+        }
+
+        // Null for a broadcast that lacks one of the numbers.
+        fun settingsFrom(intent: Intent): CameraSettings? {
+            if (!intent.hasExtra(KEY_ROTATION) || !intent.hasExtra(KEY_WIDTH) ||
+                !intent.hasExtra(KEY_HEIGHT) || !intent.hasExtra(KEY_ZOOM)) return null
+            return CameraSettings(
+                intent.getStringExtra(KEY_CAMERA_ID),
+                intent.getIntExtra(KEY_ROTATION, 0),
+                intent.getIntExtra(KEY_WIDTH, 0),
+                intent.getIntExtra(KEY_HEIGHT, 0),
+                intent.getFloatExtra(KEY_ZOOM, 1f)
+            )
+        }
     }
 
     private var notificationManager: NotificationManager? = null
@@ -113,6 +144,10 @@ class CameraService : Service() {
     private var availabilityCallback: CameraManager.AvailabilityCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    // The camera settings this process runs with. Prefs are cached per process
+    // and the app's writes never reach them, so everything in here reads this
+    // copy, which the app's broadcasts replace (see applySettings).
+    @Volatile private lateinit var settings: CameraSettings
     private val stoppedByUser = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // Shrinks new frames automatically when a viewer's network can't keep
@@ -136,7 +171,7 @@ class CameraService : Service() {
     // A USB UVC webcam shows up through Camera2 as a regular camera ID with
     // LENS_FACING_EXTERNAL once the OS/HAL enumerates it (standard since API 28
     // on devices whose camera HAL implements the external-camera provider).
-    // When the user hasn't pinned a specific camera (Prefs.cameraId == null),
+    // When the user hasn't pinned a specific camera (settings.cameraId == null),
     // we prefer that external webcam over the built-in camera for monitoring.
     private fun isExternal(id: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
@@ -150,7 +185,7 @@ class CameraService : Service() {
 
     private fun resolveCameraId(): String? {
         val ids = try { cameraManager.cameraIdList } catch (_: CameraAccessException) { return null }
-        return CameraRules.resolveId(ids.toList(), Prefs.cameraId) { isExternal(it) }
+        return CameraRules.resolveId(ids.toList(), settings.cameraId) { isExternal(it) }
     }
 
     private val serviceBinder = object : Binder() {
@@ -171,6 +206,7 @@ class CameraService : Service() {
                         Log.e(TAG, "Failed to update camera settings", e)
                     }
                 }
+                ACTION_CAMERA_SETTINGS -> settingsFrom(intent)?.let { new -> cameraHandler?.post { applySettings(new) } }
                 ACTION_TAP_FOCUS -> focusAt(
                     intent.getFloatExtra(KEY_TAP_X, 0.5f),
                     intent.getFloatExtra(KEY_TAP_Y, 0.5f)
@@ -205,8 +241,8 @@ class CameraService : Service() {
         try {
             val chars = cameraManager.getCameraCharacteristics(id)
             if (!CameraFocus.isSupported(chars)) return
-            val zoom = CameraZoom.clamp(Prefs.cameraZoom, CameraZoom.options(chars))
-            val region = CameraFocus.region(chars, zoom, Prefs.cameraRotation, nx, ny) ?: return
+            val zoom = CameraZoom.clamp(settings.zoom, CameraZoom.options(chars))
+            val region = CameraFocus.region(chars, zoom, settings.rotation, nx, ny) ?: return
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
@@ -363,6 +399,7 @@ class CameraService : Service() {
     @SuppressLint("UnspecifiedRegisterReceiverFlag", "WakelockTimeout")
     override fun onCreate() {
         super.onCreate()
+        settings = Prefs.cameraSettings
         acquireLocks()
 
         cameraThread = HandlerThread("camera").also { it.start() }
@@ -371,14 +408,14 @@ class CameraService : Service() {
 
         // Before the server, so a /webrtc request never finds it half made.
         webRtc = WebRTCManager(applicationContext).also { it.init() }
-        serverThread = ServerThread(webRtc).also { it.start() }
+        serverThread = ServerThread(webRtc) { settings }.also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
             override fun onCameraAvailable(cameraId: String) {
                 // Only auto-switch in "auto" mode (no camera pinned by the user):
                 // when a USB webcam is plugged in, prefer it for monitoring.
-                if (Prefs.cameraId != null) return
+                if (settings.cameraId != null) return
                 if (cameraId == activeCameraId) return
                 if (!isExternal(cameraId)) return
                 cameraHandler?.post {
@@ -394,7 +431,9 @@ class CameraService : Service() {
         }
         cameraHandler?.post { openSelectedCamera() }
 
-        val filter = IntentFilter(ACTION_TOGGLE_FLASHLIGHT).apply { addAction(ACTION_TOGGLE_FOCUS); addAction(ACTION_TAP_FOCUS); addAction(ACTION_RESET_FOCUS) }
+        val filter = IntentFilter(ACTION_TOGGLE_FLASHLIGHT).apply {
+            addAction(ACTION_TOGGLE_FOCUS); addAction(ACTION_TAP_FOCUS); addAction(ACTION_RESET_FOCUS); addAction(ACTION_CAMERA_SETTINGS)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(receiver, filter, KlipperApp.PERMISSION, ViewUtils.getUiHandler(), Context.RECEIVER_EXPORTED)
         } else {
@@ -464,6 +503,35 @@ class CameraService : Service() {
         }
     }
 
+    // On cameraHandler. A new camera or size opens the camera again, a zoom
+    // step goes into the running request, and a rotation only becomes the value
+    // the encoders read for the next frame.
+    private fun applySettings(new: CameraSettings) {
+        val change = CameraSettings.change(settings, new)
+        settings = new
+        when (change) {
+            SettingsChange.REOPEN -> {
+                closeActiveCamera()
+                activeCameraId = null
+                openSelectedCamera()
+            }
+            SettingsChange.ZOOM -> applyZoom()
+            SettingsChange.NONE -> {}
+        }
+    }
+
+    private fun applyZoom() {
+        val id = activeCameraId ?: return
+        val builder = captureRequestBuilder ?: return
+        val session = captureSession ?: return
+        try {
+            CameraZoom.apply(builder, cameraManager.getCameraCharacteristics(id), settings.zoom)
+            session.setRepeatingRequest(builder.build(), null, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to change the zoom", e)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun openSelectedCamera() {
         val id = resolveCameraId()
@@ -521,7 +589,7 @@ class CameraService : Service() {
     // so a rotation costs no extra pass. WebRTC carries the rotation as frame metadata
     // instead.
     private fun jpegOf(img: Image): ByteArray? {
-        val rotation = Prefs.cameraRotation
+        val rotation = settings.rotation
         val buffer = nv21Of(img, rotation) ?: return null
         val quarterTurn = rotation == 90 || rotation == 270
         val width = if (quarterTurn) img.height else img.width
@@ -561,8 +629,8 @@ class CameraService : Service() {
             openCameraDevice = camera
             frameRefusedLogged.set(false)
             try {
-                var width = Prefs.cameraWidth
-                var height = Prefs.cameraHeight
+                var width = settings.width
+                var height = settings.height
                 val chars = cameraManager.getCameraCharacteristics(camera.id)
                 val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 val sizes = map?.getOutputSizes(ImageFormat.YUV_420_888) ?: emptyArray()
@@ -602,7 +670,7 @@ class CameraService : Service() {
                         if (toWebRtc) {
                             val nv21 = nv21Of(img, 0)
                             if (nv21 != null) {
-                                webRtc?.pushFrame(nv21, img.width, img.height, Prefs.cameraRotation) { framePool.give(nv21) }
+                                webRtc?.pushFrame(nv21, img.width, img.height, settings.rotation) { framePool.give(nv21) }
                             }
                         }
                         if (toJpeg) {
@@ -651,7 +719,7 @@ class CameraService : Service() {
                             captureRequestBuilder!!.set(CaptureRequest.CONTROL_AF_MODE,
                                 if (Prefs.isAutofocusEnabled) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_OFF)
                             val refocus = applySavedFocus(captureRequestBuilder!!, chars, camera.id)
-                            CameraZoom.apply(captureRequestBuilder!!, chars, Prefs.cameraZoom)
+                            CameraZoom.apply(captureRequestBuilder!!, chars, settings.zoom)
                             captureRequestBuilder!!.addTarget(reader.surface)
                             session.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
                             if (refocus != null) {
@@ -711,7 +779,10 @@ class CameraService : Service() {
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    private class ServerThread(private val webRtc: WebRTCManager?) : Thread() {
+    private class ServerThread(
+        private val webRtc: WebRTCManager?,
+        private val settings: () -> CameraSettings
+    ) : Thread() {
         init {
             name = "beam_camera_server"
             isDaemon = true
@@ -757,7 +828,7 @@ class CameraService : Service() {
                 val headers = CameraHttp.readHeaders(input)
                 val torch = CameraHttp.torchAction(requestLine)
                 if (torch != null) {
-                    answerTorch(sock, torch)
+                    answerTorch(sock, torch, settings().cameraId)
                 } else if (CameraHttp.isWebRtcRequest(requestLine)) {
                     answerWebRtc(sock, requestLine, headers, webRtc)
                 } else {
@@ -817,10 +888,10 @@ class CameraService : Service() {
 // The flash as an on/off switch for Moonraker's http power device. Only
 // the phone itself (Moonraker runs on it) may use it: the stream is open
 // to the LAN, a light switch should not be.
-private fun answerTorch(sock: Socket, action: CameraHttp.TorchAction) {
+private fun answerTorch(sock: Socket, action: CameraHttp.TorchAction, pinnedId: String?) {
     try {
         sock.use {
-            val supported = CameraFlash.isSupportedForSelectedCamera(KlipperApp.INSTANCE)
+            val supported = CameraFlash.isSupportedForSelectedCamera(KlipperApp.INSTANCE, pinnedId)
             val current = Prefs.isFlashlightEnabled
             val next = CameraHttp.nextTorchState(action, current)
             val reply = when {

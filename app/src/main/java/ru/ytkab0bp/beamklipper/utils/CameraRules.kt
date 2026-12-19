@@ -33,6 +33,30 @@ object CameraRules {
     }
 }
 
+// What a change of camera settings asks of the running camera.
+enum class SettingsChange { NONE, ZOOM, REOPEN }
+
+// The four settings the camera server follows, as one value that can travel
+// from the app to the ":camera" process. [cameraId] null means "auto".
+data class CameraSettings(
+    val cameraId: String?,
+    val rotation: Int,
+    val width: Int,
+    val height: Int,
+    val zoom: Float
+) {
+    companion object {
+        // A new camera or size needs the camera opened again; a zoom step only
+        // a new request; the rotation is read for every frame, so it needs
+        // nothing beyond the new value.
+        fun change(old: CameraSettings, new: CameraSettings): SettingsChange = when {
+            old.cameraId != new.cameraId || old.width != new.width || old.height != new.height -> SettingsChange.REOPEN
+            old.zoom != new.zoom -> SettingsChange.ZOOM
+            else -> SettingsChange.NONE
+        }
+    }
+}
+
 // Where a tap on the live preview lands on the sensor, for tap-to-focus.
 object FocusRegion {
     // Side of the metering square, as a fraction of the active array's short side.
