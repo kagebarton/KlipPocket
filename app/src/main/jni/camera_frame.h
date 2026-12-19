@@ -26,6 +26,15 @@ void camera_frame_to_nv21(const uint8_t *y, const uint8_t *u, const uint8_t *v, 
                           int uv_row_stride, int uv_pixel_stride, int width, int height,
                           int rotation, uint8_t *out);
 
+// Writes the camera's YUV_420_888 frame, not turned, as tight I420 in out, which holds
+// CAMERA_FRAME_NV21_SIZE bytes (the same size): Y with a row stride of width, then U, then V, each
+// with a row stride of width / 2. The values are scaled from the camera's full range to the
+// limited range H.264 is taken as (Y 16-235, U and V 16-240). Reads the planes as
+// camera_frame_to_nv21 does. Call camera_frame_check (rotation 0) first.
+void camera_frame_to_i420(const uint8_t *y, const uint8_t *u, const uint8_t *v, int y_row_stride,
+                          int uv_row_stride, int uv_pixel_stride, int width, int height,
+                          uint8_t *out);
+
 #ifdef __cplusplus
 }
 #endif
