@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.nanohttpd.protocols.http.IHTTPSession
 import org.nanohttpd.protocols.http.NanoHTTPD
 import org.nanohttpd.protocols.http.request.Method
+import org.nanohttpd.protocols.http.response.IStatus
 import org.nanohttpd.protocols.http.response.Response
 import org.nanohttpd.protocols.http.response.Status
 import ru.ytkab0bp.beamklipper.firmware.FirmwareStore
@@ -37,6 +38,8 @@ class FirmwareWebServer(
     companion object {
         const val PORT = 4400
         private const val MAX_JSON_BODY = 8 * 1024L
+        // A WebRTC offer with its candidates; the camera server takes the same.
+        private const val MAX_SIGNAL_BODY = 64 * 1024L
     }
 
     /** The PIN was replaced: everyone has to log in again. */
@@ -96,7 +99,7 @@ class FirmwareWebServer(
         val q = s.parameters
         // A body nobody reads would be taken for the start of the next request on a kept-alive connection.
         var json: JSONObject? = JSONObject()
-        if (path != "/api/upload" && contentLength(s) > 0) {
+        if (path != "/api/upload" && path != "/api/camera/webrtc" && contentLength(s) > 0) {
             if (contentLength(s) > MAX_JSON_BODY) return error(Status.PAYLOAD_TOO_LARGE, "size", closeConnection = true)
             json = body(s)
         }
@@ -177,6 +180,7 @@ class FirmwareWebServer(
                 val feed = control.openCameraStream() ?: return error(Status.SERVICE_UNAVAILABLE, "camera")
                 Response.newChunkedResponse(Status.OK, feed.contentType, feed.input).also { common(it) }
             }
+            path == "/api/camera/webrtc" && s.method == Method.POST -> webRtcRelay(s)
             path == "/api/camera/focus" && s.method == Method.POST -> {
                 val b = json ?: return error(Status.BAD_REQUEST, "json")
                 val x = b.optDouble("x", -1.0).toFloat()
@@ -224,6 +228,19 @@ class FirmwareWebServer(
         return ok(JSONObject().put("authenticated", true)).also {
             it.addHeader("Set-Cookie", "${WebRequests.COOKIE}=$token; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict")
         }
+    }
+
+    /** The page's WebRTC signaling goes to the camera server as it is, and the camera server's answer comes back as it is: status, type and body. */
+    private fun webRtcRelay(s: IHTTPSession): Response {
+        if (contentLength(s) > MAX_SIGNAL_BODY) return error(Status.PAYLOAD_TOO_LARGE, "size", closeConnection = true)
+        val files = HashMap<String, String>()
+        s.parseBody(files)
+        val reply = control.webRtcSignal(files["postData"].orEmpty()) ?: return error(Status.SERVICE_UNAVAILABLE, "camera")
+        val status = object : IStatus {
+            override fun getDescription() = Status.lookup(reply.status)?.description ?: reply.status.toString()
+            override fun getRequestStatus() = reply.status
+        }
+        return Response.newFixedLengthResponse(status, reply.contentType, reply.body).also { common(it) }
     }
 
     private fun upload(s: IHTTPSession, name: String?): Response {
