@@ -40,6 +40,7 @@ import ru.ytkab0bp.beamklipper.R
 import ru.ytkab0bp.beamklipper.utils.CameraFocus
 import ru.ytkab0bp.beamklipper.utils.CameraZoom
 import ru.ytkab0bp.beamklipper.utils.CameraFlash
+import ru.ytkab0bp.beamklipper.utils.CameraDemand
 import ru.ytkab0bp.beamklipper.utils.CameraFrameNative
 import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
@@ -134,7 +135,10 @@ class CameraService : Service() {
     // once and /webrtc answers 404 from then on.
     private val webRtc = OnceOrNull {
         try {
-            WebRTCManager(applicationContext).also { it.init() }
+            WebRTCManager(applicationContext).also {
+                it.onStreamingChanged = { onDemandChanged() }
+                it.init()
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "WebRTC is not available: $t")
             throw t
@@ -152,6 +156,18 @@ class CameraService : Service() {
     private var openCameraDevice: CameraDevice? = null
     private var imageReader: ImageReader? = null
     private var activeCameraId: String? = null
+    // Counts camera opens. A camera callback of an earlier open is stale: its device
+    // is one this service already closed or replaced.
+    private var openGeneration = 0
+    // When the last snapshot client arrived, on SystemClock.elapsedRealtime. Keeps
+    // the camera open longer, so periodic snapshots do not each reopen it.
+    @Volatile private var lastSnapshotAt: Long? = null
+    private val closeIfIdle = Runnable {
+        if (stoppedByUser.get() || isWanted() || activeCameraId == null) return@Runnable
+        Log.i(TAG, "Nobody is watching, closing the camera")
+        closeActiveCamera()
+        activeCameraId = null
+    }
     private var availabilityCallback: CameraManager.AvailabilityCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -209,13 +225,16 @@ class CameraService : Service() {
                 ACTION_TOGGLE_FLASHLIGHT -> {
                     val flashlight = intent.getBooleanExtra(KEY_FLASHLIGHT, false)
                     Prefs.isFlashlightEnabled = flashlight
+                    // The camera can close while this runs, on its own thread.
                     try {
                         captureRequestBuilder?.set(CaptureRequest.FLASH_MODE,
                             if (flashlight) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
                         captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
-                    } catch (e: CameraAccessException) {
+                    } catch (e: Exception) {
                         Log.e(TAG, "Failed to update camera settings", e)
                     }
+                    // A lit torch counts as a viewer; with the camera closed, this opens it.
+                    onDemandChanged()
                 }
                 ACTION_CAMERA_SETTINGS -> settingsFrom(intent)?.let { new -> cameraHandler?.post { applySettings(new) } }
                 ACTION_TAP_FOCUS -> focusAt(
@@ -234,7 +253,7 @@ class CameraService : Service() {
                             if (autofocus) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_OFF)
                         captureRequestBuilder?.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
                         captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
-                    } catch (e: CameraAccessException) {
+                    } catch (e: Exception) {
                         Log.e(TAG, "Failed to update camera settings", e)
                     }
                 }
@@ -417,7 +436,7 @@ class CameraService : Service() {
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
-        serverThread = ServerThread({ webRtc.get() }, { settings }).also { it.start() }
+        serverThread = ServerThread({ webRtc.get() }, { settings }, { onDemandChanged(it) }).also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
@@ -428,6 +447,8 @@ class CameraService : Service() {
                 if (cameraId == activeCameraId) return
                 if (!isExternal(cameraId)) return
                 cameraHandler?.post {
+                    // With the camera closed, the next open picks the webcam up.
+                    if (activeCameraId == null) return@post
                     Log.i(TAG, "USB webcam $cameraId attached, switching to it")
                     openSelectedCamera()
                 }
@@ -438,7 +459,8 @@ class CameraService : Service() {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to register camera availability callback", t)
         }
-        cameraHandler?.post { openSelectedCamera() }
+        // The camera opens with the first viewer; a torch left on counts as one.
+        onDemandChanged()
 
         val filter = IntentFilter(ACTION_TOGGLE_FLASHLIGHT).apply {
             addAction(ACTION_TOGGLE_FOCUS); addAction(ACTION_TAP_FOCUS); addAction(ACTION_RESET_FOCUS); addAction(ACTION_CAMERA_SETTINGS)
@@ -512,9 +534,35 @@ class CameraService : Service() {
         }
     }
 
-    // On cameraHandler. A new camera or size opens the camera again, a zoom
-    // step goes into the running request, and a rotation only becomes the value
-    // the encoders read for the next frame.
+    // Someone watches: a stream or snapshot client (the preview tab and the
+    // dashboard's relay among them), a connected WebRTC peer, or the torch on.
+    private fun isWanted(): Boolean =
+        handlerThreads.isNotEmpty() || webRtc.peek()?.isStreaming == true || Prefs.isFlashlightEnabled
+
+    // Called when a viewer may have come or gone, from any thread. [snapshotJoined]
+    // is a snapshot client arriving.
+    private fun onDemandChanged(snapshotJoined: Boolean = false) {
+        if (snapshotJoined) lastSnapshotAt = SystemClock.elapsedRealtime()
+        cameraHandler?.post { updateDemand() }
+    }
+
+    // On cameraHandler, the only place that opens or closes the camera for demand:
+    // opens it for a viewer, and closes it a grace time after the last one left.
+    // A refused open is not retried from here; the next viewer to arrive tries again.
+    private fun updateDemand() {
+        if (stoppedByUser.get()) return
+        val handler = cameraHandler ?: return
+        handler.removeCallbacks(closeIfIdle)
+        if (isWanted()) {
+            if (activeCameraId == null) openSelectedCamera()
+        } else if (activeCameraId != null) {
+            handler.postDelayed(closeIfIdle, CameraDemand.closeDelayMs(SystemClock.elapsedRealtime(), lastSnapshotAt))
+        }
+    }
+
+    // On cameraHandler. A new camera or size opens the camera again (if someone
+    // watches), a zoom step goes into the running request, and a rotation only
+    // becomes the value the encoders read for the next frame.
     private fun applySettings(new: CameraSettings) {
         val change = CameraSettings.change(settings, new)
         settings = new
@@ -522,7 +570,7 @@ class CameraService : Service() {
             SettingsChange.REOPEN -> {
                 closeActiveCamera()
                 activeCameraId = null
-                openSelectedCamera()
+                updateDemand()
             }
             SettingsChange.ZOOM -> applyZoom()
             SettingsChange.NONE -> {}
@@ -556,8 +604,9 @@ class CameraService : Service() {
         // had throttled down to.
         jpegQualityController.reset()
         try {
-            cameraManager.openCamera(id, CaptureStateCallback(), cameraHandler)
-        } catch (e: CameraAccessException) {
+            cameraManager.openCamera(id, CaptureStateCallback(++openGeneration), cameraHandler)
+        } catch (e: Exception) {
+            // CameraAccessException, or SecurityException when the camera is refused.
             Log.e(TAG, "Failed to open camera $id", e)
             activeCameraId = null
         }
@@ -618,7 +667,7 @@ class CameraService : Service() {
         return conv.toByteArray()
     }
 
-    private inner class CaptureStateCallback : CameraDevice.StateCallback() {
+    private inner class CaptureStateCallback(private val generation: Int) : CameraDevice.StateCallback() {
         // At most one frame is encoded at a time. Encoding a full-size YUV frame
         // is slower than the sensor delivers them, so queueing every image on
         // IO_POOL left all of the reader's buffers held by pending tasks and the
@@ -630,8 +679,9 @@ class CameraService : Service() {
             // openCamera() is async: a rapid hot-plug (webcam attached then
             // immediately detached, or two openSelectedCamera() calls in a row)
             // can let this fire after activeCameraId has already moved on to a
-            // different id. Close the now-unwanted device instead of adopting it.
-            if (camera.id != activeCameraId) {
+            // different id, or the camera was closed or opened again meanwhile. Close the
+            // now-unwanted device instead of adopting it.
+            if (generation != openGeneration || camera.id != activeCameraId) {
                 try { camera.close() } catch (_: Exception) {}
                 return
             }
@@ -701,6 +751,11 @@ class CameraService : Service() {
                 camera.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         Log.d(TAG, "Configured")
+                        // The camera was closed while this was configuring.
+                        if (openCameraDevice !== camera) {
+                            try { session.close() } catch (_: Exception) {}
+                            return
+                        }
                         captureSession = session
                         try {
                             captureRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
@@ -751,19 +806,21 @@ class CameraService : Service() {
 
         override fun onDisconnected(camera: CameraDevice) {
             Log.d(TAG, "Disconnected: ${camera.id}")
-            if (camera.id == activeCameraId) {
+            if (generation == openGeneration && camera.id == activeCameraId) {
                 closeActiveCamera()
                 activeCameraId = null
-                cameraHandler?.post { openSelectedCamera() }
+                // Opens again, with the camera that is now selected, only if someone watches.
+                cameraHandler?.post { updateDemand() }
             }
         }
 
+        // Not opened again from here: a lasting refusal such as CAMERA_DISABLED would loop.
+        // The next viewer to arrive tries again.
         override fun onError(camera: CameraDevice, error: Int) {
-            Log.d(TAG, "Error $error on ${camera.id}")
-            if (camera.id == activeCameraId) {
+            Log.w(TAG, "Camera ${camera.id} failed with error $error, closing it")
+            if (generation == openGeneration && camera.id == activeCameraId) {
                 closeActiveCamera()
                 activeCameraId = null
-                cameraHandler?.post { openSelectedCamera() }
             }
         }
     }
@@ -790,7 +847,8 @@ class CameraService : Service() {
 
     private class ServerThread(
         private val webRtc: () -> WebRTCManager?,
-        private val settings: () -> CameraSettings
+        private val settings: () -> CameraSettings,
+        private val onDemand: (snapshotJoined: Boolean) -> Unit
     ) : Thread() {
         init {
             name = "beam_camera_server"
@@ -841,7 +899,7 @@ class CameraService : Service() {
                 } else if (CameraHttp.isWebRtcRequest(requestLine)) {
                     answerWebRtc(sock, requestLine, headers, webRtc())
                 } else {
-                    CameraHandlerThread(sock, requestLine)
+                    CameraHandlerThread(sock, requestLine, onDemand)
                     handedOver = true
                 }
             } catch (e: Exception) {
@@ -852,7 +910,11 @@ class CameraService : Service() {
         }
     }
 
-    private class CameraHandlerThread(sock: Socket, requestLine: String) : HandlerThread("beam_camera_handler", -10) {
+    private class CameraHandlerThread(
+        sock: Socket,
+        requestLine: String,
+        private val onDemand: (snapshotJoined: Boolean) -> Unit
+    ) : HandlerThread("beam_camera_handler", -10) {
         val socket: Socket = sock
         // Buffered so the boundary/headers/JPEG-body writes for one frame
         // coalesce into a single flush() instead of 3-4 separate small
@@ -879,6 +941,7 @@ class CameraService : Service() {
                         out.flush()
                     }
                     handlerThreads.add(this@CameraHandlerThread)
+                    onDemand(oneShot)
                 } catch (e: Exception) {
                     Log.e(name, "Failed to write headers", e)
                     quit()
@@ -888,7 +951,7 @@ class CameraService : Service() {
 
         override fun quit(): Boolean {
             try { socket.close() } catch (_: Exception) {}
-            handlerThreads.remove(this@CameraHandlerThread)
+            if (handlerThreads.remove(this@CameraHandlerThread)) onDemand(false)
             return super.quit()
         }
     }

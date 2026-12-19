@@ -160,6 +160,23 @@ class FrameBufferPool(private val max: Int = 3) {
     }
 }
 
+// How long the camera stays open after the last viewer leaves. A stream viewer
+// that reconnects soon, or the next page load, finds it still open; periodic
+// snapshots (timelapse, Obico, OctoEverywhere) keep it open between them, so
+// each one does not pay for a cold open.
+object CameraDemand {
+    const val STREAM_GRACE_MS = 10_000L
+    const val SNAPSHOT_GRACE_MS = 60_000L
+
+    // [lastSnapshotAt] is on the same clock as [now]; null when there was none.
+    // A snapshot "in the future" (clock quirk) counts as just taken.
+    fun closeDelayMs(now: Long, lastSnapshotAt: Long?): Long {
+        if (lastSnapshotAt == null) return STREAM_GRACE_MS
+        val snapshotLeft = (lastSnapshotAt + SNAPSHOT_GRACE_MS - now).coerceAtMost(SNAPSHOT_GRACE_MS)
+        return maxOf(STREAM_GRACE_MS, snapshotLeft)
+    }
+}
+
 // A value made on first use and kept. A create that throws (such as an
 // UnsatisfiedLinkError from a native library) leaves it null for good, and is
 // not tried again.
