@@ -63,6 +63,8 @@
     <string name="CameraResolutionLow">低（640×480）——远程/OctoEverywhere 最佳</string>
     <string name="CameraResolutionMedium">中（1280×720）</string>
     <string name="CameraResolutionHigh">高（1920×1080）——局域网信号良好时最佳</string>
+    <string name="CameraResolutionMedium43">中 4:3（1280×960）</string>
+    <string name="CameraResolutionHigh43">高 4:3（1440×1080）</string>
     <string name="OctoEverywhereDescription">OctoEverywhere 伴生程序正在后台运行…</string>
     <string name="RemoteAccess">远程访问</string>
     <string name="LinkOctoEverywhere">关联打印机</string>

@@ -63,7 +63,7 @@ class PrefsSettersTest {
     @Test
     fun `a resolution outside the presets is clamped when saved`() {
         Prefs.cameraResolution = 9
-        assertEquals(Prefs.CAMERA_RESOLUTION_HIGH, Prefs.cameraResolution)
+        assertEquals(Prefs.CAMERA_RESOLUTION_HIGH_4_3, Prefs.cameraResolution)
         Prefs.cameraResolution = -1
         assertEquals(Prefs.CAMERA_RESOLUTION_LOW, Prefs.cameraResolution)
     }

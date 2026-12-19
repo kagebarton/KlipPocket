@@ -64,6 +64,8 @@
     <string name="CameraResolutionLow">Low (640×480) — best for remote/OctoEverywhere</string>
     <string name="CameraResolutionMedium">Medium (1280×720)</string>
     <string name="CameraResolutionHigh">High (1920×1080) — best on a strong LAN</string>
+    <string name="CameraResolutionMedium43">Medium 4:3 (1280×960)</string>
+    <string name="CameraResolutionHigh43">High 4:3 (1440×1080)</string>
     <string name="OctoEverywhereTitle" translatable="false">OctoEverywhere</string>
     <string name="OctoEverywhereDescription">OctoEverywhere companion is running in background…</string>
     <string name="RemoteAccess">Remote access</string>

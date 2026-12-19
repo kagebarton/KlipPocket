@@ -63,6 +63,8 @@
     <string name="CameraResolutionLow">Низкое (640×480) — лучше для удалённого доступа/OctoEverywhere</string>
     <string name="CameraResolutionMedium">Среднее (1280×720)</string>
     <string name="CameraResolutionHigh">Высокое (1920×1080) — лучше при сильной локальной сети</string>
+    <string name="CameraResolutionMedium43">Среднее 4:3 (1280×960)</string>
+    <string name="CameraResolutionHigh43">Высокое 4:3 (1440×1080)</string>
     <string name="OctoEverywhereDescription">Клиент OctoEverywhere работает в фоне…</string>
     <string name="RemoteAccess">Удалённый доступ</string>
     <string name="LinkOctoEverywhere">Привязать принтер</string>

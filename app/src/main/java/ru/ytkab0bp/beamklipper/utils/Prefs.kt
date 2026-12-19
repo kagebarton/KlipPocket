@@ -159,6 +159,8 @@ object Prefs {
     const val CAMERA_RESOLUTION_LOW = 0
     const val CAMERA_RESOLUTION_MEDIUM = 1
     const val CAMERA_RESOLUTION_HIGH = 2
+    const val CAMERA_RESOLUTION_MEDIUM_4_3 = 3
+    const val CAMERA_RESOLUTION_HIGH_4_3 = 4
 
     // Low (640x480) stays the default rather than 720p+: this feed gets
     // relayed through OctoEverywhere's cloud connection (shared with
@@ -167,10 +169,15 @@ object Prefs {
     // ~1.25MB/s continuously, which saturates a typical uplink and stalls
     // command execution over the same connection, not just the webcam feed.
     // Medium/High are opt-in for users on a good LAN who want more detail.
+    // Medium 4:3 and High 4:3 are 4:3 like most phone sensors, so they show
+    // the whole frame where Medium and High (16:9) crop it. They come last so
+    // stored values 0-2 keep their meaning.
     internal val CAMERA_RESOLUTION_PRESETS = arrayOf(
         640 to 480,
         1280 to 720,
-        1920 to 1080
+        1920 to 1080,
+        1280 to 960,
+        1440 to 1080
     )
 
     // CameraService runs in its own ":camera" process and never sees this

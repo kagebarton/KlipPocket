@@ -37,12 +37,16 @@ class PrefsTest {
         assertEquals(1280 to 720, Prefs.cameraWidth to Prefs.cameraHeight)
         prefs("camera_resolution" to 2)
         assertEquals(1920 to 1080, Prefs.cameraWidth to Prefs.cameraHeight)
+        prefs("camera_resolution" to 3)
+        assertEquals(1280 to 960, Prefs.cameraWidth to Prefs.cameraHeight)
+        prefs("camera_resolution" to 4)
+        assertEquals(1440 to 1080, Prefs.cameraWidth to Prefs.cameraHeight)
     }
 
     @Test
     fun `a saved resolution outside the presets is clamped`() {
         prefs("camera_resolution" to 42)
-        assertEquals(Prefs.CAMERA_RESOLUTION_HIGH, Prefs.cameraResolution)
+        assertEquals(Prefs.CAMERA_RESOLUTION_HIGH_4_3, Prefs.cameraResolution)
         prefs("camera_resolution" to -3)
         assertEquals(Prefs.CAMERA_RESOLUTION_LOW, Prefs.cameraResolution)
     }

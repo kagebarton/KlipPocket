@@ -65,7 +65,7 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
                 .put("source", JSONObject().put("value", Prefs.cameraId ?: "").put("options", options(settings.cameraSourceOptions(), { it.id }, { it.label })))
                 .put("rotation", JSONObject().put("value", Prefs.cameraRotation).put("options", options(listOf(0, 90, 180, 270), { it }, { "$it°" })))
                 .put("resolution", JSONObject().put("value", Prefs.cameraResolution).put("options",
-                    options(listOf(Prefs.CAMERA_RESOLUTION_LOW, Prefs.CAMERA_RESOLUTION_MEDIUM, Prefs.CAMERA_RESOLUTION_HIGH), { it }, { settings.cameraResolutionTitle(it) })))
+                    options(Prefs.CAMERA_RESOLUTION_PRESETS.indices.toList(), { it }, { settings.cameraResolutionTitle(it) })))
                 .put("zoom", JSONObject().put("value", settings.effectiveCameraZoom(Prefs.cameraZoom).toDouble()).put("options", options(zoom, { it.toDouble() }, { CameraZoom.label(it) }))))
             .put("octoEverywhere", JSONObject().put("enabled", Prefs.isOctoEverywhereEnabled).put("linkUrl", octoUrl ?: JSONObject.NULL))
             .put("obico", JSONObject()
@@ -125,7 +125,7 @@ class AndroidControlBackend(private val ctx: Context) : ControlBackend {
             }
             "cameraSource" -> { val v = (value as? String ?: return "value").ifEmpty { null }; if (v != null && settings.cameraSourceOptions().none { it.id == v }) "value" else { settings.setCameraSource(v); null } }
             "cameraRotation" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in listOf(0, 90, 180, 270)) "value" else { Prefs.cameraRotation = v; null } }
-            "cameraResolution" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in 0..2) "value" else { Prefs.cameraResolution = v; null } }
+            "cameraResolution" -> { val v = (value as? Number)?.toInt() ?: return "value"; if (v !in Prefs.CAMERA_RESOLUTION_PRESETS.indices) "value" else { Prefs.cameraResolution = v; null } }
             "cameraZoom" -> { val v = (value as? Number)?.toFloat() ?: return "value"; if (settings.cameraZoomOptions().none { Math.abs(it - v) < 0.01f }) "value" else { Prefs.cameraZoom = v; null } }
             "octoEverywhere" -> { settings.setOctoEverywhereEnabled(value as? Boolean ?: return "value"); null }
             "obico" -> { settings.setObicoEnabled(value as? Boolean ?: return "value"); null }
