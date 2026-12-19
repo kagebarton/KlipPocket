@@ -160,6 +160,28 @@ class FrameBufferPool(private val max: Int = 3) {
     }
 }
 
+// A value made on first use and kept. A create that throws (such as an
+// UnsatisfiedLinkError from a native library) leaves it null for good, and is
+// not tried again.
+class OnceOrNull<T : Any>(private val create: () -> T) {
+    @Volatile private var value: T? = null
+    private var tried = false
+
+    // The value, made by the first caller; the others wait for it.
+    @Synchronized
+    fun get(): T? {
+        if (!tried) {
+            tried = true
+            value = try { create() } catch (_: Throwable) { null }
+        }
+        return value
+    }
+
+    // The value if it was made, else null. Never makes it, and never waits for
+    // a make in progress: the per-frame check must not stall the camera thread.
+    fun peek(): T? = value
+}
+
 // The HTTP the camera server speaks: an MJPEG stream, single snapshots and the
 // WebRTC signaling.
 object CameraHttp {
