@@ -399,6 +399,8 @@ is public in octo4a's history).
 14. **Installing on the phone for the GATE.** The Aquila Action can't build this branch (a manual
     run needs the workflow on `main`). A debug APK built on the dev machine has a different
     signature from the installed app, and uninstalling wipes the printer profile. See §10.
+    Since 2026-12-19 `ci-check.yml` also uploads the arm64 debug APK re-signed with Ken's key
+    (artifact `KlipPocket-arm64`), so one CI run gives both the test results and the phone build.
 15. **The UI tests** (`connectedArm64DebugAndroidTest`) erase the app's data on the device. Never run
     them on Ken's phone; they aren't part of this plan.
 
@@ -1452,7 +1454,12 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
    --print-certs`.
 2. Install only an APK signed with the same key. Either re-sign the builder's arm64 debug APK with
    Ken's key (the `apksigner sign` command from `.github/workflows/build-aquila-apk.yml`), or build it
-   through that Action from a test branch that has the workflow file.
+   through that Action from a test branch that has the workflow file. Preferred since 2026-12-19:
+   push a `ci/*` branch holding `aquila` + a merge of `feat/webrtc-camera` + the CI workflow commit.
+   `ci-check.yml` runs the tests and uploads the re-signed arm64 debug APK
+   (`gh run download <id> -n KlipPocket-arm64`), so the phone build needs no second 15-minute run
+   through `build-aquila-apk.yml`. A `ci/*` branch of the feature alone gives an installable APK
+   too, but without the DWIN display code from `aquila`.
 3. Never uninstall, which wipes the printer profile. If a reinstall can't be avoided, download
    `printer.cfg` and `moonraker.conf` through Moonraker first.
 4. Run `adb shell sync` after setup (aquila plan, Phone bring-up).
