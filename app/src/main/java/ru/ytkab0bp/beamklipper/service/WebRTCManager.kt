@@ -34,6 +34,8 @@ class WebRTCManager(private val context: Context) {
         private const val CONNECT_TIMEOUT_SECONDS = 30L
         // Each peer runs its own encoder
         private const val MAX_PEERS = 3
+        // The ceiling, not a target: the browser's bandwidth estimate still governs under it
+        private const val MAX_BITRATE_BPS = 8_000_000
     }
 
     private class Peer(val pc: PeerConnection) {
@@ -302,6 +304,25 @@ class WebRTCManager(private val context: Context) {
         return Pair(id, sdp)
     }
 
+    // When bandwidth or CPU runs short, the encoder lowers the frame rate and keeps the camera's
+    // resolution instead of scaling the picture down. Called once the local description is set,
+    // where the sender's encodings exist. On peerEvents.
+    private fun keepResolution(id: String, pc: PeerConnection) {
+        for (sender in pc.senders) {
+            if (sender.track()?.kind() != MediaStreamTrack.VIDEO_TRACK_KIND) continue
+            val parameters = sender.parameters
+            if (parameters.encodings.isEmpty()) {
+                Log.w(TAG, "WebRTC peer $id: the sender has no encodings, resolution not pinned")
+                continue
+            }
+            parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            for (encoding in parameters.encodings) encoding.maxBitrateBps = MAX_BITRATE_BPS
+            if (!sender.setParameters(parameters)) {
+                Log.w(TAG, "WebRTC peer $id: could not pin the resolution")
+            }
+        }
+    }
+
     // Browsers speak Unified Plan SDP; this library defaults to Plan B
     private fun rtcConfiguration() = PeerConnection.RTCConfiguration(emptyList()).apply {
         sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -314,6 +335,7 @@ class WebRTCManager(private val context: Context) {
             pc.addTrack(localVideoTrack, listOf(STREAM_ID))
             pc.createOffer(SdpCallback(id, fail) { offer ->
                 pc.setLocalDescription(SdpCallback(id, fail) {
+                    keepResolution(id, pc)
                     // ICE gathering starts; newPeer returns once it's complete
                 }, offer)
             }, MediaConstraints())
@@ -331,6 +353,7 @@ class WebRTCManager(private val context: Context) {
                         fail("empty answer")
                     } else {
                         pc.setLocalDescription(SdpCallback(id, fail) {
+                            keepResolution(id, pc)
                             // ICE gathering starts; newPeer returns once it's complete
                         }, answer)
                     }
