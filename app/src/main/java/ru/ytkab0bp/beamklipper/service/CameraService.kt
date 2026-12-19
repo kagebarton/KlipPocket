@@ -303,6 +303,9 @@ class CameraService : Service() {
     // focus of a tap. Passing another callback would stop both.
     private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            // A result of a closed session says nothing about the camera open now. Both
+            // run on cameraHandler, so the check cannot race a close.
+            if (session !== captureSession) return
             if (!exposureReady && CameraDemand.exposureSettled(
                     result.get(CaptureResult.CONTROL_AE_STATE), SystemClock.elapsedRealtime() - configuredAt)) {
                 exposureReady = true
@@ -637,6 +640,11 @@ class CameraService : Service() {
         try { captureSession?.close() } catch (_: Exception) {}
         captureSession = null
         captureRequestBuilder = null
+        // A tap that had not locked yet belongs to this camera: the next session, maybe
+        // of another camera, must not save it.
+        pendingFocusTap = null
+        sawFocusScan = false
+        exposureReady = false
         try { openCameraDevice?.close() } catch (_: Exception) {}
         openCameraDevice = null
         // IO_POOL may still be converting a frame of this reader, and closing the reader
@@ -820,8 +828,11 @@ class CameraService : Service() {
                             captureRequestBuilder!!.addTarget(reader.surface)
                             session.setRepeatingRequest(captureRequestBuilder!!.build(), captureCallback, cameraHandler)
                             if (refocus != null) {
-                                // Let the stream warm up before triggering AF
-                                cameraHandler?.postDelayed({ focusAt(refocus[0], refocus[1]) }, 1500)
+                                // Let the stream warm up before triggering AF. Skipped if
+                                // the camera closed or opened again meanwhile.
+                                cameraHandler?.postDelayed({
+                                    if (captureSession === session) focusAt(refocus[0], refocus[1])
+                                }, 1500)
                             }
                         } catch (e: CameraAccessException) {
                             Log.e(TAG, "Failed to start repeating request", e)
