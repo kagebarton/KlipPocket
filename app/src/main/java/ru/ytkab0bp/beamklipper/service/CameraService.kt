@@ -559,9 +559,11 @@ class CameraService : Service() {
     }
 
     // Someone watches: a stream or snapshot client (the preview tab and the
-    // dashboard's relay among them), a connected WebRTC peer, or the torch on.
-    private fun isWanted(): Boolean =
-        handlerThreads.isNotEmpty() || webRtc.peek()?.isStreaming == true || Prefs.isFlashlightEnabled
+    // dashboard's relay among them), a connected WebRTC peer, or the torch on
+    // a camera that has a flash.
+    private fun isWanted(): Boolean = CameraDemand.isWanted(
+        handlerThreads.isNotEmpty(), webRtc.peek()?.isStreaming == true, Prefs.isFlashlightEnabled
+    ) { CameraFlash.isSupportedForSelectedCamera(this, settings.cameraId) }
 
     // Called when a viewer may have come or gone, from any thread. [snapshotJoined]
     // is a snapshot client arriving.
