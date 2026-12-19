@@ -161,6 +161,37 @@ class FrameBufferPool(private val max: Int = 3) {
     }
 }
 
+// A JPEG's output stream that lends out its backing array, so a frame is not
+// copied again to be sent. The frame is the first size() bytes of [bytes].
+class JpegOutput(initial: Int) : java.io.ByteArrayOutputStream(initial) {
+    val bytes: ByteArray get() = buf
+}
+
+// A few JPEG outputs to reuse, so a frame costs no new array (it grew from 256 KB
+// to the frame's size every time). Outputs come back from several threads, the
+// viewers' among them, sometimes after the call that took them has returned.
+class JpegOutputPool(private val max: Int = 2) {
+    private val free = ArrayDeque<JpegOutput>()
+
+    // An empty pooled output, else a new one.
+    @Synchronized
+    fun take(): JpegOutput {
+        val out = if (free.isEmpty()) JpegOutput(INITIAL_BYTES) else free.removeLast()
+        out.reset()
+        return out
+    }
+
+    // Keeps at most [max] outputs; the rest are left to the garbage collector.
+    @Synchronized
+    fun give(out: JpegOutput) {
+        if (free.size < max) free.addLast(out)
+    }
+
+    private companion object {
+        const val INITIAL_BYTES = 256 * 1024
+    }
+}
+
 // How long the camera stays open after the last viewer leaves. A stream viewer
 // that reconnects soon, or the next page load, finds it still open; periodic
 // snapshots (timelapse, Obico, OctoEverywhere) keep it open between them, so

@@ -46,13 +46,14 @@ import ru.ytkab0bp.beamklipper.utils.CameraHttp
 import ru.ytkab0bp.beamklipper.utils.CameraRules
 import ru.ytkab0bp.beamklipper.utils.CameraSettings
 import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
+import ru.ytkab0bp.beamklipper.utils.JpegOutput
+import ru.ytkab0bp.beamklipper.utils.JpegOutputPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
 import ru.ytkab0bp.beamklipper.utils.OnceOrNull
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.SettingsChange
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.ServerSocket
@@ -146,6 +147,7 @@ class CameraService : Service() {
     }
     // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
     private val framePool = FrameBufferPool()
+    private val jpegPool = JpegOutputPool()
     // Reset on each camera open, so a camera the converter refuses is logged once, not per frame.
     private val frameRefusedLogged = AtomicBoolean(false)
     private lateinit var cameraManager: CameraManager
@@ -525,7 +527,7 @@ class CameraService : Service() {
         val done = AtomicInteger()
         val total = recipients.size
         for (t in recipients) {
-            t.handler.post {
+            val posted = t.handler.post {
                 val watchdog = WRITE_WATCHDOG.schedule({
                     Log.w(TAG, "Client write stalled past ${WRITE_TIMEOUT_MS}ms, dropping it")
                     try { t.socket.close() } catch (_: Exception) {}
@@ -567,6 +569,11 @@ class CameraService : Service() {
                 if (done.incrementAndGet() == total) {
                     onRelease()
                 }
+            }
+            // A viewer whose thread has quit never runs its post; it counts as done
+            // so the frame is still released once the others are through.
+            if (!posted && done.incrementAndGet() == total) {
+                onRelease()
             }
         }
     }
@@ -715,18 +722,18 @@ class CameraService : Service() {
         return buffer
     }
 
-    // A JPEG of the frame, turned by the rotation setting, or null when the converter
-    // refuses the frame. The converter turns the frame as it copies it out of the camera,
+    // A JPEG of the frame in a pooled output, turned by the rotation setting, or null when
+    // the converter refuses the frame. Give the output back to jpegPool when done with it. The converter turns the frame as it copies it out of the camera,
     // so a rotation costs no extra pass. WebRTC carries the rotation as frame metadata
     // instead.
-    private fun jpegOf(img: Image): ByteArray? {
+    private fun jpegOf(img: Image): JpegOutput? {
         val rotation = settings.rotation
         val buffer = nv21Of(img, rotation) ?: return null
         val quarterTurn = rotation == 90 || rotation == 270
         val width = if (quarterTurn) img.height else img.width
         val height = if (quarterTurn) img.width else img.height
         val yuvImage = YuvImage(buffer, ImageFormat.NV21, width, height, null)
-        val conv = ByteArrayOutputStream()
+        val conv = jpegPool.take()
         // Base quality 75 rather than 85: this feed can be
         // relayed through OctoEverywhere's cloud connection,
         // not just served over LAN — see the
@@ -737,7 +744,7 @@ class CameraService : Service() {
         // onFrameWriteTiming().
         yuvImage.compressToJpeg(Rect(0, 0, width, height), jpegQuality, conv)
         framePool.give(buffer)
-        return conv.toByteArray()
+        return conv
     }
 
     private inner class CaptureStateCallback(private val generation: Int) : CameraDevice.StateCallback() {
@@ -811,7 +818,7 @@ class CameraService : Service() {
                             }
                         }
                         if (toJpeg) {
-                            jpegOf(img)?.let { deliverFrame(it, it.size) {} }
+                            jpegOf(img)?.let { out -> deliverFrame(out.bytes, out.size()) { jpegPool.give(out) } }
                         }
                           } catch (e: Exception) {
                               Log.e(TAG, "Frame encode failed", e)
