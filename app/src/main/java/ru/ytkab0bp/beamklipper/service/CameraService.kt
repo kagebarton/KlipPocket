@@ -167,6 +167,15 @@ class CameraService : Service() {
         Log.i(TAG, "Nobody is watching, closing the camera")
         closeActiveCamera()
         activeCameraId = null
+        openFailures = 0
+    }
+    // Failed opens and lost cameras since the camera last ran for a while: sets the
+    // wait before the next try (CameraDemand.retryDelayMs). Camera thread only.
+    private var openFailures = 0
+    private val retryOpen = Runnable {
+        if (stoppedByUser.get() || activeCameraId != null || !isWanted()) return@Runnable
+        Log.i(TAG, "Opening the camera again")
+        openSelectedCamera()
     }
     private var availabilityCallback: CameraManager.AvailabilityCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -306,6 +315,10 @@ class CameraService : Service() {
             // A result of a closed session says nothing about the camera open now. Both
             // run on cameraHandler, so the check cannot race a close.
             if (session !== captureSession) return
+            if (openFailures > 0 &&
+                SystemClock.elapsedRealtime() - configuredAt >= CameraDemand.RETRY_RESET_MS) {
+                openFailures = 0
+            }
             if (!exposureReady && CameraDemand.exposureSettled(
                     result.get(CaptureResult.CONTROL_AE_STATE), SystemClock.elapsedRealtime() - configuredAt)) {
                 exposureReady = true
@@ -574,16 +587,38 @@ class CameraService : Service() {
 
     // On cameraHandler, the only place that opens or closes the camera for demand:
     // opens it for a viewer, and closes it a grace time after the last one left.
-    // A refused open is not retried from here; the next viewer to arrive tries again.
+    // A viewer that arrives while a failed camera waits for its retry tries at once.
     private fun updateDemand() {
         if (stoppedByUser.get()) return
         val handler = cameraHandler ?: return
         handler.removeCallbacks(closeIfIdle)
         if (isWanted()) {
-            if (activeCameraId == null) openSelectedCamera()
-        } else if (activeCameraId != null) {
-            handler.postDelayed(closeIfIdle, CameraDemand.closeDelayMs(SystemClock.elapsedRealtime(), lastSnapshotAt))
+            if (activeCameraId == null) {
+                handler.removeCallbacks(retryOpen)
+                openSelectedCamera()
+            }
+        } else {
+            handler.removeCallbacks(retryOpen)
+            if (activeCameraId != null) {
+                handler.postDelayed(closeIfIdle, CameraDemand.closeDelayMs(SystemClock.elapsedRealtime(), lastSnapshotAt))
+            }
         }
+    }
+
+    // On cameraHandler, when an open failed or the open camera was lost or failed:
+    // closes it and, while someone watches, tries again. At once the first time (a USB
+    // webcam unplugged, a passing error), then after a growing wait, so a lasting refusal
+    // such as CAMERA_DISABLED does not loop, and the viewers already watching get a
+    // picture again without having to reconnect.
+    private fun onCameraFailed() {
+        closeActiveCamera()
+        activeCameraId = null
+        val handler = cameraHandler ?: return
+        handler.removeCallbacks(retryOpen)
+        if (stoppedByUser.get() || !isWanted()) return
+        val delay = CameraDemand.retryDelayMs(openFailures++)
+        Log.i(TAG, "Opening the camera again in $delay ms")
+        handler.postDelayed(retryOpen, delay)
     }
 
     // On cameraHandler. A new camera or size opens the camera again (if someone
@@ -620,6 +655,7 @@ class CameraService : Service() {
         val id = resolveCameraId()
         if (id == null) {
             Log.e(TAG, "No camera available to open")
+            onCameraFailed()
             return
         }
         if (id == activeCameraId && openCameraDevice != null) return
@@ -634,7 +670,7 @@ class CameraService : Service() {
         } catch (e: Exception) {
             // CameraAccessException, or SecurityException when the camera is refused.
             Log.e(TAG, "Failed to open camera $id", e)
-            activeCameraId = null
+            onCameraFailed()
         }
     }
 
@@ -838,36 +874,32 @@ class CameraService : Service() {
                             }
                         } catch (e: CameraAccessException) {
                             Log.e(TAG, "Failed to start repeating request", e)
+                            if (openCameraDevice === camera) onCameraFailed()
                         }
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        Log.d(TAG, "Configure failed")
+                        Log.w(TAG, "Configure failed")
+                        if (openCameraDevice === camera) onCameraFailed()
                     }
                 }, cameraHandler)
             } catch (e: CameraAccessException) {
                 Log.e(TAG, "Failed to configure opened camera ${camera.id}", e)
+                if (openCameraDevice === camera) onCameraFailed()
             }
         }
 
         override fun onDisconnected(camera: CameraDevice) {
             Log.d(TAG, "Disconnected: ${camera.id}")
             if (generation == openGeneration && camera.id == activeCameraId) {
-                closeActiveCamera()
-                activeCameraId = null
                 // Opens again, with the camera that is now selected, only if someone watches.
-                cameraHandler?.post { updateDemand() }
+                onCameraFailed()
             }
         }
 
-        // Not opened again from here: a lasting refusal such as CAMERA_DISABLED would loop.
-        // The next viewer to arrive tries again.
         override fun onError(camera: CameraDevice, error: Int) {
             Log.w(TAG, "Camera ${camera.id} failed with error $error, closing it")
-            if (generation == openGeneration && camera.id == activeCameraId) {
-                closeActiveCamera()
-                activeCameraId = null
-            }
+            if (generation == openGeneration && camera.id == activeCameraId) onCameraFailed()
         }
     }
 
@@ -988,11 +1020,24 @@ class CameraService : Service() {
                     }
                     handlerThreads.add(this@CameraHandlerThread)
                     onDemand(oneShot)
+                    // Delivering the frame quits this thread, which drops the timeout.
+                    if (oneShot) handler.postDelayed({ answerUnavailable() }, CameraDemand.SNAPSHOT_TIMEOUT_MS)
                 } catch (e: Exception) {
                     Log.e(name, "Failed to write headers", e)
                     quit()
                 }
             }
+        }
+
+        // A snapshot that got no frame in time (the camera is refused, or failed and
+        // waits for its retry) is answered 503, not held open for good.
+        private fun answerUnavailable() {
+            Log.w(name, "No frame for a snapshot within ${CameraDemand.SNAPSHOT_TIMEOUT_MS} ms, answering 503")
+            try {
+                out.write(CameraHttp.statusResponse(503))
+                out.flush()
+            } catch (_: Exception) {}
+            quit()
         }
 
         override fun quit(): Boolean {

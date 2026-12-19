@@ -184,6 +184,22 @@ object CameraDemand {
         return maxOf(STREAM_GRACE_MS, snapshotLeft)
     }
 
+    // A camera that failed (refused, lost, or in error) while someone watches is
+    // opened again at once, then after 5 s, the wait doubling up to 60 s. Once it
+    // has run for RETRY_RESET_MS, the next failure starts over at once.
+    const val RETRY_FIRST_WAIT_MS = 5_000L
+    const val RETRY_MAX_WAIT_MS = 60_000L
+    const val RETRY_RESET_MS = 10_000L
+
+    // [failuresBefore] counts the failures before this one since the last reset.
+    fun retryDelayMs(failuresBefore: Int): Long =
+        if (failuresBefore <= 0) 0L
+        else minOf(RETRY_MAX_WAIT_MS, RETRY_FIRST_WAIT_MS shl (failuresBefore - 1).coerceAtMost(4))
+
+    // A snapshot that gets no frame within this long is answered 503 instead of
+    // waiting for good. A cold open with its exposure wait takes under 3 s.
+    const val SNAPSHOT_TIMEOUT_MS = 10_000L
+
     // A snapshot of a camera that has just opened would be dark: auto-exposure
     // takes a few seconds to converge, and the first frames show the sensor's
     // starting guess. A snapshot waits until the camera reports a settled
@@ -353,6 +369,7 @@ object CameraHttp {
         405 -> "Method Not Allowed"
         411 -> "Length Required"
         413 -> "Payload Too Large"
+        503 -> "Service Unavailable"
         else -> "Internal Server Error"
     }
 

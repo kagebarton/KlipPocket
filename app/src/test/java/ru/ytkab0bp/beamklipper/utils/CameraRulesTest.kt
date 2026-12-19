@@ -473,6 +473,7 @@ class CameraHttpTest {
         assertTrue(text(CameraHttp.statusResponse(404)).startsWith("HTTP/1.0 404 Not Found\r\n"))
         assertTrue(text(CameraHttp.statusResponse(411)).startsWith("HTTP/1.0 411 Length Required\r\n"))
         assertTrue(text(CameraHttp.statusResponse(413)).startsWith("HTTP/1.0 413 Payload Too Large\r\n"))
+        assertTrue(text(CameraHttp.statusResponse(503)).startsWith("HTTP/1.0 503 Service Unavailable\r\n"))
     }
 
     @Test
@@ -620,6 +621,27 @@ class FrameBufferPoolTest {
         CameraDemand.isWanted(clients = true, webRtcStreaming = false, torchOn = true) { asked++; true }
         CameraDemand.isWanted(clients = false, webRtcStreaming = false, torchOn = false) { asked++; true }
         assertEquals(0, asked)
+    }
+
+    @Test
+    fun `a failed camera is opened again at once the first time`() {
+        assertEquals(0L, CameraDemand.retryDelayMs(0))
+    }
+
+    @Test
+    fun `later tries wait 5 s, doubling`() {
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L), (1..4).map { CameraDemand.retryDelayMs(it) })
+    }
+
+    @Test
+    fun `the wait stops growing at 60 s`() {
+        assertEquals(CameraDemand.RETRY_MAX_WAIT_MS, CameraDemand.retryDelayMs(5))
+        assertEquals(CameraDemand.RETRY_MAX_WAIT_MS, CameraDemand.retryDelayMs(1_000))
+    }
+
+    @Test
+    fun `a snapshot waits for a cold open and its exposure before it times out`() {
+        assertTrue(CameraDemand.SNAPSHOT_TIMEOUT_MS > CameraDemand.EXPOSURE_WAIT_MAX_MS + 1_000)
     }
 
     @Test
