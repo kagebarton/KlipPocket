@@ -46,6 +46,8 @@ Obico Server。KlipPocket 运行的是真实的 `moonraker-obico` 伴生程序�
 Obico 获取摄像头画面的方式和 Fluidd/Mainsail 一样：通过 Moonraker 自己的摄
 像头列表。启用摄像头服务器，并在 Fluidd 或 Mainsail 中添加一次（两者共享同
 一份配置），Obico 就会自动识别——完整图文指南见 [`webcam.md`](webcam.md)。
+无论你添加的是 MJPEG 还是 WebRTC 摄像头，Obico 都从该条目的 **Snapshot URL** 获取快照，
+所以请写完整地址（`http://<设备-ip>:8889/snapshot`），不能只写路径。
 
 Obico 通过内置 `janus-gateway` 进程和 `ffmpeg` 提供的实时 WebRTC 预览在这里
 **不可用**——这两者在上游项目中都是为桌面 Linux/树莓派编译的原生二进制文

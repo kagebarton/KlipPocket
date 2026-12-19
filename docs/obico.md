@@ -55,6 +55,9 @@ Obico gets a snapshot of the webcam feed the same way Fluidd/Mainsail do:
 through Moonraker's own webcam list. Enable the camera server and add it to
 Fluidd or Mainsail once (config is shared between them) and Obico picks it up
 automatically — full walkthrough with screenshots: [`webcam.md`](webcam.md).
+Whether the camera you added is the MJPEG or the WebRTC one, Obico takes its
+snapshot from the **Snapshot URL** of that entry, so give it the full address
+(`http://<device-ip>:8889/snapshot`), not just a path.
 
 Obico's real-time WebRTC preview (via a bundled `janus-gateway` process and
 `ffmpeg`) is **not** available here — both are native binaries built for
