@@ -1378,6 +1378,21 @@ What this shows, and what it does not:
   with the CPU at 18%, so the network and the encode are not the limit.
 - **Not measured:** the room light on (G16 asks for it), the room light off, the picture's grain, and whether the choice
   survives an app restart. A bright scene is where a 24-24 range would show whether the phone honours it at all.
+- **Second run, room light on (Ken: "the light has been on"), same build and method, 2026-12-18 about 20:10 local.** A
+  snapshot's mean luma was 105 (the picture is not dark), yet the camera still chose a long exposure:
+
+  | Setting | Size | Frames in 10 s | `IO_POOL` thread | Sensor frame counter |
+  |---|---|---|---|---|
+  | Auto | Medium | 170, 169, 169 | 30% | not read |
+  | Fixed 24 | Medium | 170, 170, 171 | 36% | frames 903 to 939 in 2.103 s (sensor timestamps) = 17.1 fps; `[24 24]` in the result, exposure 57.9 ms, ISO 587 |
+
+  So the camera itself delivers about 17 fps with a `[24 24]` request, in this light too; the count at the laptop is the
+  sensor's rate, not a loss in the app. The exposures read 58.3 and 57.9 ms, which is 7 x 1/120 s: the phone seems to hold
+  a gain ceiling (ISO about 565-590) and steps the exposure in 1/120 s anti-flicker steps instead of keeping the frame
+  rate. That is a reading of the numbers, not tested (no other light level, no manual exposure tried). The "dim" first
+  run and this one differ by about 3% in rate (175 against 170 frames), so the light Ken switched on made no difference
+  to the camera. **G16's Fixed 24 line still fails on this phone**: the setting reaches the camera, the camera does not
+  deliver 24. Still not measured: the grain, the app restart.
 - Camera access: once, the camera refused to open ("disabled by policy", `CAMERA_DISABLED`) after the screen had timed
   out; the app in the foreground opens it. `CameraService` does not retry after that error.
 
