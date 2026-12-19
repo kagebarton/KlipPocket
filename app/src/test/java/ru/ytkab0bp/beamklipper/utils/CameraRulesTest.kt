@@ -6,6 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 class CameraRulesTest {
     @Test
@@ -550,5 +552,49 @@ class FrameBufferPoolTest {
     @Test
     fun `a new camera together with a zoom step reopens the camera`() {
         assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, settings.copy(cameraId = "1", zoom = 2f)))
+    }
+
+    @Test
+    fun `a once value is made on the first get and kept`() {
+        var made = 0
+        val once = OnceOrNull { made++; Any() }
+        val first = once.get()
+        assertNotNull(first)
+        assertTrue(first === once.get())
+        assertEquals(1, made)
+    }
+
+    @Test
+    fun `threads racing for a once value get the same object and make it once`() {
+        val made = AtomicInteger()
+        val once = OnceOrNull { made.incrementAndGet(); Thread.sleep(50); Any() }
+        val start = CountDownLatch(1)
+        val results = Array<Any?>(8) { null }
+        val threads = List(8) { i ->
+            Thread { start.await(); results[i] = once.get() }.also { it.start() }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        assertEquals(1, made.get())
+        assertTrue(results.all { it === results[0] && it != null })
+    }
+
+    @Test
+    fun `a once value whose make throws stays null and is not made again`() {
+        var made = 0
+        val once = OnceOrNull<Any> { made++; throw UnsatisfiedLinkError("no library") }
+        assertNull(once.get())
+        assertNull(once.get())
+        assertEquals(1, made)
+    }
+
+    @Test
+    fun `peek does not make the value`() {
+        var made = 0
+        val once = OnceOrNull { made++; Any() }
+        assertNull(once.peek())
+        assertEquals(0, made)
+        val value = once.get()
+        assertTrue(value === once.peek())
     }
 }

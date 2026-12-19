@@ -46,6 +46,7 @@ import ru.ytkab0bp.beamklipper.utils.CameraRules
 import ru.ytkab0bp.beamklipper.utils.CameraSettings
 import ru.ytkab0bp.beamklipper.utils.FrameBufferPool
 import ru.ytkab0bp.beamklipper.utils.JpegQualityController
+import ru.ytkab0bp.beamklipper.utils.OnceOrNull
 import ru.ytkab0bp.beamklipper.utils.Prefs
 import ru.ytkab0bp.beamklipper.utils.SettingsChange
 import ru.ytkab0bp.beamklipper.utils.ViewUtils
@@ -128,7 +129,17 @@ class CameraService : Service() {
 
     private var notificationManager: NotificationManager? = null
     private var serverThread: ServerThread? = null
-    private var webRtc: WebRTCManager? = null
+    // Made by the first /webrtc request, so users who never use WebRTC never load
+    // libwebrtc. It stays loaded until this process ends. A failed load is logged
+    // once and /webrtc answers 404 from then on.
+    private val webRtc = OnceOrNull {
+        try {
+            WebRTCManager(applicationContext).also { it.init() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WebRTC is not available: $t")
+            throw t
+        }
+    }
     // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
     private val framePool = FrameBufferPool()
     // Reset on each camera open, so a camera the converter refuses is logged once, not per frame.
@@ -406,9 +417,7 @@ class CameraService : Service() {
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
-        // Before the server, so a /webrtc request never finds it half made.
-        webRtc = WebRTCManager(applicationContext).also { it.init() }
-        serverThread = ServerThread(webRtc) { settings }.also { it.start() }
+        serverThread = ServerThread({ webRtc.get() }, { settings }).also { it.start() }
 
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
@@ -656,7 +665,7 @@ class CameraService : Service() {
                         null
                     } ?: return@setOnImageAvailableListener
                     // Frames nobody watches are not encoded.
-                    val toWebRtc = webRtc?.isStreaming == true
+                    val toWebRtc = webRtc.peek()?.isStreaming == true
                     val toJpeg = handlerThreads.isNotEmpty()
                     if ((!toWebRtc && !toJpeg) || !encoding.compareAndSet(false, true)) {
                         img.close()
@@ -670,7 +679,7 @@ class CameraService : Service() {
                         if (toWebRtc) {
                             val nv21 = nv21Of(img, 0)
                             if (nv21 != null) {
-                                webRtc?.pushFrame(nv21, img.width, img.height, settings.rotation) { framePool.give(nv21) }
+                                webRtc.peek()?.pushFrame(nv21, img.width, img.height, settings.rotation) { framePool.give(nv21) }
                             }
                         }
                         if (toJpeg) {
@@ -768,7 +777,7 @@ class CameraService : Service() {
         handlerThreads.clear()
         // The process is killed below before this finishes, and does not need
         // to; it is here so the code stays right if the kill ever goes.
-        webRtc?.release()
+        webRtc.peek()?.release()
         serverThread?.interrupt()
         cameraThread?.quit()
         cameraHandler = null
@@ -780,7 +789,7 @@ class CameraService : Service() {
     }
 
     private class ServerThread(
-        private val webRtc: WebRTCManager?,
+        private val webRtc: () -> WebRTCManager?,
         private val settings: () -> CameraSettings
     ) : Thread() {
         init {
@@ -830,7 +839,7 @@ class CameraService : Service() {
                 if (torch != null) {
                     answerTorch(sock, torch, settings().cameraId)
                 } else if (CameraHttp.isWebRtcRequest(requestLine)) {
-                    answerWebRtc(sock, requestLine, headers, webRtc)
+                    answerWebRtc(sock, requestLine, headers, webRtc())
                 } else {
                     CameraHandlerThread(sock, requestLine)
                     handedOver = true
