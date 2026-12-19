@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper.utils
 
+import android.hardware.camera2.CaptureResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -619,5 +620,30 @@ class FrameBufferPoolTest {
     @Test
     fun `a snapshot in the future holds the camera for at most the snapshot grace`() {
         assertEquals(60_000L, CameraDemand.closeDelayMs(now, now + 30_000))
+    }
+
+    @Test
+    fun `a camera that does not report its exposure state is not waited for`() {
+        assertTrue(CameraDemand.exposureSettled(null, 0))
+    }
+
+    @Test
+    fun `a converged, flash-required or locked exposure is settled at once`() {
+        assertTrue(CameraDemand.exposureSettled(CaptureResult.CONTROL_AE_STATE_CONVERGED, 0))
+        assertTrue(CameraDemand.exposureSettled(CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED, 0))
+        assertTrue(CameraDemand.exposureSettled(CaptureResult.CONTROL_AE_STATE_LOCKED, 0))
+    }
+
+    @Test
+    fun `a searching exposure is waited for up to two seconds`() {
+        for (state in listOf(
+            CaptureResult.CONTROL_AE_STATE_SEARCHING,
+            CaptureResult.CONTROL_AE_STATE_PRECAPTURE,
+            CaptureResult.CONTROL_AE_STATE_INACTIVE
+        )) {
+            assertFalse(CameraDemand.exposureSettled(state, 0))
+            assertFalse(CameraDemand.exposureSettled(state, 1_999))
+            assertTrue(CameraDemand.exposureSettled(state, 2_000))
+        }
     }
 }
