@@ -597,4 +597,27 @@ class FrameBufferPoolTest {
         val value = once.get()
         assertTrue(value === once.peek())
     }
+
+    private val now = 1_000_000L
+
+    @Test
+    fun `with no snapshot the camera closes after the stream grace`() {
+        assertEquals(10_000L, CameraDemand.closeDelayMs(now, null))
+    }
+
+    @Test
+    fun `a recent snapshot keeps the camera open for the rest of its grace`() {
+        assertEquals(55_000L, CameraDemand.closeDelayMs(now, now - 5_000))
+    }
+
+    @Test
+    fun `an old snapshot no longer holds the camera past the stream grace`() {
+        assertEquals(10_000L, CameraDemand.closeDelayMs(now, now - 55_000))
+        assertEquals(10_000L, CameraDemand.closeDelayMs(now, now - 70_000))
+    }
+
+    @Test
+    fun `a snapshot in the future holds the camera for at most the snapshot grace`() {
+        assertEquals(60_000L, CameraDemand.closeDelayMs(now, now + 30_000))
+    }
 }

@@ -51,6 +51,9 @@ class WebRTCManager(private val context: Context) {
     @Volatile private var streaming = false
     // Whether a peer is connected, so frames are wanted
     val isStreaming: Boolean get() = streaming
+    // Called on peerEvents when isStreaming flips, and when release ends it. It must not
+    // block: the camera service uses it to open or close the camera.
+    @Volatile var onStreamingChanged: (() -> Unit)? = null
 
     // Runs block on peerEvents after delaySeconds, or returns null once released. What block
     // throws is logged, as the executor would swallow it.
@@ -69,7 +72,10 @@ class WebRTCManager(private val context: Context) {
     private fun post(block: () -> Unit) = schedule(0, block)
 
     private fun updateStreaming() {
-        streaming = peers.values.any { it.connected }
+        val now = peers.values.any { it.connected }
+        if (now == streaming) return
+        streaming = now
+        onStreamingChanged?.invoke()
     }
 
     private fun closePeer(id: String, reason: String) {
@@ -120,7 +126,9 @@ class WebRTCManager(private val context: Context) {
                 peer.pc.dispose()
             }
             peers.clear()
+            val wasStreaming = streaming
             streaming = false
+            if (wasStreaming) onStreamingChanged?.invoke()
             val source = synchronized(frameLock) { videoSource.also { videoSource = null } }
             localVideoTrack?.dispose()
             source?.dispose()
