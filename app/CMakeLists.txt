@@ -33,6 +33,9 @@ add_library(camera_frame
         src/main/jni/camera_frame.c
         src/main/jni/camera_frame_jni.c
 )
+# Debug builds compile at -O0. On a Redmi Note 4 a rotated 720p MJPEG frame (rotate plus JPEG) then
+# took about 55 ms of CPU and dropped every other frame; at -O2 about 35 ms.
+target_compile_options(camera_frame PRIVATE -O2)
 
 add_library(klippy_chelper
         SHARED
