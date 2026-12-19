@@ -229,7 +229,7 @@ class CameraService : Service() {
                     try {
                         captureRequestBuilder?.set(CaptureRequest.FLASH_MODE,
                             if (flashlight) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
-                        captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
+                        captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), captureCallback, cameraHandler)
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to update camera settings", e)
                     }
@@ -252,7 +252,7 @@ class CameraService : Service() {
                         captureRequestBuilder?.set(CaptureRequest.CONTROL_AF_MODE,
                             if (autofocus) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_OFF)
                         captureRequestBuilder?.set(CaptureRequest.LENS_FOCUS_DISTANCE, focus)
-                        captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
+                        captureSession?.setRepeatingRequest(captureRequestBuilder!!.build(), captureCallback, cameraHandler)
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to update camera settings", e)
                     }
@@ -283,7 +283,7 @@ class CameraService : Service() {
             pendingFocusTap = floatArrayOf(nx, ny)
             focusTapAt = SystemClock.elapsedRealtime()
             sawFocusScan = false
-            session.setRepeatingRequest(builder.build(), focusSaveCallback, cameraHandler)
+            session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to focus at $nx,$ny", e)
         }
@@ -294,28 +294,43 @@ class CameraService : Service() {
     private var focusTapAt = 0L
     private var sawFocusScan = false
 
-    private val focusSaveCallback = object : CameraCaptureSession.CaptureCallback() {
+    // False from a camera's open until its exposure has settled (or EXPOSURE_WAIT_MAX_MS
+    // have passed), so a snapshot of a cold camera is not a dark frame.
+    @Volatile private var exposureReady = false
+    @Volatile private var configuredAt = 0L
+
+    // The one callback of every repeating request: it follows the exposure and saves the
+    // focus of a tap. Passing another callback would stop both.
+    private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
-            val tap = pendingFocusTap ?: return
-            val state = result.get(CaptureResult.CONTROL_AF_STATE) ?: return
-            if (state == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) {
-                sawFocusScan = true
-                return
+            if (!exposureReady && CameraDemand.exposureSettled(
+                    result.get(CaptureResult.CONTROL_AE_STATE), SystemClock.elapsedRealtime() - configuredAt)) {
+                exposureReady = true
             }
-            if (state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED &&
-                state != CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) return
-            // A lock reported before any scan is the previous one, unless the
-            // HAL simply focused instantly.
-            if (!sawFocusScan && SystemClock.elapsedRealtime() - focusTapAt < 800) return
-            pendingFocusTap = null
-            if (state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) return
-            val id = activeCameraId ?: return
-            Prefs.savedFocusCamera = id
-            Prefs.savedFocusX = tap[0]
-            Prefs.savedFocusY = tap[1]
-            Prefs.savedFocusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: -1f
-            Log.i(TAG, "Saved focus for camera $id: distance=${Prefs.savedFocusDistance}")
+            saveFocusOf(result)
         }
+    }
+
+    private fun saveFocusOf(result: TotalCaptureResult) {
+        val tap = pendingFocusTap ?: return
+        val state = result.get(CaptureResult.CONTROL_AF_STATE) ?: return
+        if (state == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) {
+            sawFocusScan = true
+            return
+        }
+        if (state != CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED &&
+            state != CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) return
+        // A lock reported before any scan is the previous one, unless the
+        // HAL simply focused instantly.
+        if (!sawFocusScan && SystemClock.elapsedRealtime() - focusTapAt < 800) return
+        pendingFocusTap = null
+        if (state == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) return
+        val id = activeCameraId ?: return
+        Prefs.savedFocusCamera = id
+        Prefs.savedFocusX = tap[0]
+        Prefs.savedFocusY = tap[1]
+        Prefs.savedFocusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: -1f
+        Log.i(TAG, "Saved focus for camera $id: distance=${Prefs.savedFocusDistance}")
     }
 
     // Forgets the saved focus and goes back to the configured focus mode.
@@ -332,7 +347,7 @@ class CameraService : Service() {
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
             session.capture(builder.build(), null, null)
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-            session.setRepeatingRequest(builder.build(), null, null)
+            session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to reset focus", e)
         }
@@ -479,8 +494,10 @@ class CameraService : Service() {
         // onto that viewer's Handler, and a viewer that can't keep up in
         // real time never catches up — the backlog (and the lag) only grows.
         // This caps every viewer to at most one frame in flight; oneShot
-        // (snapshot) requests always get delivered since there's only ever one.
-        val recipients = handlerThreads.filter { it.oneShot || it.framesInFlight.compareAndSet(false, true) }
+        // (snapshot) requests always get delivered since there's only ever one,
+        // once the exposure of a freshly opened camera has settled: until then
+        // they wait for a later frame, while stream viewers get every frame.
+        val recipients = handlerThreads.filter { if (it.oneShot) exposureReady else it.framesInFlight.compareAndSet(false, true) }
         if (recipients.isEmpty()) {
             onRelease()
             return
@@ -583,7 +600,7 @@ class CameraService : Service() {
         val session = captureSession ?: return
         try {
             CameraZoom.apply(builder, cameraManager.getCameraCharacteristics(id), settings.zoom)
-            session.setRepeatingRequest(builder.build(), null, null)
+            session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to change the zoom", e)
         }
@@ -687,6 +704,7 @@ class CameraService : Service() {
             }
             openCameraDevice = camera
             frameRefusedLogged.set(false)
+            exposureReady = false
             try {
                 var width = settings.width
                 var height = settings.height
@@ -716,7 +734,7 @@ class CameraService : Service() {
                     } ?: return@setOnImageAvailableListener
                     // Frames nobody watches are not encoded.
                     val toWebRtc = webRtc.peek()?.isStreaming == true
-                    val toJpeg = handlerThreads.isNotEmpty()
+                    val toJpeg = handlerThreads.any { !it.oneShot || exposureReady }
                     if ((!toWebRtc && !toJpeg) || !encoding.compareAndSet(false, true)) {
                         img.close()
                         return@setOnImageAvailableListener
@@ -757,6 +775,7 @@ class CameraService : Service() {
                             return
                         }
                         captureSession = session
+                        configuredAt = SystemClock.elapsedRealtime()
                         try {
                             captureRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                             // Not every UVC webcam reports AE target FPS ranges — unlike the
@@ -785,7 +804,7 @@ class CameraService : Service() {
                             val refocus = applySavedFocus(captureRequestBuilder!!, chars, camera.id)
                             CameraZoom.apply(captureRequestBuilder!!, chars, settings.zoom)
                             captureRequestBuilder!!.addTarget(reader.surface)
-                            session.setRepeatingRequest(captureRequestBuilder!!.build(), null, null)
+                            session.setRepeatingRequest(captureRequestBuilder!!.build(), captureCallback, cameraHandler)
                             if (refocus != null) {
                                 // Let the stream warm up before triggering AF
                                 cameraHandler?.postDelayed({ focusAt(refocus[0], refocus[1]) }, 1500)

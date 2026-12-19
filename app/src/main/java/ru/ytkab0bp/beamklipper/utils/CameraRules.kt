@@ -1,5 +1,6 @@
 package ru.ytkab0bp.beamklipper.utils
 
+import android.hardware.camera2.CaptureResult
 import java.io.InputStream
 import kotlin.math.sqrt
 
@@ -174,6 +175,22 @@ object CameraDemand {
         if (lastSnapshotAt == null) return STREAM_GRACE_MS
         val snapshotLeft = (lastSnapshotAt + SNAPSHOT_GRACE_MS - now).coerceAtMost(SNAPSHOT_GRACE_MS)
         return maxOf(STREAM_GRACE_MS, snapshotLeft)
+    }
+
+    // A snapshot of a camera that has just opened would be dark: auto-exposure
+    // takes a few seconds to converge, and the first frames show the sensor's
+    // starting guess. A snapshot waits until the camera reports a settled
+    // exposure, or this long after the session started, whichever is first.
+    const val EXPOSURE_WAIT_MAX_MS = 2000L
+
+    // [aeState] is CONTROL_AE_STATE of a capture result; null when the camera does
+    // not report it (some USB webcams), which cannot be waited for.
+    fun exposureSettled(aeState: Int?, msSinceConfigured: Long): Boolean = when (aeState) {
+        null,
+        CaptureResult.CONTROL_AE_STATE_CONVERGED,
+        CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED,
+        CaptureResult.CONTROL_AE_STATE_LOCKED -> true
+        else -> msSinceConfigured >= EXPOSURE_WAIT_MAX_MS
     }
 }
 
