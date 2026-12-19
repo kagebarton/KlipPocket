@@ -43,4 +43,27 @@ class CameraZoomTest {
         assertEquals("2×", CameraZoom.label(2f))
         assertEquals("1.5×", CameraZoom.label(1.5f))
     }
+
+    private fun cropOf(zoom: Float, left: Int = 0, top: Int = 0) =
+        CameraZoom.crop(left, top, 4000, 3000, zoom).let { listOf(it.left, it.top, it.right, it.bottom) }
+
+    @Test
+    fun `1x crops nothing, so a zoom step back to 1x undoes the earlier crop`() {
+        assertEquals(listOf(0, 0, 4000, 3000), cropOf(1f))
+    }
+
+    @Test
+    fun `a zoom below 1x crops nothing`() {
+        assertEquals(listOf(0, 0, 4000, 3000), cropOf(0.5f))
+    }
+
+    @Test
+    fun `2x crops the centred half of each side`() {
+        assertEquals(listOf(1000, 750, 3000, 2250), cropOf(2f))
+    }
+
+    @Test
+    fun `the crop follows an offset active array`() {
+        assertEquals(listOf(1016, 758, 3016, 2258), cropOf(2f, left = 16, top = 8))
+    }
 }

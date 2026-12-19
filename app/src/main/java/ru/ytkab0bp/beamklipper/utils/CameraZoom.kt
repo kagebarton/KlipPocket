@@ -47,12 +47,22 @@ object CameraZoom {
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom)
             return
         }
-        if (zoom <= 1f) return
         val active: Rect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
-        val w = (active.width() / zoom).toInt()
-        val h = (active.height() / zoom).toInt()
-        val left = active.left + (active.width() - w) / 2
-        val top = active.top + (active.height() - h) / 2
-        builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + w, top + h))
+        // Set at 1x too: the builder is reused for a zoom change, so a crop left from an
+        // earlier zoom would keep the picture zoomed in.
+        val crop = crop(active.left, active.top, active.width(), active.height(), zoom)
+        builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(crop.left, crop.top, crop.right, crop.bottom))
+    }
+
+    class Crop(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+    // The centred part of the active array that [zoom] shows: the whole array at 1x or below.
+    fun crop(left: Int, top: Int, width: Int, height: Int, zoom: Float): Crop {
+        val z = zoom.coerceAtLeast(1f)
+        val w = (width / z).toInt()
+        val h = (height / z).toInt()
+        val l = left + (width - w) / 2
+        val t = top + (height - h) / 2
+        return Crop(l, t, l + w, t + h)
     }
 }
