@@ -147,8 +147,13 @@ misma transmisión que usan Fluidd y Mainsail (con la rotación, la resolución 
 el zoom que elegiste). **Toca la imagen para enfocar** en ese punto, como en la
 app: el enfoque se mantiene hasta que pulses **Reset focus**. La imagen aparece
 cuando la cámara está encendida y hay una impresora en marcha (la cámara arranca
-con ella); si está apagada, la pestaña ofrece encenderla. Salir de la pestaña
-cierra la conexión, para que el teléfono no codifique imágenes para nadie.
+con ella); si está apagada, la pestaña ofrece encenderla. La imagen llega
+por **WebRTC**, y por MJPEG cuando el navegador no puede reproducir WebRTC o este
+no muestra imagen en 10 segundos; una pequeña etiqueta bajo la imagen indica
+cuál se está reproduciendo. Salir de la pestaña cierra la conexión, y la cámara
+se cierra poco después si nada más está mirando (ver
+[Cuándo funciona la cámara](webcam.md#cuándo-funciona-la-cámara)), para que el
+teléfono no codifique imágenes para nadie.
 
 ## Logs
 
@@ -203,7 +208,7 @@ si se pide más de una vez por segundo), `GET /api/logs` (fuentes),
 (`{"id": …, "action": "start"|"stop"}`, sin `id` = todas las impresoras),
 `GET /api/printers/new` y `POST /api/printers`
 (`{"name", "config", "autostart"}`), `GET /api/camera`,
-`GET /api/camera/stream` (MJPEG multipart), `POST /api/camera/focus`
+`GET /api/camera/stream` (MJPEG multipart), `POST /api/camera/webrtc` (la oferta WebRTC de la página, que pasa al servidor de cámara), `POST /api/camera/focus`
 (`{"x": 0..1, "y": 0..1}`) y `POST /api/camera/focus/reset`. Las rutas de
 firmware están en la [guía de la página de firmware](firmware-web.md#para-desarrolladores).
 El código está en `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/`
