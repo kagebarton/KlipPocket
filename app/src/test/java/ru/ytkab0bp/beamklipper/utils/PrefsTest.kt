@@ -70,6 +70,18 @@ class PrefsTest {
     }
 
     @Test
+    fun `the camera settings are the four stored values`() {
+        prefs("camera_id" to "2", "camera_rotation" to 270, "camera_resolution" to 1, "camera_zoom" to 2f)
+        assertEquals(CameraSettings("2", 270, 1280, 720, 2f), Prefs.cameraSettings)
+    }
+
+    @Test
+    fun `the camera settings default to auto, upright, low and 1x`() {
+        prefs()
+        assertEquals(CameraSettings(null, 0, 640, 480, 1f), Prefs.cameraSettings)
+    }
+
+    @Test
     fun `the front end is read from its own key`() {
         prefs("web_frontend" to Prefs.FRONTEND_VOYAGER)
         assertEquals(Prefs.FRONTEND_VOYAGER, Prefs.webFrontend)

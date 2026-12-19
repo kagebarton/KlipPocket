@@ -703,13 +703,12 @@ class KlipperInstance {
         fun onCameraSourceChanged() {
             mainHandler.post {
                 // CameraService lives in its own :camera process, so it never observes a
-                // SharedPreferences write made from here — only a fresh process start reads
-                // Prefs.cameraId truthfully. Bounce it so the new pick takes effect.
+                // SharedPreferences write made from here. Send it the settings; it reopens
+                // the camera or changes the zoom in place, without a restart (which a
+                // sleeping phone refuses the camera for). Not bound: the next start reads them.
                 if (cameraServerConnection != null) {
-                    try { KlipperApp.INSTANCE.unbindService(cameraServerConnection!!) } catch (_: Throwable) {}
-                    try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, CameraService::class.java)) } catch (_: Throwable) {}
-                    cameraServerConnection = null
-                    if (Prefs.isCameraEnabled) bindCameraServer()
+                    KlipperApp.INSTANCE.sendBroadcast(
+                        CameraService.settingsIntent(Prefs.cameraSettings), KlipperApp.PERMISSION)
                 }
             }
         }
@@ -765,8 +764,7 @@ class KlipperInstance {
                 // observes a SharedPreferences write made from here — only a
                 // fresh process start reads the new server URL / auth_token
                 // truthfully. Bounce it so a just-completed link (or a
-                // changed server) takes effect immediately, same story as
-                // onCameraSourceChanged.
+                // changed server) takes effect immediately.
                 if (obicoConnection != null) {
                     try { KlipperApp.INSTANCE.unbindService(obicoConnection!!) } catch (_: Throwable) {}
                     try { KlipperApp.INSTANCE.stopService(Intent(KlipperApp.INSTANCE, ObicoService::class.java)) } catch (_: Throwable) {}

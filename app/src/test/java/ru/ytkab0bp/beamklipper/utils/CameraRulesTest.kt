@@ -519,4 +519,36 @@ class FrameBufferPoolTest {
         val taken = List(3) { pool.take(10) }
         assertEquals(2, taken.count { t -> arrays.any { it === t } })
     }
+
+    private val settings = CameraSettings("0", 90, 1280, 720, 1f)
+
+    @Test
+    fun `a new camera or size reopens the camera`() {
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, settings.copy(cameraId = "1")))
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, settings.copy(width = 1920, height = 1080)))
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, settings.copy(height = 960)))
+    }
+
+    @Test
+    fun `auto to a pinned camera and back reopens the camera`() {
+        val auto = settings.copy(cameraId = null)
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(auto, settings))
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, auto))
+    }
+
+    @Test
+    fun `a zoom step alone is applied in place`() {
+        assertEquals(SettingsChange.ZOOM, CameraSettings.change(settings, settings.copy(zoom = 2f)))
+    }
+
+    @Test
+    fun `a rotation alone, or no change, needs nothing`() {
+        assertEquals(SettingsChange.NONE, CameraSettings.change(settings, settings.copy(rotation = 270)))
+        assertEquals(SettingsChange.NONE, CameraSettings.change(settings, settings.copy()))
+    }
+
+    @Test
+    fun `a new camera together with a zoom step reopens the camera`() {
+        assertEquals(SettingsChange.REOPEN, CameraSettings.change(settings, settings.copy(cameraId = "1", zoom = 2f)))
+    }
 }
