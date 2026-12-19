@@ -602,6 +602,27 @@ class FrameBufferPoolTest {
     private val now = 1_000_000L
 
     @Test
+    fun `a client or a webrtc peer is a viewer`() {
+        assertTrue(CameraDemand.isWanted(clients = true, webRtcStreaming = false, torchOn = false) { false })
+        assertTrue(CameraDemand.isWanted(clients = false, webRtcStreaming = true, torchOn = false) { false })
+        assertFalse(CameraDemand.isWanted(clients = false, webRtcStreaming = false, torchOn = false) { true })
+    }
+
+    @Test
+    fun `the torch is a viewer only on a camera with a flash`() {
+        assertTrue(CameraDemand.isWanted(clients = false, webRtcStreaming = false, torchOn = true) { true })
+        assertFalse(CameraDemand.isWanted(clients = false, webRtcStreaming = false, torchOn = true) { false })
+    }
+
+    @Test
+    fun `the flash is not looked up when another viewer or no torch decides`() {
+        var asked = 0
+        CameraDemand.isWanted(clients = true, webRtcStreaming = false, torchOn = true) { asked++; true }
+        CameraDemand.isWanted(clients = false, webRtcStreaming = false, torchOn = false) { asked++; true }
+        assertEquals(0, asked)
+    }
+
+    @Test
     fun `with no snapshot the camera closes after the stream grace`() {
         assertEquals(10_000L, CameraDemand.closeDelayMs(now, null))
     }
