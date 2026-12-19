@@ -36,9 +36,8 @@ From Ken (2026-12-17):
 - **The MJPEG rotation fix rides on this branch** as C7, because C2 rewrote the encode path it
   touches. It is its own upstream commit. Whether it joins the WebRTC PR or goes as a separate PR is
   decided at PR time; it does not depend on WebRTC.
-- **A camera frame-rate setting, Auto or fixed 24 fps**, default Auto, in the app and the dashboard
-  (C8, §8.9). Not a new default: upstream users keep today's behaviour unless they choose 24. 24 is
-  enough for watching motion and fits five 1/120 s anti-flicker steps.
+- ~~**A camera frame-rate setting, Auto or fixed 24 fps**~~ (C8): built, then dropped 2026-12-18,
+  see below.
 
 From Ken (2026-12-17, after an efficiency review of C2 and octo4a's camera history). The goal of
 WebRTC is to take work off the CPU so High (1920×1080) at full frame rate is usable:
@@ -86,7 +85,18 @@ From Ken (2026-12-18, 4:3 sizes):
 
 - **Two 4:3 sizes in the Camera resolution setting**, 1280×960 and 1440×1080, as new entries after
   High (C8b, §6 item 21). No separate aspect setting: the fewest places touched. On this branch, as
-  its own upstream commit, next to C8.
+  its own upstream commit, next to C7b.
+
+From Ken (2026-12-18, after the frame-rate tests, §11 "Frame rate tests"):
+
+- **C8 is dropped.** On the Redmi the camera's auto-exposure holds ISO near 590 (of 1600) and
+  lengthens the exposure instead, ignoring a fixed range's lower end; in good light a 24-24 range
+  only caps it at 24 where Auto gives 30. The record template and the video intent change nothing.
+  The commit (f19fcc0, never pushed) is kept as the tag `archive/feat/webrtc-camera-c8`.
+- **Dim-light frame rate is answered with light on the bed**, not software. Manual exposure (33 ms,
+  ISO about 990) gave 30 fps at the same brightness, but an app-run exposure loop is not built.
+- **C7b: the converter is built with `-O2`.** Debug builds (Ken's CI APKs) compiled it at `-O0`; at
+  rotation 90 that dropped every other frame. Its own upstream commit, after C7.
 
 Assumptions (say so if wrong):
 
@@ -110,6 +120,8 @@ Assumptions (say so if wrong):
 - From C4R on, `feat/webrtc-camera` holds no C4. Hashes C3, f5699ad, C5 and 275c35b in §11 name the
   old commits, reachable from the tag `archive/feat/webrtc-camera-c4`; C4R's row maps them to the new
   ones.
+- C8 was dropped 2026-12-18: `feat/webrtc-camera` went back to C7 (d360562) and C7b (a425f65) sits
+  on it. f19fcc0 is reachable from the tag `archive/feat/webrtc-camera-c8`.
 - To record results here: commit the feature work first (never switch with uncommitted changes),
   `git switch aquila`, edit §11, commit with a plain sentence, `git switch feat/webrtc-camera`.
 
@@ -291,7 +303,8 @@ is public in octo4a's history).
     available fps range, which on the Redmi's back camera is 7-30, so auto-exposure lengthens
     frames in dim light. Ken's printer at rotation 0: 12 fps with the room light off, 20 fps with it
     on (exposure 83 ms and 50 ms; §11). Neither CPU nor Wi-Fi was the limit. The camera also offers
-    fixed 15, 20, 24 and 30. C8 adds a setting for fixed 24.
+    fixed 15, 20, 24 and 30. C8 added a setting for fixed 24 and was dropped: the camera ignores
+    the range's lower end (§1, 2026-12-18). Answered by light on the bed.
 18. **libwebrtc lowers the resolution on its own.** This AAR's `HardwareVideoEncoder` reports H.264
     quality-scaler thresholds (QP 24/37) whenever automatic resize is on, which it is for a camera
     source. With the default degradation preference (keep frame rate) and libwebrtc's default
@@ -325,7 +338,7 @@ is public in octo4a's history).
 **In:** the dependency and keep rules, the `/webrtc` route with both flows, the frame feed, the two
 switches (app and dashboard), WebRTC in the dashboard camera tab,
 strings in every locale, docs in every language, turning the JPEG frame without a second encode
-(C7), the frame-rate setting (C8), two 4:3 sizes (C8b), the CPU work per frame (C9-C11, §6 items 18-20), and the
+(C7), the converter built with `-O2` (C7b), two 4:3 sizes (C8b), the CPU work per frame (C9-C11, §6 items 18-20), and the
 GPU-surface feed with its WebRTC resolution setting (C12, built only if G18 shows the need).
 
 **Out:** WebRTC in the app's preview tab (stays loopback MJPEG). STUN/TURN and remote viewing
@@ -529,41 +542,10 @@ start, a LAN-address picker, a network watcher that restarted an idle Moonraker)
 - `scripts/gen_firmware_web_i18n.py`: add `CameraMjpeg CameraWebRtc CameraStreamsHint` to
   `FROM_APP`, then run it (the Python tests check the file is current).
 
-### 8.9 Frame rate (C8)
+### 8.9 Frame rate (C8): removed
 
-Follows the resolution setting end to end; copy its shape at each step.
-
-- `Prefs.cameraFixedFps: Int`, key `camera_fixed_fps`. `0` is Auto, `24` is fixed 24.
-  `CAMERA_FIXED_FPS_OPTIONS = listOf(0, 24)`; any other stored value reads as `0` (a `PrefValues`
-  normalizer, as `resolution` has). The setter stores, calls `AppState`'s update, and fires
-  `CameraSourceChangedEvent`, as `cameraResolution` does. That bounces `:camera`
-  (`KlipperInstance.onCameraSourceChanged`), which reads Prefs only at start.
-- Rule, pure, in `CameraRules`: `fpsRangeIndex(ranges: List<IntRange>, fixedFps: Int): Int?`.
-  - `fixedFps > 0` and a range with lower = upper = `fixedFps` exists: that one.
-  - Otherwise today's rule, moved here unchanged from the `targetFpsCap` block in
-    `CameraService.onConfigured`: the range with the
-    highest upper bound at or under 30, else the one with the lowest upper bound. First wins on ties,
-    as `maxByOrNull` does today (on the Redmi that is 7-30, not 30-30).
-  - Empty list: null.
-- `CameraService` `onConfigured`: map `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` to `IntRange`s, call the
-  rule, and set the `Range` at the returned index. A fixed rate the camera doesn't offer (some USB
-  webcams) falls back to Auto silently; the option's label says "when the camera offers it".
-- `AppState` flow, `SettingsViewModel` (`cameraFixedFps`, `cameraFixedFpsOptions()`,
-  `setCameraFixedFps`, `cameraFixedFpsTitle`), and `CameraFrameRates.nameRes` in `SettingsRules.kt`
-  next to `CameraResolutions`.
-- `ConfigScreen`: a row right under **Camera resolution**, with the same picker dialog.
-- Dashboard: `AndroidControlBackend` settings `camera.frameRate` with `value` and `options`, as
-  `resolution`; `applySetting("cameraFrameRate")` accepts only a value in the options and goes
-  through the `SettingsViewModel` setter. `app.js`: a `selectRow` after the resolution row.
-  `gen_firmware_web_i18n.py`: add the three names to `FROM_APP` and run it.
-
-Strings (same locale check as §8.6):
-
-| Name | values | es-rES | pt-rBR | ru | zh | zh-rTW |
-|---|---|---|---|---|---|---|
-| `CameraFrameRate` | Camera frame rate | Velocidad de fotogramas de la cámara | Taxa de quadros da câmera | Частота кадров камеры | 摄像头帧率 | 相機影格率 |
-| `CameraFrameRateAuto` | Auto — slows down in dim light | Automática — baja con poca luz | Automática — diminui com pouca luz | Авто — снижается при слабом освещении | 自动——光线暗时会降低 | 自動——光線暗時會降低 |
-| `CameraFrameRate24` | Fixed 24 fps, when the camera offers it — grainier in dim light | Fija a 24 fps, si la cámara lo admite — más grano con poca luz | Fixa em 24 fps, se a câmera permitir — mais granulada com pouca luz | Фиксированная 24 к/с, если камера поддерживает — больше шума при слабом освещении | 固定 24 fps（如摄像头支持）——光线暗时噪点更多 | 固定 24 fps（如相機支援）——光線暗時雜訊較多 |
+C8 is dropped (§1, 2026-12-18). Its design is in `git show archive/feat/webrtc-camera-c8` and in this
+file's history.
 
 ## 9. Commits
 
@@ -907,33 +889,25 @@ with the host `cc -fsanitize=address,undefined` into a temp directory and runs i
 
 Done: Kotlin and Python tests, build.
 
-Review: with C11. Stop: no, go on to C8.
+Review: with C11. Stop: no, go on to C7b.
 
-### C8. `feat(camera): add a fixed 24 fps frame-rate setting`
+### C7b. `fix(camera): build the frame converter with -O2`
 
-Why: §6 item 17. Design: §8.9.
+Why: §1 (2026-12-18). Debug builds compile native code at `-O0`; at Medium and rotation 90 the MJPEG
+stream delivered 10.7 fps from a 17 fps sensor, and 16.1 fps with `-O2` (§11 "Frame rate tests").
 
-Files: `utils/Prefs.kt`, `utils/SettingsRules.kt`, `utils/CameraRules.kt`;
-`service/CameraService.kt`; `ui/state/AppState.kt`, `ui/state/SettingsViewModel.kt`,
-`ui/screens/ConfigScreen.kt`; `firmwareweb/AndroidControlBackend.kt`; `assets/firmware_web/app.js`,
-`scripts/gen_firmware_web_i18n.py`, `assets/firmware_web/i18n.js` (regenerated);
-`res/values*/strings.xml` (6 locales); tests `PrefsTest`, `PrefsSettersTest`, `SettingsRulesTest`,
-`CameraRulesTest`.
+Files: `app/CMakeLists.txt` (`target_compile_options(camera_frame PRIVATE -O2)` and a two-line
+comment).
 
-Tests:
+Tests: `test_camera_frame.py` (its own `-O1` build with ASan and UBSan); the native test also passes
+when built at `-O2` with the sanitizers. The JVM suite does not load native code.
 
-- Prefs: default `0`; stored `24` reads `24`; stored `30` or `-1` reads `0`; the setter normalizes the
-  same way.
-- `CameraFrameRates.nameRes`: each option has its own string; an unknown value gets Auto's.
-- `fpsRangeIndex`, with the Redmi's back-camera list (15-15, 20-20, 7-24, 24-24, 7-30, 30-30):
-  Auto picks 7-30; 24 picks 24-24.
-- `fpsRangeIndex`: 24 without a 24-24 range gives the Auto pick; every range over 30 gives the one
-  with the lowest upper bound; an empty list gives null.
-- Python tests pass (i18n current, `node --check app.js`).
+Done: built in CI as part of the probe build (run 50427227755, the same line), tests above.
+Review: Self-Review covers it (one build flag). Stop: no, go on to C8b.
 
-Done: Kotlin and Python tests, build.
+### C8. Removed (ruling 2026-12-18)
 
-Review: with C11. Stop: no, go on to C8b.
+A fixed 24 fps setting (f19fcc0). Dropped before any push; kept as `archive/feat/webrtc-camera-c8`.
 
 ### C8b. `feat(camera): add 4:3 sizes to the resolution setting`
 
@@ -1068,11 +1042,11 @@ the app and the dashboard):
 
 ```
 /code-review high <C7>^..<C11> on feat/webrtc-camera
-Files: app/src/main/jni/camera_frame.c, camera_frame_jni.c, app/CMakeLists.txt, utils/CameraFrameNative.kt, utils/CameraRules.kt, service/CameraService.kt, service/WebRTCManager.kt, utils/Prefs.kt, utils/SettingsRules.kt, ui/state/AppState.kt, ui/state/SettingsViewModel.kt, ui/screens/ConfigScreen.kt, firmwareweb/AndroidControlBackend.kt, assets/firmware_web/app.js, app/src/test/native/camera_frame_test.c, app/src/test/python/test_camera_frame.py
-Spec: docs/dev/webrtc-camera-plan.md on aquila, §6 items 16-20, §8.9, C7-C11
-Correctness: the converter turns clockwise like Matrix.postRotate, honours row and pixel strides, keeps V/U pairs, swaps the size for 90/270, and writes no byte past the frame; I420 plane offsets and strides match JavaI420Buffer.wrap; the range tables apply to I420 only, never to the MJPEG frame; MAINTAIN_RESOLUTION and the bitrate land on the sender in both flows; fpsRangeIndex keeps today's Auto pick exactly; the setting bounces :camera like resolution does
-Simplicity: rotateJpeg and its imports gone; one row walk and one chroma loop for both outputs; one generic FrameBufferPool; the setting copies the resolution setting's path, no new mechanism
-Robustness: every pooled array, direct buffer and JPEG output given back at most once, including when libwebrtc releases late or a viewer's thread has quit; the JNI checks (direct buffers, sizes, rotation, even sizes) before writing; a converter failure drops the frame without killing :camera; a fixed rate the camera lacks falls back to Auto; applySetting rejects values outside the options
+Files: app/src/main/jni/camera_frame.c, camera_frame_jni.c, app/CMakeLists.txt, utils/CameraFrameNative.kt, utils/CameraRules.kt, service/CameraService.kt, service/WebRTCManager.kt, utils/Prefs.kt, utils/SettingsRules.kt, firmwareweb/AndroidControlBackend.kt, app/src/test/native/camera_frame_test.c, app/src/test/python/test_camera_frame.py
+Spec: docs/dev/webrtc-camera-plan.md on aquila, §6 items 16-21, C7-C11 (C7b, C8b; C8 removed)
+Correctness: the converter turns clockwise like Matrix.postRotate, honours row and pixel strides, keeps V/U pairs, swaps the size for 90/270, and writes no byte past the frame; I420 plane offsets and strides match JavaI420Buffer.wrap; the range tables apply to I420 only, never to the MJPEG frame; MAINTAIN_RESOLUTION and the bitrate land on the sender in both flows; stored resolutions 0-2 keep their meaning
+Simplicity: rotateJpeg and its imports gone; one row walk and one chroma loop for both outputs; one generic FrameBufferPool
+Robustness: every pooled array, direct buffer and JPEG output given back at most once, including when libwebrtc releases late or a viewer's thread has quit; the JNI checks (direct buffers, sizes, rotation, even sizes) before writing; a converter failure drops the frame without killing :camera; applySetting rejects resolutions outside the presets
 Production profile: one user (Ken), one Redmi Note 4 on Kalico wired to one Voxelab Aquila, web UIs over the home LAN. Drop findings that need another printer, several printers on one phone, or untrusted users on the network.
 ```
 
@@ -1214,9 +1188,9 @@ Aquila, home LAN. **The PR is held until every item passes**, with results recor
 | G13 | Boot | Reboot with autostart: the hand-added WebRTC camera plays in Mainsail and the dashboard plays |
 | G14 | Medium (1280×720), then High (1920×1080) | WebRTC and MJPEG pictures upright, not skewed, correct colors, at rotation 0 and 90. Range (C11): luma percentiles of a WebRTC screenshot are within a few levels of a `/snapshot` taken at the same time, measured as in §11 smoke finding 1 |
 | G15 | MJPEG with rotation (C7): Medium, rotation 90, WebRTC off or no WebRTC viewer | From a laptop, `timeout 10 curl -s -o s.bin http://<ip>:8889/stream; grep -ac "Content-Type: image/jpeg" s.bin` gives clearly more than the 59 frames in §11; the picture faces the same way as before C7, is not mirrored, and has correct colors; repeat at rotation 180 and 270; `/snapshot` faces the same way; note the `IO_POOL` thread's CPU in `top -H` |
-| G16 | Frame rate (C8): Medium, rotation 0, room light on | Setting present in the app and the dashboard, default Auto; Auto gives about 20 fps as in §11; Fixed 24 gives about 24 fps (same `curl` count over 10 s) and `adb shell dumpsys media.camera` shows `aeTargetFpsRange [24 24]`; with the room light off, Fixed 24 holds about 24 fps; note the picture's grain; the choice survives an app restart |
+| G16 | Converter speed (C7b): Medium, rotation 90, WebRTC off, one `curl` | Frames in 10 s at the laptop are at least 90% of the sensor rate, read from `android.sensor.frameDuration` in `adb shell dumpsys media.camera` during the count (before C7b: 107 from a 17.1 fps sensor; with `-O2`: 161). Note the `IO_POOL` thread's CPU |
 | G17 | Resolution held (C9): High, rotation 0, WebRTC only, Mainsail in Chrome | In `chrome://webrtc-internals`, the inbound video's frame width and height stay 1920×1080 for 2 minutes, with the room light on and off; note the bitrate. Repeat in Firefox (`about:webrtc`) |
-| G18 | CPU at High (C11): rotation 90, WebRTC only, no MJPEG client | `top -H` on `:camera` with one viewer, then two: note each busy thread's CPU and the fps the browser shows. These numbers decide whether the GPU-surface feed is built (§1) |
+| G18 | CPU at High (C11): rotation 90, WebRTC only, no MJPEG client | `top -H` on `:camera` with one viewer, then two: note each busy thread's CPU, the fps the browser shows, and the sensor rate from `android.sensor.frameDuration` (the camera's frame rate in §1's trigger; about 17 fps in the room light, 30 with light on the bed). These numbers decide whether the GPU-surface feed is built (§1) |
 | G19 | Rotation stays metadata | In the G17 session's SDP (offer and answer, both browsers), `urn:3gpp:video-orientation` is listed; the inbound frame is landscape at rotation 90 while the picture shows upright. If it is missing, note the browser: libwebrtc then turns frames on the CPU |
 | G20 | CPU with the GPU feed (C12, if built): G18's setup, WebRTC resolution High | logcat's open line shows two outputs and the hardware level (record it); `top -H` on `:camera` with one viewer, then two, next to G18's numbers; the browser shows the camera's frame rate; note `dumpsys battery` temperature after 10 minutes, next to the same after C11 |
 | G21 | Picture with the GPU feed (C12) | WebRTC upright, not mirrored, correct colors, facing the same way as MJPEG at rotation 0, 90, 180 and 270; G19 still holds; dashboard tap-to-focus lands on the tapped spot at 0 and 90; range as in G14 |
@@ -1284,7 +1258,8 @@ branch before C6 starts. C6 follows once Ken says the smoke test is done.
 | C4R | bf2e778 (tip) | 640 run, 0 failed, 4 skipped (675 minus C4's 35); Python 219 run, 0 failed, 8 skipped (run here); six APKs build; arm64 debug 67,240,848 bytes; packaging and R8 results as for C2 (CI runs on `ci/webrtc-c4r-1`, `-2`, `-3` and `ci/webrtc-c4r`, one per rebuilt commit, 2026-12-18, all green on the first run; the branches are deleted). Kotlin tests per commit: 630 at C3 and at the C3 fixes, 640 at C5 and at the C5 fix | Self-Review (step 8's checks all hold). Old to new hashes: C3 1a26910 to 45d85df, C3 fixes f5699ad to 553e97a, C5 8fefb29 to 2871b1d, C5 review fix 275c35b to bf2e778; faa8389 (C4) skipped. Old tip kept as `archive/feat/webrtc-camera-c4` (pushed, checked); `feat/webrtc-camera` force-pushed to bf2e778 with Ken's approval. The Python run counts one page test more than C5's row, added by 275c35b |
 | C6 | 59d5132 | Docs only: no build or tests run. Markdown links in the 12 changed files resolve, and the four `webcam.md` files have the same 12 headings | Self-Review. Service-type label read from the bundled frontends (Fluidd v1.37.5, Mainsail v2.19.0, downloaded from the release zips): `WebRTC (camera-streamer)` in both. Also changed beyond the plan's list: the Dashboard settings row and Camera paragraph, plus `POST /api/camera/webrtc` in the API list (four languages), and the OctoEverywhere page's Webcam section (four languages: needs MJPEG on). `obico.md`, `simplyprint.md` and `timelapse.md` need no change: they read the snapshot, which stays on. Not changed, upstream wording: the table says Fluidd's service is `MJPEG-Streamer`, but Fluidd v1.37.5 labels it `MJPEG Stream` (Mainsail's `MJPEG-Streamer` and `UV4L-MJPEG` match). Not checked: that Fluidd or Mainsail play the `/webrtc` camera (G-gate job, on the phone). Guessed: the Spanish, Portuguese and Chinese texts are mine, written from the app's own string wording |
 | C7 | d360562 | 640 run, 0 failed, 4 skipped (no new Kotlin test: the JVM can't load the native library, so the converter is tested on the host); Python 220 run, 0 failed, 8 skipped (219 + 1 new, `test_camera_frame.py`, run here; it builds the C test with `-fsanitize=address,undefined`); six APKs build; arm64 debug 67,243,358 bytes (C4R: 67,240,848); each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no junk files; R8 ran (CI run 50408856621 on `ci/webrtc-c7` = d360562 + the CI workflow, 2026-12-18, green on the first run; the branch is deleted). The C test was checked to fail: with V and U swapped (291 checks fail) and with 90 and 270 swapped (96 fail) | Self-Review (the staged diff read against §9 C7 before the commit). `/code-review` with C11, as planned. `libcamera_frame.so` is in the arm64 APK built for G15 (the other ABIs' APKs were not opened). G15 ran on the phone and passes: see "G15: MJPEG with rotation (C7)" below. **Guessed:** (1) the converter refuses a frame whose plane is shorter than its strides need, or whose stride is smaller than a row, not only the cases in step 2: a skewed camera then costs a dropped frame and a log line, not a native crash that kills `:camera`; that check is a C function, `camera_frame_check`, so the host test covers it. (2) The JPEG step moved into its own `jpegOf(img)` so the frame loop stays flat; the quality comment moved with it, unchanged. (3) The "refused" log line is reset in `onOpened`, and says the size, rotation and strides. (4) The unturned-row copies are keyed on `rotation == 0`, not on the step being 1 or 2 (octo4a's test), which reads as the same thing but doesn't depend on a stride happening to equal 1 or 2. (5) `camera_frame` is not linked to the log library: it logs nothing. Also: the converter reads by address, so the plane rewinds and their comment are gone, as step 5 said. |
-| C8 | f19fcc0 | 648 run, 0 failed, 4 skipped (640 + 8 new: 5 in `CameraRulesTest`, 1 in `PrefsTest`, 1 in `PrefsSettersTest`, 1 in `SettingsRulesTest`); Python 220 run, 0 failed (CI); six APKs build; arm64 debug 67,253,125 bytes (C7: 67,243,358); each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no junk files (CI run 50417494112 on `ci/webrtc-c8` = f19fcc0 + the CI workflow, 2026-12-18, green on the first run; the branch is deleted). Run here: Python 210 passed, 8 skipped, 2 failed (`test_bootloader_fakes.py` `HidAgainstHidFlash` `test_1k_pages` and `test_2k_pages_are_completed_with_an_extra_sector`, which fail the same way on d360562 without C8; CI passes them); `app.js` parses (deno; `node` is not installed here) | Self-Review (the staged diff read against §9 C8 before the commit). `/code-review` with C11, as planned. G16 ran on the phone, and its Fixed 24 part does not pass: see "G16" below. **Guessed:** (1) the option list lives in `Prefs.CAMERA_FIXED_FPS_OPTIONS` and the 0-or-24 rule in `PrefValues.fixedFps(value, options)`, so a third rate is one list entry. (2) The dashboard's `cameraFrameRate` setting rejects a value outside that list with 400 `value`, as the other selects do. (3) The Auto cap of 30 became a private constant in `CameraRules`. (4) No Spanish name in `i18n.js`: the generator has no `es` table, as for the other camera strings. |
+| C8 (dropped 2026-12-18, `archive/feat/webrtc-camera-c8`) | f19fcc0 | 648 run, 0 failed, 4 skipped (640 + 8 new: 5 in `CameraRulesTest`, 1 in `PrefsTest`, 1 in `PrefsSettersTest`, 1 in `SettingsRulesTest`); Python 220 run, 0 failed (CI); six APKs build; arm64 debug 67,253,125 bytes (C7: 67,243,358); each APK holds `libjingle_peerconnection_so.so` for its own ABI only and no junk files (CI run 50417494112 on `ci/webrtc-c8` = f19fcc0 + the CI workflow, 2026-12-18, green on the first run; the branch is deleted). Run here: Python 210 passed, 8 skipped, 2 failed (`test_bootloader_fakes.py` `HidAgainstHidFlash` `test_1k_pages` and `test_2k_pages_are_completed_with_an_extra_sector`, which fail the same way on d360562 without C8; CI passes them); `app.js` parses (deno; `node` is not installed here) | Self-Review (the staged diff read against §9 C8 before the commit). `/code-review` with C11, as planned. G16 ran on the phone, and its Fixed 24 part does not pass: see "G16" below. **Guessed:** (1) the option list lives in `Prefs.CAMERA_FIXED_FPS_OPTIONS` and the 0-or-24 rule in `PrefValues.fixedFps(value, options)`, so a third rate is one list entry. (2) The dashboard's `cameraFrameRate` setting rejects a value outside that list with 400 `value`, as the other selects do. (3) The Auto cap of 30 became a private constant in `CameraRules`. (4) No Spanish name in `i18n.js`: the generator has no `es` table, as for the other camera strings. |
+| C7b | a425f65 | `test_camera_frame.py` passes (1 test, its own `-O1` ASan/UBSan build); the native test also passes built at `-O2` with ASan/UBSan. Gradle not run here (no SDK on this PC); the same `CMakeLists.txt` line built in CI in the probe APK (run 50427227755, green). C7b sits on d360562 after C8 was dropped | Self-Review (one build flag). **Guessed:** plain `-O2` for every build type, not only Debug: simpler, and the release flags were not checked |
 | C8b | | | |
 | C9 | | | |
 | C10 | | | |
@@ -1395,6 +1370,63 @@ What this shows, and what it does not:
   deliver 24. Still not measured: the grain, the app restart.
 - Camera access: once, the camera refused to open ("disabled by policy", `CAMERA_DISABLED`) after the screen had timed
   out; the app in the foreground opens it. `CameraService` does not retry after that error.
+
+### Frame rate tests (after G16)
+
+2026-12-18, about 20:10-21:00 local, Redmi Note 4, back camera, Medium (1280x720), WebRTC off, room light unchanged
+all session (Ken). Sensor rate from `android.sensor.frameDuration` in `adb shell dumpsys media.camera` taken during each
+count; delivered rate from a laptop client on `/stream` over 10 s (a socket reader that also times the gaps between
+frames); brightness is a `/snapshot`'s mean luma; settings set through the dashboard API. Scripts were kept in the
+session's scratchpad only.
+
+**octo4a for comparison** (2.1.0, still installed; KlipPocket's camera off). octo4a's FPS limit was 30, so it asks for
+a 30-30 range (CameraX 1.0.0, preview template). It delivered 174-188 frames in 10 s (17.4-18.8 fps) at exposure 51.4 ms,
+ISO 437, middle gap 53 ms. Its 1280x720 stream is a 1:1 centre crop of a 2592x1458 capture (about 2x zoom), and its
+snapshot is darker (mean luma 59). So octo4a did not run faster either; the smoother look Ken remembered was not
+measured.
+
+**Torch, G16 build** (rotation 90, the phone's real setting):
+
+| Setting | Torch | Exposure, ISO | Sensor | Delivered | Middle gap |
+|---|---|---|---|---|---|
+| Auto | off | 58.3 ms, 565 | 17.1 fps | 10.7 fps | 105 ms |
+| Fixed 24 | off | 56.2 ms, 587 | 17.8 | 11.1 | 86 ms |
+| Fixed 24 | on | 33.3 ms, 375 | 24.0 (41.67 ms) | 13.5 | 77 ms |
+| Auto | on | 33.3 ms, 362 | 30.0 | 14.3 | 70 ms |
+
+**Probe build** (`aquila` 128923c + C8 + a throwaway probe: request template, capture intent, exposure compensation and
+manual exposure read from a file in the app's data, and `-O2` for `camera_frame`; CI run 50427227755; installed with
+`adb install -r`; the branch is deleted). Torch off:
+
+| Variant | Exposure, ISO | Sensor | Delivered | `IO_POOL` | Luma |
+|---|---|---|---|---|---|
+| Auto, rotation 90 | 58.3 ms, 565 | 17.1 | 16.1 | 57% | 105 |
+| Auto, rotation 0 | 58.3 ms, 565 | 17.1 | 17.0 | 43% | 105 |
+| Fixed 24, `TEMPLATE_RECORD` | 57.9 ms, 587 | 17.3 | 16.4 | 60% | 106 |
+| Fixed 24, intent `VIDEO_RECORD` | 57.9 ms, 587 | 17.3 | 17.0 | 57% | 106 |
+| Auto, `TEMPLATE_RECORD` | 58.3 ms, 584 | 17.1 | 16.9 | 57% | 106 |
+| Auto, -1 EV | 41.7 ms, 403 | 24.0 | 19.7 | 63% | 71 |
+| Fixed 24, -1 EV | 41.8 ms, 400 | 23.9 | 20.4 | 70% | 71 |
+| Fixed 24, -2 EV | 33.3 ms, 246 | 24.0 | 20.3 | 63% | 45 |
+| Manual 33.3 ms, ISO 987, rotation 90 | as set | 30.0 | 27.7 | 73% | 104 |
+| Manual 33.3 ms, ISO 987, rotation 0 | as set | 30.0 | 27.1 | 57% | 104 |
+| Manual 41.6 ms, ISO 787, rotation 90 | as set | 24.0 | 20.6 | 67% | 104 |
+
+What this shows:
+
+- The camera reports hardware level 3 with `MANUAL_SENSOR`, ISO 100-1600, exposure compensation -12..12 in 1/6 EV.
+- Its auto-exposure keeps ISO near 400-590 and lengthens the exposure; a fixed range's lower end is ignored in this light,
+  with any template or intent. With enough light (torch) Auto reaches 30 fps and Fixed 24 holds 24. Exposure
+  compensation shortens the exposure only by darkening the picture.
+- Manual exposure gives 30 fps at the same brightness (ISO 987). By eye on a crop, slightly flatter with a little more
+  grain; not judged by Ken.
+- `-O2` took rotation 90 from 10.7 to 16.1 fps delivered at the same sensor rate. Above about 24 fps the app still drops
+  10-15% of frames.
+- The 1/120 s step reading of G16 does not hold: 51.4, 56.2 and 41.8 ms are not multiples of 8.33 ms.
+- Camera access: after a setting change with the screen dozing, `:camera` restarted and the camera was refused
+  ("disabled by policy") until the app was brought to the foreground; the app does not retry (as in G16).
+- The phone runs the probe build after this (its file removed, so it behaves as the G16 build plus `-O2`); settings put
+  back to Auto, rotation 90, Medium, torch off.
 
 ### C2 notes
 
