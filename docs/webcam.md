@@ -23,12 +23,61 @@ device's own built-in camera, or a USB UVC webcam plugged in via OTG/a hub.
 3. **Camera rotation** cycles 0°/90°/180°/270°, for a phone mounted
    sideways or upside-down.
 
-The feed is served at `http://<device-ip>:8889/` (stream) and
+The feed is served at `http://<device-ip>:8889/` (MJPEG stream),
+`http://<device-ip>:8889/webrtc` (WebRTC) and
 `http://<device-ip>:8889/snapshot` (single JPEG), independent of whichever
 port Fluidd/Mainsail themselves are running on. The webcam-style addresses
 `http://<device-ip>:8889/webcam/?action=stream` and
 `http://<device-ip>:8889/webcam/?action=snapshot` answer with the same stream
 and snapshot, for tools that expect them.
+
+### What each address serves
+
+- **MJPEG** (`/`) is a series of JPEG pictures. Every browser and tool plays
+  it, but it needs a lot of bandwidth, which grows with the resolution.
+- **WebRTC** (`/webrtc`) is H.264 video, sent over UDP on your local network.
+  It needs less bandwidth than MJPEG at the same size. Fluidd and Mainsail play
+  it with their camera-streamer WebRTC service type, and the
+  [Dashboard](dashboard.md) plays it by itself.
+- **Snapshot** (`/snapshot`) is one JPEG. Timelapse, Obico and the other
+  tools that want a single picture use it.
+
+Both streams are always on while **Enable camera server** is on; there is no
+switch for either.
+
+### When the camera runs
+
+The camera server itself keeps running while **Enable camera server** is on,
+but the **camera is open only while someone is watching**. With nobody
+watching, the phone's camera is closed. Watching means any of these:
+
+- a **stream viewer**: an MJPEG or WebRTC viewer, the app's preview tab, or the
+  Dashboard's Camera tab;
+- a **snapshot**: a timelapse photo, an Obico snapshot, or an address opened in
+  a browser;
+- the **flash** being on (see [Flash](#flash-phone-light)).
+
+The camera closes **10 seconds after the last stream viewer** leaves, and
+**60 seconds after the last snapshot**. A WebRTC viewer that goes away without
+saying so (a closed laptop, say) is counted as gone after about 15 seconds, so
+the camera closes about 25 seconds after it. Snapshots that come less than 60
+seconds apart, such as a timelapse or Obico, keep the camera open between them
+instead of opening it for every picture.
+
+Things to know:
+
+- **A browser tab left open keeps the camera on.** A Mainsail or Fluidd tab
+  that shows the camera counts as a viewer for as long as it stays open, so
+  close the tab if you want the camera to rest.
+- **A snapshot after a rest takes up to about 2 seconds.** The camera has to
+  open and let its exposure settle first, so the first picture is not dark.
+  Streams start at once and brighten.
+- **WebRTC loads on its first viewer.** The WebRTC library is loaded the first
+  time something asks for `/webrtc`, so if you never use WebRTC, it is never
+  loaded.
+- **Camera settings apply without restarting the camera.** Changing the camera
+  source, rotation, resolution or zoom takes effect in the running camera
+  server, and the picture changes with it.
 
 ### Live preview tab
 
@@ -49,7 +98,6 @@ The camera server follows the **Enable camera server** switch, not the printers:
 supports** are offered — a phone's ultra-wide, tele lens and a USB webcam
 each report different limits — and the list updates when you change the
 camera source. If a camera has no zoom, the row shows "Not supported".
-Changing zoom briefly restarts the camera server.
 
 <p align="center"><img src="images/camera-settings-zoom.png" alt="Camera settings with the new Camera zoom row" width="288"></p>
 
@@ -157,7 +205,7 @@ to add it **once**, in either front end, and it shows up in both.
 | Field | Value |
 |---|---|
 | Name | anything, e.g. "USB Cam" |
-| Service | `MJPEG-Streamer` |
+| Service | `MJPEG Stream` (in Mainsail: `MJPEG-Streamer`) |
 | Stream URL | `http://<device-ip>:8889/` (or `http://<device-ip>:8889/webcam/?action=stream`) |
 | Snapshot URL | `http://<device-ip>:8889/snapshot` (or `http://<device-ip>:8889/webcam/?action=snapshot`) |
 
@@ -178,8 +226,40 @@ being added once in Fluidd:
 OctoEverywhere picks up this same webcam automatically too, once it's
 configured here — see [`octoeverywhere.md`](octoeverywhere.md).
 
+### Adding the WebRTC camera
+
+KlipPocket does not add any camera to Moonraker's configuration for you, so
+the WebRTC camera is added by hand, like the MJPEG one. In Fluidd
+(**Cameras → + Add Camera**) or Mainsail (**Machine → Webcams**), with the
+service type both label camera-streamer's WebRTC:
+
+| Field | Value |
+|---|---|
+| Name | anything, e.g. "USB Cam WebRTC" |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<device-ip>:8889/webrtc` |
+| Snapshot URL | `http://<device-ip>:8889/snapshot` |
+
+- **Give the snapshot URL as the full address**, with the phone's IP, not a
+  path alone. Timelapse and Obico take the snapshot from the camera's entry,
+  so a missing or partial snapshot URL stops them.
+- Keep the MJPEG camera as a second camera, or open the existing one and
+  change its service type and URLs.
+- Both URLs carry the phone's address. Give the phone a **fixed address** (a
+  DHCP reservation in your router) so they do not stop working when the router
+  hands out a new one. If the address changes anyway, edit the camera's URLs.
+
 ## Troubleshooting
 
+- **The WebRTC camera tile stays black (Fluidd/Mainsail), or the Dashboard
+  shows "MJPEG" under the picture instead of "WebRTC":** WebRTC sends video
+  over UDP between the phone and the browser, so check that both are on the
+  same local network, that the router or a firewall does not block UDP between
+  them, and that no VPN is running on the browser's device. The Dashboard
+  switches to MJPEG by itself after 10 seconds without a picture.
+- **The camera stopped working after the phone's address changed:** edit the
+  camera's stream and snapshot URLs in Fluidd/Mainsail, or give the phone a
+  fixed address in your router.
 - **Fluidd/Mainsail rejects the webcam / shows an error, but the stream
   URL works fine in a plain browser tab or `curl`:** this was a real bug
   (fixed) where `/snapshot` sent the wrong `Content-Type`. Make sure

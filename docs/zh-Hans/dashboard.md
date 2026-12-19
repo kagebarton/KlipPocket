@@ -83,7 +83,7 @@
 ![摄像头标签页：点击画面即可对焦。](../images/dashboard/zh-Hans/camera.jpg)
 *摄像头标签页：点击画面即可对焦。*
 
-**摄像头** 标签页显示手机摄像头的实时画面，与 Fluidd 和 Mainsail 使用的是同一视频流（含你选择的旋转、分辨率和缩放）。**点击画面即可对焦**到该点，与应用中相同：对焦会一直保留，直到你按 **重置对焦**。摄像头开启且有打印机在运行时才会出现画面（摄像头随打印机启动）；如果已关闭，标签页会提供开启按钮。离开该标签页会关闭连接，因此手机不会为无人观看而编码画面。
+**摄像头** 标签页显示手机摄像头的实时画面，与 Fluidd 和 Mainsail 使用的是同一视频流（含你选择的旋转、分辨率和缩放）。**点击画面即可对焦**到该点，与应用中相同：对焦会一直保留，直到你按 **重置对焦**。摄像头开启且有打印机在运行时才会出现画面（摄像头随打印机启动）；如果已关闭，标签页会提供开启按钮。画面通过 **WebRTC** 传送；浏览器无法播放 WebRTC，或 WebRTC 10 秒内没有出画面时，改用 MJPEG；画面下方的小标签会显示正在播放哪一种。离开该标签页会关闭连接，如果没有其他观看者，摄像头随后也会关闭（见[摄像头何时运行](webcam.md#摄像头何时运行)），因此手机不会为无人观看而编码画面。
 
 ## 日志
 
@@ -121,4 +121,4 @@
 
 ## 开发者
 
-`/api` 下的所有路由都需要 PIN 登录的会话 cookie，修改数据时还需要请求头 `X-KlipPocket: 1`。Dashboard 路由：`GET /api/dashboard`（设备、存储、打印机、MCU、USB；变化较慢）、`GET /api/metrics`（实时数值；一秒内多次请求会共用同一结果）、`GET /api/logs`（日志源）、`GET /api/logs/read?id=…` 和 `POST /api/logs/clear`；`GET`/`POST /api/settings`（设置为 `{"key": …, "value": …}`）、`POST /api/control`（`{"id": …, "action": "start"|"stop"}`，省略 `id` 表示所有打印机）、`GET /api/printers/new` 和 `POST /api/printers`（`{"name", "config", "autostart"}`）、`GET /api/camera`、`GET /api/camera/stream`（multipart MJPEG）、`POST /api/camera/focus`（`{"x": 0..1, "y": 0..1}`）和 `POST /api/camera/focus/reset`。固件路由见[固件网页指南](firmware-web.md#开发者)。代码位于 `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/`（`DashboardCollector` 读取数值，`DashboardRules` 是在 JVM 上测试的部分），页面位于 `app/src/main/assets/firmware_web/`；其文本由 `scripts/gen_firmware_web_i18n.py` 根据应用字符串生成。
+`/api` 下的所有路由都需要 PIN 登录的会话 cookie，修改数据时还需要请求头 `X-KlipPocket: 1`。Dashboard 路由：`GET /api/dashboard`（设备、存储、打印机、MCU、USB；变化较慢）、`GET /api/metrics`（实时数值；一秒内多次请求会共用同一结果）、`GET /api/logs`（日志源）、`GET /api/logs/read?id=…` 和 `POST /api/logs/clear`；`GET`/`POST /api/settings`（设置为 `{"key": …, "value": …}`）、`POST /api/control`（`{"id": …, "action": "start"|"stop"}`，省略 `id` 表示所有打印机）、`GET /api/printers/new` 和 `POST /api/printers`（`{"name", "config", "autostart"}`）、`GET /api/camera`、`GET /api/camera/stream`（multipart MJPEG）、`POST /api/camera/webrtc`（页面的 WebRTC offer，转交给摄像头服务器）、`POST /api/camera/focus`（`{"x": 0..1, "y": 0..1}`）和 `POST /api/camera/focus/reset`。固件路由见[固件网页指南](firmware-web.md#开发者)。代码位于 `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/`（`DashboardCollector` 读取数值，`DashboardRules` 是在 JVM 上测试的部分），页面位于 `app/src/main/assets/firmware_web/`；其文本由 `scripts/gen_firmware_web_i18n.py` 根据应用字符串生成。

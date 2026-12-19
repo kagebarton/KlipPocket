@@ -15,8 +15,9 @@ Mainsail.
   uma webcam USB. Veja [webcam.md](webcam.md). As fotos do timelapse vêm do
   endereço de snapshot do servidor de câmera, `http://127.0.0.1:8889/snapshot`,
   então não há mais nada para configurar. (Se você cadastrou uma webcam no
-  Fluidd/Mainsail, o *Snapshot URL* dela também precisa funcionar;
-  `http://<IP-do-celular>:8889/snapshot` funciona.)
+  Fluidd/Mainsail, MJPEG ou WebRTC, o *Snapshot URL* dela também precisa
+  funcionar, então informe o endereço completo
+  `http://<IP-do-celular>:8889/snapshot`, não só o caminho.)
 - A impressora já rodando no Fluidd/Mainsail — veja
   [getting-started.md](getting-started.md).
 
