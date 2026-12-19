@@ -1,6 +1,7 @@
 package ru.ytkab0bp.beamklipper.utils
 
 import android.hardware.camera2.CaptureResult
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -522,6 +523,35 @@ class FrameBufferPoolTest {
         arrays.forEach { pool.give(it) }
         val taken = List(3) { pool.take(10) }
         assertEquals(2, taken.count { t -> arrays.any { it === t } })
+    }
+
+    @Test
+    fun `a given jpeg output comes back empty`() {
+        val pool = JpegOutputPool()
+        val a = pool.take()
+        a.write(ByteArray(10))
+        pool.give(a)
+        val b = pool.take()
+        assertTrue(b === a)
+        assertEquals(0, b.size())
+    }
+
+    @Test
+    fun `a jpeg output keeps at most the limit`() {
+        val pool = JpegOutputPool(max = 2)
+        val outs = List(3) { pool.take() }
+        outs.forEach { pool.give(it) }
+        val taken = List(3) { pool.take() }
+        assertEquals(2, taken.count { t -> outs.any { it === t } })
+    }
+
+    @Test
+    fun `a jpeg output lends the bytes written to it`() {
+        val out = JpegOutput(4)
+        val data = ByteArray(10) { it.toByte() }
+        out.write(data)
+        assertEquals(10, out.size())
+        assertArrayEquals(data, out.bytes.copyOf(out.size()))
     }
 
     private val settings = CameraSettings("0", 90, 1280, 720, 1f)
