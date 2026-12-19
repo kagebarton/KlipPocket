@@ -145,8 +145,10 @@ class CameraService : Service() {
             throw t
         }
     }
-    // NV21 arrays for the encoders: libwebrtc hands its own back from its threads.
-    private val framePool = FrameBufferPool()
+    // Frame buffers for the encoders: NV21 arrays for JPEG, I420 direct buffers for WebRTC,
+    // which hands its own back from its threads.
+    private val framePool = FrameBufferPool<ByteArray>(allocate = { ByteArray(it) }, sizeOf = { it.size })
+    private val i420Pool = FrameBufferPool<ByteBuffer>(allocate = { ByteBuffer.allocateDirect(it) }, sizeOf = { it.capacity() })
     private val jpegPool = JpegOutputPool()
     // Reset on each camera open, so a camera the converter refuses is logged once, not per frame.
     private val frameRefusedLogged = AtomicBoolean(false)
@@ -722,10 +724,30 @@ class CameraService : Service() {
         return buffer
     }
 
+    // The frame as tight I420, not turned (WebRTC carries the rotation as frame metadata),
+    // in a pooled direct buffer; whoever ends up done with it gives it back to i420Pool.
+    // Null, and the frame should be dropped, when the converter refuses it.
+    private fun i420Of(img: Image): ByteBuffer? {
+        val buffer = i420Pool.take(img.width * img.height * 3 / 2)
+        val planes = img.planes
+        if (!CameraFrameNative.toI420(
+                planes[0].buffer, planes[1].buffer, planes[2].buffer,
+                planes[0].rowStride, planes[1].rowStride, planes[1].pixelStride,
+                img.width, img.height, buffer)) {
+            i420Pool.give(buffer)
+            if (frameRefusedLogged.compareAndSet(false, true)) {
+                Log.w(TAG, "Frame refused by the converter: ${img.width}x${img.height}, " +
+                    "strides ${planes[0].rowStride}/${planes[1].rowStride}/${planes[1].pixelStride}")
+            }
+            return null
+        }
+        return buffer
+    }
+
     // A JPEG of the frame in a pooled output, turned by the rotation setting, or null when
-    // the converter refuses the frame. Give the output back to jpegPool when done with it. The converter turns the frame as it copies it out of the camera,
-    // so a rotation costs no extra pass. WebRTC carries the rotation as frame metadata
-    // instead.
+    // the converter refuses the frame. Give the output back to jpegPool when done with it.
+    // The converter turns the frame as it copies it out of the camera, so a rotation costs
+    // no extra pass. WebRTC carries the rotation as frame metadata instead.
     private fun jpegOf(img: Image): JpegOutput? {
         val rotation = settings.rotation
         val buffer = nv21Of(img, rotation) ?: return null
@@ -810,11 +832,16 @@ class CameraService : Service() {
                         IO_POOL.submit {
                           try {
                         // WebRTC first: the picture should not wait for a JPEG.
-                        // libwebrtc gives its array back when it is done with it.
+                        // libwebrtc gives its buffer back when it is done with it.
                         if (toWebRtc) {
-                            val nv21 = nv21Of(img, 0)
-                            if (nv21 != null) {
-                                webRtc.peek()?.pushFrame(nv21, img.width, img.height, settings.rotation) { framePool.give(nv21) }
+                            val frame = i420Of(img)
+                            if (frame != null) {
+                                val manager = webRtc.peek()
+                                if (manager == null) {
+                                    i420Pool.give(frame)
+                                } else {
+                                    manager.pushFrame(frame, img.width, img.height, settings.rotation) { i420Pool.give(frame) }
+                                }
                             }
                         }
                         if (toJpeg) {
