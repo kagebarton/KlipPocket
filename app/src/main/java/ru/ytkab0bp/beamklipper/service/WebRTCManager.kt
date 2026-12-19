@@ -6,6 +6,8 @@ import android.util.Log
 import ru.ytkab0bp.beamklipper.utils.WebRtcSignal
 import org.webrtc.*
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
@@ -94,28 +96,44 @@ class WebRTCManager(private val context: Context) {
         closePeer((idle ?: peers.entries.first()).key, "too many peers")
     }
 
+    // Loads libwebrtc and makes the factory, on peerEvents, and waits for it: a library
+    // that fails to load (UnsatisfiedLinkError) throws here, to the caller, instead of
+    // leaving a manager without a factory.
     fun init() {
-        post {
-            // WebRTC registers its network monitor's receiver on this context. A service context
-            // drops it when the service is destroyed, and release's unregister then aborts.
-            PeerConnectionFactory.initialize(
-                PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
-                    .createInitializationOptions()
-            )
-
-            // Frames arrive as NV21 arrays, not GL textures, so neither factory needs an EGL
-            // context. Nothing is decoded, but codec negotiation still lists the decoders.
-            val noEglContext: EglBase.Context? = null
-            factory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(
-                    noEglContext,  /* enableIntelVp8Encoder */ true,  /* enableH264HighProfile */ true))
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(noEglContext))
-                .createPeerConnectionFactory()
-
-            val source = factory?.createVideoSource(false)
-            localVideoTrack = factory?.createVideoTrack("100", source)
-            synchronized(frameLock) { videoSource = source }
+        val done = try {
+            peerEvents.submit(Callable { initOnPeerEvents() })
+        } catch (e: RejectedExecutionException) {
+            throw IllegalStateException("WebRTC manager already released", e)
         }
+        try {
+            done.get()
+        } catch (e: ExecutionException) {
+            // This manager is not used again: let its thread end.
+            peerEvents.shutdown()
+            throw e.cause ?: e
+        }
+    }
+
+    private fun initOnPeerEvents() {
+        // WebRTC registers its network monitor's receiver on this context. A service context
+        // drops it when the service is destroyed, and release's unregister then aborts.
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                .createInitializationOptions()
+        )
+
+        // Frames arrive as NV21 arrays, not GL textures, so neither factory needs an EGL
+        // context. Nothing is decoded, but codec negotiation still lists the decoders.
+        val noEglContext: EglBase.Context? = null
+        factory = PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(
+                noEglContext,  /* enableIntelVp8Encoder */ true,  /* enableH264HighProfile */ true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(noEglContext))
+            .createPeerConnectionFactory()
+
+        val source = factory?.createVideoSource(false)
+        localVideoTrack = factory?.createVideoTrack("100", source)
+        synchronized(frameLock) { videoSource = source }
     }
 
     // Closes every peer and frees libwebrtc's objects. The manager can't be used afterwards.
