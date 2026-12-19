@@ -444,16 +444,29 @@ class CameraService : Service() {
     @SuppressLint("UnspecifiedRegisterReceiverFlag", "WakelockTimeout")
     override fun onCreate() {
         super.onCreate()
+        // Registered before the settings are read, so a settings broadcast the app sends
+        // while this process starts is not lost. It is handled on the main thread, so
+        // only after onCreate returns.
+        val filter = IntentFilter(ACTION_TOGGLE_FLASHLIGHT).apply {
+            addAction(ACTION_TOGGLE_FOCUS); addAction(ACTION_TAP_FOCUS); addAction(ACTION_RESET_FOCUS); addAction(ACTION_CAMERA_SETTINGS)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, KlipperApp.PERMISSION, ViewUtils.getUiHandler(), Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter, KlipperApp.PERMISSION, ViewUtils.getUiHandler())
+        }
         settings = Prefs.cameraSettings
         acquireLocks()
 
+        cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         cameraThread = HandlerThread("camera").also { it.start() }
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post { Process.setThreadPriority(-10) }
 
+        // Started once cameraManager is set: a client's request opens the camera from the
+        // camera thread.
         serverThread = ServerThread({ webRtc.get() }, { settings }, { onDemandChanged(it) }).also { it.start() }
 
-        cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         availabilityCallback = object : CameraManager.AvailabilityCallback() {
             override fun onCameraAvailable(cameraId: String) {
                 // Only auto-switch in "auto" mode (no camera pinned by the user):
@@ -476,15 +489,6 @@ class CameraService : Service() {
         }
         // The camera opens with the first viewer; a torch left on counts as one.
         onDemandChanged()
-
-        val filter = IntentFilter(ACTION_TOGGLE_FLASHLIGHT).apply {
-            addAction(ACTION_TOGGLE_FOCUS); addAction(ACTION_TAP_FOCUS); addAction(ACTION_RESET_FOCUS); addAction(ACTION_CAMERA_SETTINGS)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, KlipperApp.PERMISSION, ViewUtils.getUiHandler(), Context.RECEIVER_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter, KlipperApp.PERMISSION, ViewUtils.getUiHandler())
-        }
     }
 
     private fun deliverFrame(data: ByteArray, size: Int, onRelease: () -> Unit) {
