@@ -402,6 +402,50 @@ static void test_i420_range_scaling(void) {
     free(src);
 }
 
+// The I420 loops that scale a whole row are written with NEON on arm64, 16 output pixels a pass,
+// with scalar code for the tail. These widths give luma passes with and without a tail (16, 32, 34,
+// 48, 1282) and chroma rows of 8, 16, 17, 24 and 641 pixels (a pass needs 16). Y runs through
+// every value at every position over the 256 shifts, and so do V and U (going the other way, so the
+// two differ). Every layout: padded and tight Y rows, interleaved chroma in both orders, planar.
+// On x86 this runs the scalar code only; on arm64 it is the one that runs the NEON body.
+static void test_i420_vector_widths(void) {
+    static const int widths[] = {16, 32, 34, 48, 1282};
+    static const int heights[] = {2, 4};
+    for (size_t wi = 0; wi < sizeof widths / sizeof widths[0]; wi++) {
+        for (size_t hi = 0; hi < sizeof heights / sizeof heights[0]; hi++) {
+            int w = widths[wi], h = heights[hi];
+            int n = w * h, cn = n / 4;
+            uint8_t *src = malloc((size_t)CAMERA_FRAME_NV21_SIZE(w, h));
+            for (int shift = 0; shift < 256; shift++) {
+                for (int i = 0; i < n; i++) src[i] = (uint8_t)(i * 7 + shift);
+                for (int i = 0; i < cn; i++) {
+                    src[n + i * 2] = (uint8_t)(shift + i * 3);
+                    src[n + i * 2 + 1] = (uint8_t)(255 - shift - i * 5);
+                }
+                uint8_t *want = reference_i420(src, w, h);
+                for (int l = 0; l < LAYOUTS; l++) {
+                    struct frame f = make_frame(src, w, h, l);
+                    uint8_t *got = convert_i420(&f, w, h);
+                    char what[96];
+                    snprintf(what, sizeof what, "I420 %dx%d shift %d, %s", w, h, shift, layout_name[l]);
+                    if (memcmp(got, want, (size_t)CAMERA_FRAME_NV21_SIZE(w, h)) != 0) {
+                        // Say where, not the whole frame
+                        int at = 0;
+                        while (got[at] == want[at]) at++;
+                        failures++;
+                        printf("FAIL %s: first difference at byte %d (plane %s), want %d got %d\n", what, at,
+                               at < n ? "Y" : at < n + cn ? "U" : "V", want[at], got[at]);
+                    }
+                    free(got);
+                    free_frame(&f);
+                }
+                free(want);
+            }
+            free(src);
+        }
+    }
+}
+
 static void test_nv21_is_not_scaled(void) {
     // The MJPEG feed is full range like JFIF: a frame with 0 and 255 keeps them.
     static const uint8_t src[12] = {0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 0};
@@ -438,6 +482,7 @@ int main(void) {
     test_v_and_u_stay_paired();
     test_i420_matches_the_scaled_frame();
     test_i420_range_scaling();
+    test_i420_vector_widths();
     test_nv21_is_not_scaled();
     test_check_refuses_bad_frames();
     if (failures) {
