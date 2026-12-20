@@ -2,7 +2,9 @@
 package ru.ytkab0bp.beamklipper.service
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.util.Log
+import ru.ytkab0bp.beamklipper.utils.LingeringHold
 import ru.ytkab0bp.beamklipper.utils.WebRtcSignal
 import org.webrtc.*
 import java.nio.ByteBuffer
@@ -47,6 +49,9 @@ class WebRTCManager(private val context: Context) {
         // phone's hardware encoder also sends only about half its target, and the estimate never rises
         // above 1.5x what was sent, so a session could stay at 0.2-0.35 Mbit/s for good.
         private const val START_BITRATE_BPS = 2_500_000
+        // How long the Wi-Fi lock stays after the last peer closes, so a viewer that reloads finds
+        // power save still off
+        private const val WIFI_LOCK_GRACE_SECONDS = 30L
     }
 
     private class Peer(val pc: PeerConnection) {
@@ -66,6 +71,16 @@ class WebRTCManager(private val context: Context) {
     @Volatile private var streaming = false
     // Whether a peer is connected, so frames are wanted
     val isStreaming: Boolean get() = streaming
+    // Keeps Wi-Fi power save off while a viewer is connected (and a little after). Power save
+    // delays the viewer's first feedback, which fails the start-up probe, so it must already be
+    // off when video starts. The camera service's WIFI_MODE_FULL_LOW_LATENCY locks do nothing
+    // with the screen off. Used only on peerEvents, like peers.
+    private var wifiLock: WifiManager.WifiLock? = null
+    private val wifiHold = LingeringHold(WIFI_LOCK_GRACE_SECONDS, ::acquireWifiLock, ::releaseWifiLock) { delay, block ->
+        val future = schedule(delay, block)
+        if (future == null) null else ({ future.cancel(false); Unit })
+    }
+
     // Called on peerEvents when isStreaming flips, and when release ends it. It must not
     // block: the camera service uses it to open or close the camera.
     @Volatile var onStreamingChanged: (() -> Unit)? = null
@@ -93,6 +108,36 @@ class WebRTCManager(private val context: Context) {
         onStreamingChanged?.invoke()
     }
 
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        try {
+            val lock = wifiLock ?: (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "BeamKlipper::WebRtcHiPerfLock")
+                .apply { setReferenceCounted(false) }
+            wifiLock = lock
+            lock.acquire()
+            Log.i(TAG, "Acquired the Wi-Fi high-performance lock")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to acquire the Wi-Fi high-performance lock", t)
+        }
+    }
+
+    private fun releaseWifiLock() {
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+                Log.i(TAG, "Released the Wi-Fi high-performance lock")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to release the Wi-Fi high-performance lock", t)
+        }
+    }
+
+    // Lets the Wi-Fi lock go once no peer is left
+    private fun releaseWifiLockIfIdle() {
+        if (peers.isEmpty()) wifiHold.idle()
+    }
+
     private fun closePeer(id: String, reason: String) {
         val peer = peers.remove(id) ?: return
         Log.i(TAG, "Closing WebRTC peer $id: $reason")
@@ -100,6 +145,7 @@ class WebRTCManager(private val context: Context) {
         // Closes it too
         peer.pc.dispose()
         updateStreaming()
+        releaseWifiLockIfIdle()
     }
 
     // Makes room for a new peer by closing the oldest one that isn't streaming, else the oldest
@@ -157,6 +203,7 @@ class WebRTCManager(private val context: Context) {
                 peer.pc.dispose()
             }
             peers.clear()
+            wifiHold.close()
             val wasStreaming = streaming
             streaming = false
             if (wasStreaming) onStreamingChanged?.invoke()
@@ -313,6 +360,8 @@ class WebRTCManager(private val context: Context) {
     ): Pair<String, String> {
         val id = UUID.randomUUID().toString()
         val sdp = awaitPeerEvents<String?>(null) { finish ->
+            // Before the peer connection exists: video starts 150-400 ms after ICE connects
+            wifiHold.want()
             val fail: (String?) -> Unit = { error ->
                 Log.w(TAG, "WebRTC setup failed: $error")
                 finish(null)
@@ -335,7 +384,11 @@ class WebRTCManager(private val context: Context) {
             }
         }
         if (sdp.isNullOrEmpty()) {
-            post { closePeer(id, "setup failed") }
+            post {
+                closePeer(id, "setup failed")
+                // The peer may never have been added, so closePeer found nothing to close
+                releaseWifiLockIfIdle()
+            }
             return Pair("", "")
         }
         return Pair(id, sdp)
