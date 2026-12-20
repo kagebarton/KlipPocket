@@ -300,7 +300,7 @@ static void test_v_and_u_stay_paired(void) {
     free(src);
 }
 
-// The range scaling from its definition (camera_frame.c's tables are checked against it).
+// The range scaling from its definition (camera_frame.c's arithmetic is checked against it).
 static uint8_t limited_y(int y) { return (uint8_t)(16 + (438 * y + 255) / 510); }
 static uint8_t limited_c(int c) {
     int d = c - 128;
@@ -363,9 +363,11 @@ static void test_i420_matches_the_scaled_frame(void) {
     }
 }
 
-static void test_i420_range_tables(void) {
+static void test_i420_range_scaling(void) {
     // 32x32: Y runs 0..255 four times, and the 256 chroma pixels hold every value as V, with U
-    // the other way round, so each table entry is read once.
+    // the other way round, so each of the 256 inputs of the Y and the chroma scaling is read.
+    // Every layout: tight and NV12 take the paired chroma loop (V first, U first), padded NV21
+    // too, planar the general one.
     int w = 32, h = 32;
     uint8_t *src = malloc((size_t)CAMERA_FRAME_NV21_SIZE(w, h));
     for (int i = 0; i < w * h; i++) src[i] = (uint8_t)i;
@@ -373,25 +375,30 @@ static void test_i420_range_tables(void) {
         src[w * h + i * 2] = (uint8_t)i;
         src[w * h + i * 2 + 1] = (uint8_t)(255 - i);
     }
-    struct frame f = make_frame(src, w, h, TIGHT_NV21);
-    uint8_t *got = convert_i420(&f, w, h);
     int n = w * h, cn = n / 4;
-    EXPECT(got[0] == 16 && got[255] == 235, "Y 0 and 255 give %d and %d", got[0], got[255]);
-    EXPECT(got[n] == limited_c(255) && got[n + 255] == 16 && got[n + 127] == 128,
-           "U table ends: %d %d", got[n], got[n + 255]);
-    EXPECT(got[n + cn] == 16 && got[n + cn + 255] == 240 && got[n + cn + 128] == 128,
-           "V table ends: %d %d %d", got[n + cn], got[n + cn + 255], got[n + cn + 128]);
-    for (int i = 0; i < 256; i++) {
-        EXPECT(got[i] == limited_y(i), "Y %d gives %d, not %d", i, got[i], limited_y(i));
-        EXPECT(got[n + cn + i] == limited_c(i), "V %d gives %d, not %d", i, got[n + cn + i], limited_c(i));
-        EXPECT(got[n + i] == limited_c(255 - i), "U %d gives %d, not %d", 255 - i, got[n + i], limited_c(255 - i));
-        if (i > 0) {
-            EXPECT(got[i] >= got[i - 1], "Y table decreases at %d", i);
-            EXPECT(got[n + cn + i] >= got[n + cn + i - 1], "chroma table decreases at %d", i);
+    for (int l = 0; l < LAYOUTS; l++) {
+        struct frame f = make_frame(src, w, h, l);
+        uint8_t *got = convert_i420(&f, w, h);
+        const char *name = layout_name[l];
+        EXPECT(got[0] == 16 && got[255] == 235, "%s: Y 0 and 255 give %d and %d", name, got[0], got[255]);
+        EXPECT(got[n] == limited_c(255) && got[n + 255] == 16 && got[n + 127] == 128,
+               "%s: U ends: %d %d", name, got[n], got[n + 255]);
+        EXPECT(got[n + cn] == 16 && got[n + cn + 255] == 240 && got[n + cn + 128] == 128,
+               "%s: V ends: %d %d %d", name, got[n + cn], got[n + cn + 255], got[n + cn + 128]);
+        for (int i = 0; i < 256; i++) {
+            EXPECT(got[i] == limited_y(i), "%s: Y %d gives %d, not %d", name, i, got[i], limited_y(i));
+            EXPECT(got[n + cn + i] == limited_c(i), "%s: V %d gives %d, not %d", name, i, got[n + cn + i],
+                   limited_c(i));
+            EXPECT(got[n + i] == limited_c(255 - i), "%s: U %d gives %d, not %d", name, 255 - i, got[n + i],
+                   limited_c(255 - i));
+            if (i > 0) {
+                EXPECT(got[i] >= got[i - 1], "%s: Y scaling decreases at %d", name, i);
+                EXPECT(got[n + cn + i] >= got[n + cn + i - 1], "%s: chroma scaling decreases at %d", name, i);
+            }
         }
+        free(got);
+        free_frame(&f);
     }
-    free(got);
-    free_frame(&f);
     free(src);
 }
 
@@ -430,7 +437,7 @@ int main(void) {
     test_round_trips();
     test_v_and_u_stay_paired();
     test_i420_matches_the_scaled_frame();
-    test_i420_range_tables();
+    test_i420_range_scaling();
     test_nv21_is_not_scaled();
     test_check_refuses_bad_frames();
     if (failures) {
