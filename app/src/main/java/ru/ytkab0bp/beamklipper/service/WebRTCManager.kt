@@ -376,6 +376,11 @@ class WebRTCManager(private val context: Context) {
             }, MediaConstraints())
         }
 
+    // What a browser's SDP becomes before libwebrtc sees it: H.264 first, and no RTX for Firefox,
+    // which ignores our RTX packets (see WebRtcSignal.withoutRtx)
+    private fun forPeer(sdp: String): String =
+        WebRtcSignal.preferH264(sdp).let { if (WebRtcSignal.isFirefox(it)) WebRtcSignal.withoutRtx(it) else it }
+
     // Answers a client's offer (client is the offerer, as OctoPrint's webrtc:// webcam does).
     // Returns a pair of (id, answerSdp). Waits for ICE gathering to complete.
     suspend fun answerOffer(offerSdp: String): Pair<String, String> =
@@ -393,7 +398,7 @@ class WebRTCManager(private val context: Context) {
                         }, answer)
                     }
                 }, MediaConstraints())
-            }, SessionDescription(SessionDescription.Type.OFFER, WebRtcSignal.preferH264(offerSdp)))
+            }, SessionDescription(SessionDescription.Type.OFFER, forPeer(offerSdp)))
         }
 
     // Sets the client's answer SDP as remote description for the given peer connection id. The
@@ -405,7 +410,7 @@ class WebRTCManager(private val context: Context) {
             finish(false)
         } else {
             pc.setRemoteDescription(SdpCallback(id, { finish(false) }) { finish(true) },
-                SessionDescription(SessionDescription.Type.ANSWER, WebRtcSignal.preferH264(answerSdp)))
+                SessionDescription(SessionDescription.Type.ANSWER, forPeer(answerSdp)))
         }
     }
 
