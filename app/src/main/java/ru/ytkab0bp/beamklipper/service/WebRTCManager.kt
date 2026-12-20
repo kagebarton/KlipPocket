@@ -40,11 +40,13 @@ class WebRTCManager(private val context: Context) {
         // CPU in libwebrtc's send path for every viewer. MAINTAIN_RESOLUTION (keepResolution),
         // not this ceiling, keeps the picture size.
         private const val MAX_BITRATE_BPS = 3_000_000
-        // Where each peer's bandwidth estimate starts, in place of libwebrtc's 300 kbit/s. Below about
-        // 0.5 Mbit/s the phone's hardware encoder sends only about half its target, and the estimate
-        // never rises above 1.5x what was sent: a session whose start-up probe fails then stays at
-        // 0.2-0.35 Mbit/s for good. From here a failed probe only means a slower climb.
-        private const val START_BITRATE_BPS = 1_000_000
+        // Where each peer's bandwidth estimate starts, in place of libwebrtc's 300 kbit/s. The start-up
+        // probe fails whenever the viewer's first feedback is late (Wi-Fi power save at either end:
+        // about a third of starts with the camera already open), and the estimate then climbs only
+        // about 8 % a second. Near the ceiling a failed probe costs little. Below about 0.5 Mbit/s the
+        // phone's hardware encoder also sends only about half its target, and the estimate never rises
+        // above 1.5x what was sent, so a session could stay at 0.2-0.35 Mbit/s for good.
+        private const val START_BITRATE_BPS = 2_500_000
     }
 
     private class Peer(val pc: PeerConnection) {
