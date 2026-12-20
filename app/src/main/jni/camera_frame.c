@@ -55,48 +55,30 @@ int camera_frame_check(int64_t y_size, int64_t u_size, int64_t v_size, int y_row
 // range (Y 16-235, U and V 16-240), so I420 output is scaled on the way. Y' = 16 + round(Y * 219
 // / 255) and C' = 128 + round((C - 128) * 224 / 255), so 0-255 becomes 16-235 and 16-240 and 128
 // stays 128. NV21 output (the MJPEG feed) is full range like JFIF and is not scaled.
-static const uint8_t LUMA_TO_LIMITED[256] = {
-    16, 17, 18, 19, 19, 20, 21, 22, 23, 24, 25, 25, 26, 27, 28, 29,
-    30, 31, 31, 32, 33, 34, 35, 36, 37, 37, 38, 39, 40, 41, 42, 43,
-    43, 44, 45, 46, 47, 48, 49, 49, 50, 51, 52, 53, 54, 55, 56, 56,
-    57, 58, 59, 60, 61, 62, 62, 63, 64, 65, 66, 67, 68, 68, 69, 70,
-    71, 72, 73, 74, 74, 75, 76, 77, 78, 79, 80, 80, 81, 82, 83, 84,
-    85, 86, 86, 87, 88, 89, 90, 91, 92, 92, 93, 94, 95, 96, 97, 98,
-    98, 99, 100, 101, 102, 103, 104, 104, 105, 106, 107, 108, 109, 110, 110, 111,
-    112, 113, 114, 115, 116, 116, 117, 118, 119, 120, 121, 122, 122, 123, 124, 125,
-    126, 127, 128, 129, 129, 130, 131, 132, 133, 134, 135, 135, 136, 137, 138, 139,
-    140, 141, 141, 142, 143, 144, 145, 146, 147, 147, 148, 149, 150, 151, 152, 153,
-    153, 154, 155, 156, 157, 158, 159, 159, 160, 161, 162, 163, 164, 165, 165, 166,
-    167, 168, 169, 170, 171, 171, 172, 173, 174, 175, 176, 177, 177, 178, 179, 180,
-    181, 182, 183, 183, 184, 185, 186, 187, 188, 189, 189, 190, 191, 192, 193, 194,
-    195, 195, 196, 197, 198, 199, 200, 201, 202, 202, 203, 204, 205, 206, 207, 208,
-    208, 209, 210, 211, 212, 213, 214, 214, 215, 216, 217, 218, 219, 220, 220, 221,
-    222, 223, 224, 225, 226, 226, 227, 228, 229, 230, 231, 232, 232, 233, 234, 235,
-};
+//
+// This is arithmetic, not a lookup table: a table makes every byte a scalar load, and the loops
+// below then can't be vectorized or turned into memcpy. round_div255(n) is n / 255 rounded to
+// nearest, exact for every n the two formulas reach, and everything fits in 16 bits:
+//   Y' = 16 + round_div255(219 * Y)        (219 * 255 = 55845)
+//   C' = round_div255(224 * C + 3968)      (128 + (C - 128) * 224 / 255, 224 * 255 + 3968 = 61088)
+// camera_frame_test checks all 256 inputs of both against the definition.
+static inline uint16_t round_div255(uint16_t n) {
+    uint16_t t = (uint16_t)(n + 128);
+    return (uint16_t)((t + (t >> 8)) >> 8);
+}
 
-static const uint8_t CHROMA_TO_LIMITED[256] = {
-    16, 16, 17, 18, 19, 20, 21, 22, 23, 23, 24, 25, 26, 27, 28, 29,
-    30, 30, 31, 32, 33, 34, 35, 36, 37, 38, 38, 39, 40, 41, 42, 43,
-    44, 45, 45, 46, 47, 48, 49, 50, 51, 52, 52, 53, 54, 55, 56, 57,
-    58, 59, 59, 60, 61, 62, 63, 64, 65, 66, 67, 67, 68, 69, 70, 71,
-    72, 73, 74, 74, 75, 76, 77, 78, 79, 80, 81, 81, 82, 83, 84, 85,
-    86, 87, 88, 88, 89, 90, 91, 92, 93, 94, 95, 95, 96, 97, 98, 99,
-    100, 101, 102, 103, 103, 104, 105, 106, 107, 108, 109, 110, 110, 111, 112, 113,
-    114, 115, 116, 117, 117, 118, 119, 120, 121, 122, 123, 124, 124, 125, 126, 127,
-    128, 129, 130, 131, 132, 132, 133, 134, 135, 136, 137, 138, 139, 139, 140, 141,
-    142, 143, 144, 145, 146, 146, 147, 148, 149, 150, 151, 152, 153, 153, 154, 155,
-    156, 157, 158, 159, 160, 161, 161, 162, 163, 164, 165, 166, 167, 168, 168, 169,
-    170, 171, 172, 173, 174, 175, 175, 176, 177, 178, 179, 180, 181, 182, 182, 183,
-    184, 185, 186, 187, 188, 189, 189, 190, 191, 192, 193, 194, 195, 196, 197, 197,
-    198, 199, 200, 201, 202, 203, 204, 204, 205, 206, 207, 208, 209, 210, 211, 211,
-    212, 213, 214, 215, 216, 217, 218, 218, 219, 220, 221, 222, 223, 224, 225, 226,
-    226, 227, 228, 229, 230, 231, 232, 233, 233, 234, 235, 236, 237, 238, 239, 240,
-};
+static inline uint8_t luma_limited(uint8_t y) {
+    return (uint8_t)(16 + round_div255((uint16_t)(219 * y)));
+}
 
-// Writes the Y plane turned by rotation into out (tight, out_width per row). lut, when not NULL,
-// maps every byte.
+static inline uint8_t chroma_limited(uint8_t c) {
+    return (uint8_t)round_div255((uint16_t)(224 * c + 3968));
+}
+
+// Writes the Y plane turned by rotation into out (tight, out_width per row). limited, when not 0,
+// scales every byte to limited range.
 static void convert_luma(const uint8_t *y, int y_row_stride, int width, int height, int rotation,
-                         uint8_t *out, const uint8_t *lut) {
+                         uint8_t *out, int limited) {
     int quarter_turn = rotation == 90 || rotation == 270;
     int out_width = quarter_turn ? height : width;
     int out_height = quarter_turn ? width : height;
@@ -105,45 +87,62 @@ static void convert_luma(const uint8_t *y, int y_row_stride, int width, int heig
         struct row_walk w = walk_row(rotation, row, width, height, y_row_stride, 1);
         uint8_t *dst = out + (size_t)out_width * row;
         const uint8_t *src = y + w.start;
-        if (lut != NULL) {
-            for (int x = 0; x < out_width; ++x, src += w.step) {
-                dst[x] = lut[*src];
+        if (rotation == 0) {
+            if (limited) {
+                // Contiguous rows, so the compiler can do this a vector at a time
+                const uint8_t *restrict s = src;
+                uint8_t *restrict d = dst;
+                for (int x = 0; x < out_width; ++x) d[x] = luma_limited(s[x]);
+            } else {
+                memcpy(dst, src, out_width);
             }
-        } else if (rotation == 0) {
-            memcpy(dst, src, out_width);
+        } else if (limited) {
+            for (int x = 0; x < out_width; ++x, src += w.step) dst[x] = luma_limited(*src);
         } else {
-            for (int x = 0; x < out_width; ++x, src += w.step) {
-                dst[x] = *src;
-            }
+            for (int x = 0; x < out_width; ++x, src += w.step) dst[x] = *src;
         }
     }
 }
 
 // Writes the chroma planes turned by rotation: each output pixel puts V at vdst[x * step] and U
 // at udst[x * step], and a row of them is out_width / 2 * step bytes. NV21 is V at base, U at
-// base + 1, step 2; I420 is two separate planes, step 1. lut, when not NULL, maps every byte.
+// base + 1, step 2; I420 is two separate planes, step 1. limited, when not 0, scales every byte to
+// limited range.
 static void convert_chroma(const uint8_t *u, const uint8_t *v, int uv_row_stride,
                            int uv_pixel_stride, int width, int height, int rotation,
-                           uint8_t *vdst, uint8_t *udst, int step, const uint8_t *lut) {
+                           uint8_t *vdst, uint8_t *udst, int step, int limited) {
     int quarter_turn = rotation == 90 || rotation == 270;
     int out_width = quarter_turn ? height : width;
     int out_height = quarter_turn ? width : height;
     int pixels = out_width / 2;
     // Many cameras already lay chroma out as NV21, with U one byte after V, so unturned rows copy
     // whole. (Unturned Y rows do the same above.)
-    int whole_rows = lut == NULL && rotation == 0 && step == 2 && udst == vdst + 1 &&
+    int whole_rows = !limited && rotation == 0 && step == 2 && udst == vdst + 1 &&
                      uv_pixel_stride == 2 && u == v + 1;
+    // The same layout (or NV12's, U first) going to two planes, scaled: the pairs are read at a
+    // constant stride of 2, which vectorizes where the general loop's variable stride does not.
+    int pairs = limited && rotation == 0 && step == 1 && uv_pixel_stride == 2 &&
+                (u == v + 1 || v == u + 1);
     for (int row = 0; row < out_height / 2; ++row) {
         struct row_walk w = walk_row(rotation, row, width / 2, height / 2, uv_row_stride,
                                      uv_pixel_stride);
         if (whole_rows) {
             memcpy(vdst, v + w.start, out_width);
+        } else if (pairs) {
+            int v_first = u == v + 1;
+            const uint8_t *restrict s = (v_first ? v : u) + w.start;
+            uint8_t *restrict first = v_first ? vdst : udst;
+            uint8_t *restrict second = v_first ? udst : vdst;
+            for (int x = 0; x < pixels; ++x) {
+                first[x] = chroma_limited(s[2 * x]);
+                second[x] = chroma_limited(s[2 * x + 1]);
+            }
         } else {
             int in = w.start;
-            if (lut != NULL) {
+            if (limited) {
                 for (int x = 0; x < pixels; ++x, in += w.step) {
-                    vdst[x * step] = lut[v[in]];
-                    udst[x * step] = lut[u[in]];
+                    vdst[x * step] = chroma_limited(v[in]);
+                    udst[x * step] = chroma_limited(u[in]);
                 }
             } else {
                 for (int x = 0; x < pixels; ++x, in += w.step) {
@@ -164,18 +163,18 @@ void camera_frame_to_nv21(const uint8_t *y, const uint8_t *u, const uint8_t *v, 
     int out_width = quarter_turn ? height : width;
     int out_height = quarter_turn ? width : height;
 
-    convert_luma(y, y_row_stride, width, height, rotation, out, NULL);
+    convert_luma(y, y_row_stride, width, height, rotation, out, 0);
     uint8_t *vu = out + (size_t)out_width * out_height;
     convert_chroma(u, v, uv_row_stride, uv_pixel_stride, width, height, rotation, vu, vu + 1, 2,
-                   NULL);
+                   0);
 }
 
 void camera_frame_to_i420(const uint8_t *y, const uint8_t *u, const uint8_t *v, int y_row_stride,
                           int uv_row_stride, int uv_pixel_stride, int width, int height,
                           uint8_t *out) {
-    convert_luma(y, y_row_stride, width, height, 0, out, LUMA_TO_LIMITED);
+    convert_luma(y, y_row_stride, width, height, 0, out, 1);
     uint8_t *u_plane = out + (size_t)width * height;
     uint8_t *v_plane = u_plane + (size_t)(width / 2) * (height / 2);
     convert_chroma(u, v, uv_row_stride, uv_pixel_stride, width, height, 0, v_plane, u_plane, 1,
-                   CHROMA_TO_LIMITED);
+                   1);
 }
