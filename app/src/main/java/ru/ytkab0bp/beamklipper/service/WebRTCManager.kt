@@ -35,8 +35,11 @@ class WebRTCManager(private val context: Context) {
         private const val CONNECT_TIMEOUT_SECONDS = 30L
         // Each peer runs its own encoder
         private const val MAX_PEERS = 3
-        // The ceiling, not a target: the browser's bandwidth estimate still governs under it
-        private const val MAX_BITRATE_BPS = 8_000_000
+        // What the encoder sends once the browser's bandwidth estimate allows it. The hardware
+        // encoder is CBR, so it fills this whole ceiling whatever the scene; a lower one saves
+        // CPU in libwebrtc's send path for every viewer. MAINTAIN_RESOLUTION (keepResolution),
+        // not this ceiling, keeps the picture size.
+        private const val MAX_BITRATE_BPS = 3_000_000
     }
 
     private class Peer(val pc: PeerConnection) {
