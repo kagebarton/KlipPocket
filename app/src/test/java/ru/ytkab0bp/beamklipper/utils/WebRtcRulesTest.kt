@@ -2,6 +2,7 @@ package ru.ytkab0bp.beamklipper.utils
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -159,5 +160,195 @@ class WebRtcSignalPreferH264Test {
         assertTrue(after.endsWith("\r\n"))
         assertEquals(before.length, after.length)
         assertTrue(!after.replace("\r\n", "").contains("\n"))
+    }
+}
+
+// The answers Firefox and Chrome sent for the phone's offer (phase 8, e4), without their header
+// extensions, fingerprints, ICE passwords and ssrc lines
+class WebRtcSignalRtxTest {
+    private fun sdp(vararg lines: String) = lines.joinToString("\r\n", postfix = "\r\n")
+
+    private val firefoxAnswer = sdp(
+        "v=0",
+        "o=mozilla...THIS_IS_SDPARTA-99.0 843972458444292987 0 IN IP4 0.0.0.0",
+        "s=-",
+        "t=0 0",
+        "a=sendrecv",
+        "a=group:BUNDLE 0",
+        "a=ice-options:trickle",
+        "a=msid-semantic:WMS *",
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 35 36 100 101 124 123 127",
+        "c=IN IP4 0.0.0.0",
+        "a=recvonly",
+        "a=fmtp:35 profile=0;level-idx=9;tier=0",
+        "a=fmtp:100 profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1",
+        "a=fmtp:96 max-fs=12288;max-fr=60",
+        "a=fmtp:97 apt=96",
+        "a=fmtp:98 max-fs=12288;max-fr=60",
+        "a=fmtp:99 apt=98",
+        "a=fmtp:36 apt=35",
+        "a=fmtp:101 apt=100",
+        "a=fmtp:123 apt=124",
+        "a=ice-ufrag:76975084",
+        "a=mid:0",
+        "a=rtcp-fb:96 nack",
+        "a=rtcp-fb:96 nack pli",
+        "a=rtcp-fb:96 ccm fir",
+        "a=rtcp-fb:96 goog-remb",
+        "a=rtcp-fb:96 transport-cc",
+        "a=rtcp-fb:98 nack",
+        "a=rtcp-fb:98 nack pli",
+        "a=rtcp-fb:98 ccm fir",
+        "a=rtcp-fb:98 goog-remb",
+        "a=rtcp-fb:98 transport-cc",
+        "a=rtcp-fb:35 nack",
+        "a=rtcp-fb:35 nack pli",
+        "a=rtcp-fb:35 ccm fir",
+        "a=rtcp-fb:35 goog-remb",
+        "a=rtcp-fb:35 transport-cc",
+        "a=rtcp-fb:100 nack",
+        "a=rtcp-fb:100 nack pli",
+        "a=rtcp-fb:100 ccm fir",
+        "a=rtcp-fb:100 goog-remb",
+        "a=rtcp-fb:100 transport-cc",
+        "a=rtcp-mux",
+        "a=rtcp-rsize",
+        "a=rtpmap:96 VP8/90000",
+        "a=rtpmap:97 rtx/90000",
+        "a=rtpmap:98 VP9/90000",
+        "a=rtpmap:99 rtx/90000",
+        "a=rtpmap:35 AV1/90000",
+        "a=rtpmap:36 rtx/90000",
+        "a=rtpmap:100 H264/90000",
+        "a=rtpmap:101 rtx/90000",
+        "a=rtpmap:124 red/90000",
+        "a=rtpmap:123 rtx/90000",
+        "a=rtpmap:127 ulpfec/90000",
+        "a=setup:active"
+    )
+
+    private val chromeAnswer = sdp(
+        "v=0",
+        "o=- 4506879662745969509 2 IN IP4 127.0.0.1",
+        "s=-",
+        "t=0 0",
+        "a=group:BUNDLE 0",
+        "a=msid-semantic: WMS",
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 35 36 100 101 124 123 127",
+        "c=IN IP4 0.0.0.0",
+        "a=rtcp:9 IN IP4 0.0.0.0",
+        "a=ice-ufrag:CUnJ",
+        "a=ice-options:trickle",
+        "a=setup:active",
+        "a=mid:0",
+        "a=recvonly",
+        "a=rtcp-mux",
+        "a=rtcp-rsize",
+        "a=rtpmap:96 VP8/90000",
+        "a=rtcp-fb:96 goog-remb",
+        "a=rtcp-fb:96 transport-cc",
+        "a=rtcp-fb:96 ccm fir",
+        "a=rtcp-fb:96 nack",
+        "a=rtcp-fb:96 nack pli",
+        "a=rtpmap:97 rtx/90000",
+        "a=fmtp:97 apt=96",
+        "a=rtpmap:98 VP9/90000",
+        "a=rtcp-fb:98 goog-remb",
+        "a=rtcp-fb:98 transport-cc",
+        "a=rtcp-fb:98 ccm fir",
+        "a=rtcp-fb:98 nack",
+        "a=rtcp-fb:98 nack pli",
+        "a=fmtp:98 profile-id=0",
+        "a=rtpmap:99 rtx/90000",
+        "a=fmtp:99 apt=98",
+        "a=rtpmap:35 AV1/90000",
+        "a=rtcp-fb:35 goog-remb",
+        "a=rtcp-fb:35 transport-cc",
+        "a=rtcp-fb:35 ccm fir",
+        "a=rtcp-fb:35 nack",
+        "a=rtcp-fb:35 nack pli",
+        "a=fmtp:35 level-idx=5;profile=0;tier=0",
+        "a=rtpmap:36 rtx/90000",
+        "a=fmtp:36 apt=35",
+        "a=rtpmap:100 H264/90000",
+        "a=rtcp-fb:100 goog-remb",
+        "a=rtcp-fb:100 transport-cc",
+        "a=rtcp-fb:100 ccm fir",
+        "a=rtcp-fb:100 nack",
+        "a=rtcp-fb:100 nack pli",
+        "a=fmtp:100 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+        "a=rtpmap:101 rtx/90000",
+        "a=fmtp:101 apt=100",
+        "a=rtpmap:124 red/90000",
+        "a=rtpmap:123 rtx/90000",
+        "a=fmtp:123 apt=124",
+        "a=rtpmap:127 ulpfec/90000"
+    )
+
+    private val rtxTypes = listOf("97", "99", "36", "101", "123")
+
+    @Test
+    fun `firefox is told by its origin line`() {
+        assertTrue(WebRtcSignal.isFirefox(firefoxAnswer))
+        assertFalse(WebRtcSignal.isFirefox(chromeAnswer))
+    }
+
+    @Test
+    fun `removing rtx leaves no rtx line for firefox`() {
+        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
+        assertFalse(after.contains("rtx/"))
+        for (pt in rtxTypes) {
+            assertFalse(after.contains("a=rtpmap:$pt "))
+            assertFalse(after.contains("a=fmtp:$pt "))
+            assertFalse(after.contains("a=rtcp-fb:$pt "))
+        }
+        assertFalse(after.contains("apt="))
+    }
+
+    @Test
+    fun `removing rtx takes its payload types off the video line`() {
+        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
+        assertTrue(after.contains("\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 98 35 100 124 127\r\n"))
+    }
+
+    @Test
+    fun `removing rtx keeps h264 and its nack feedback`() {
+        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
+        assertTrue(after.contains("a=rtpmap:100 H264/90000\r\n"))
+        assertTrue(after.contains("a=fmtp:100 profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1\r\n"))
+        assertTrue(after.contains("a=rtcp-fb:100 nack\r\n"))
+        assertTrue(after.contains("a=rtcp-fb:100 nack pli\r\n"))
+        // Only the rtx payload types go: red and ulpfec stay
+        assertTrue(after.contains("a=rtpmap:124 red/90000\r\n"))
+        assertTrue(after.contains("a=rtpmap:127 ulpfec/90000\r\n"))
+    }
+
+    @Test
+    fun `removing rtx keeps the lines and their crlf otherwise`() {
+        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
+        val removed = firefoxAnswer.split("\r\n").size - after.split("\r\n").size
+        // 5 rtpmap, 5 fmtp apt lines; the rtx types have no rtcp-fb lines in this answer
+        assertEquals(10, removed)
+        assertTrue(after.endsWith("\r\n"))
+        assertFalse(after.replace("\r\n", "").contains("\n"))
+    }
+
+    @Test
+    fun `removing rtx drops the rtcp-fb lines of an rtx type`() {
+        val before = sdp(
+            "m=video 9 UDP/TLS/RTP/SAVPF 100 101", "a=rtpmap:100 H264/90000", "a=rtcp-fb:100 nack",
+            "a=rtpmap:101 rtx/90000", "a=rtcp-fb:101 nack", "a=fmtp:101 apt=100"
+        )
+        assertEquals(
+            sdp("m=video 9 UDP/TLS/RTP/SAVPF 100", "a=rtpmap:100 H264/90000", "a=rtcp-fb:100 nack"),
+            WebRtcSignal.withoutRtx(before)
+        )
+    }
+
+    @Test
+    fun `an sdp without rtx is unchanged`() {
+        val before = sdp("v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96 100", "a=rtpmap:96 VP8/90000", "a=rtpmap:100 H264/90000")
+        assertEquals(before, WebRtcSignal.withoutRtx(before))
+        assertEquals(before.trimEnd(), WebRtcSignal.withoutRtx(before.trimEnd()))
     }
 }
