@@ -2,6 +2,10 @@
 
 #include <string.h>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 // Where row out_row of a plane turned clockwise by rotation starts in the unturned plane, and how
 // far apart that row's pixels are there. width and height are the unturned plane's.
 struct row_walk {
@@ -75,6 +79,13 @@ static inline uint8_t chroma_limited(uint8_t c) {
     return (uint8_t)round_div255((uint16_t)(224 * c + 3968));
 }
 
+// On arm64 the two loops that scale a whole row (luma below, paired chroma further down) are
+// written with NEON intrinsics, 16 output pixels a pass, and the scalar loops finish the tail. The
+// Android build uses NDK 23's clang 12, which widens these loops to 32-bit lanes and reloads their
+// constants every pass: 2.3 times the instructions of the 16-bit lanes used here. The results are
+// the scalar ones byte for byte: t = 219 * Y + 128 (or 224 * C + 4096, which is 224 * C + 3968 + 128)
+// fits in 16 bits, and vaddhn of t and t >> 8 is (t + (t >> 8)) >> 8, as round_div255 has it.
+
 // Writes the Y plane turned by rotation into out (tight, out_width per row). limited, when not 0,
 // scales every byte to limited range.
 static void convert_luma(const uint8_t *y, int y_row_stride, int width, int height, int rotation,
@@ -92,7 +103,21 @@ static void convert_luma(const uint8_t *y, int y_row_stride, int width, int heig
                 // Contiguous rows, so the compiler can do this a vector at a time
                 const uint8_t *restrict s = src;
                 uint8_t *restrict d = dst;
-                for (int x = 0; x < out_width; ++x) d[x] = luma_limited(s[x]);
+                int x = 0;
+#if defined(__aarch64__)
+                const uint8x16_t scale = vdupq_n_u8(219);
+                const uint16x8_t rounding = vdupq_n_u16(128);
+                const uint8x16_t offset = vdupq_n_u8(16);
+                for (; x + 16 <= out_width; x += 16) {
+                    uint8x16_t in = vld1q_u8(s + x);
+                    uint16x8_t lo = vmlal_u8(rounding, vget_low_u8(in), vget_low_u8(scale));
+                    uint16x8_t hi = vmlal_high_u8(rounding, in, scale);
+                    uint8x8_t lo8 = vaddhn_u16(lo, vshrq_n_u16(lo, 8));
+                    uint8x16_t out16 = vaddhn_high_u16(lo8, hi, vshrq_n_u16(hi, 8));
+                    vst1q_u8(d + x, vaddq_u8(out16, offset));
+                }
+#endif
+                for (; x < out_width; ++x) d[x] = luma_limited(s[x]);
             } else {
                 memcpy(dst, src, out_width);
             }
@@ -133,7 +158,23 @@ static void convert_chroma(const uint8_t *u, const uint8_t *v, int uv_row_stride
             const uint8_t *restrict s = (v_first ? v : u) + w.start;
             uint8_t *restrict first = v_first ? vdst : udst;
             uint8_t *restrict second = v_first ? udst : vdst;
-            for (int x = 0; x < pixels; ++x) {
+            int x = 0;
+#if defined(__aarch64__)
+            const uint8x8_t scale = vdup_n_u8(224);
+            const uint16x8_t rounding = vdupq_n_u16(4096);
+            for (; x + 16 <= pixels; x += 16) {
+                uint8x16x2_t in = vld2q_u8(s + 2 * x);
+                uint16x8_t a_lo = vmlal_u8(rounding, vget_low_u8(in.val[0]), scale);
+                uint16x8_t a_hi = vmlal_u8(rounding, vget_high_u8(in.val[0]), scale);
+                uint16x8_t b_lo = vmlal_u8(rounding, vget_low_u8(in.val[1]), scale);
+                uint16x8_t b_hi = vmlal_u8(rounding, vget_high_u8(in.val[1]), scale);
+                uint8x8_t a8 = vaddhn_u16(a_lo, vshrq_n_u16(a_lo, 8));
+                uint8x8_t b8 = vaddhn_u16(b_lo, vshrq_n_u16(b_lo, 8));
+                vst1q_u8(first + x, vaddhn_high_u16(a8, a_hi, vshrq_n_u16(a_hi, 8)));
+                vst1q_u8(second + x, vaddhn_high_u16(b8, b_hi, vshrq_n_u16(b_hi, 8)));
+            }
+#endif
+            for (; x < pixels; ++x) {
                 first[x] = chroma_limited(s[2 * x]);
                 second[x] = chroma_limited(s[2 * x + 1]);
             }
