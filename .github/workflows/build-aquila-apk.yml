@@ -1,21 +1,49 @@
-name: Build Aquila APK
+name: CI
 
-# Runs when this file changes on aquila, or by hand once GitHub knows the file
-# (a manual run needs it on main, which must stay equal to upstream). Builds the arm64 debug APK and re-signs it with Ken's own key,
-# so it installs over the previous build of this fork. Secrets (same names as
-# in kagebarton/octo4a): SIGNING_KEY (base64 keystore), ALIAS,
-# KEY_STORE_PASSWORD, KEY_PASSWORD. Touch this file (a comment) and push to rebuild.
+# The fork's only CI: no computer of Ken's has an Android toolchain. One job
+# runs the Kotlin and Python unit tests, then builds the arm64 debug APK and
+# re-signs it with Ken's own key, so the phone takes it with `adb install -r`.
+# A test failure skips the build.
+#
+# Runs on every push to aquila, feat/** and fix/** (not for docs-only pushes),
+# so a phase ends on a green run and that run's artifact `KlipPocket-apk` is the
+# phone build of the branch. Read a failure with
+#   gh run view <id> -R kagebarton/KlipPocket --log-failed | tail -40
+# The test count is in the `kotlin-tests` annotation. Download the APK with
+#   gh run download <id> -R kagebarton/KlipPocket -n KlipPocket-apk -D <empty dir>
+#
+# By hand, for a ref nobody pushed (combined branch, tag, upstream branch):
+#   gh workflow run build-aquila-apk.yml -R kagebarton/KlipPocket --ref aquila -f ref=<ref>
+# `--ref aquila` picks the copy of this file; `ref` picks what is built. A
+# newer run on the same ref cancels the older one.
+#
+# Secrets (same names as in kagebarton/octo4a): SIGNING_KEY (base64 keystore),
+# ALIAS, KEY_STORE_PASSWORD, KEY_PASSWORD.
+run-name: CI (${{ inputs.ref || github.ref_name }})
+
 on:
   push:
-    branches: [aquila]
-    paths: ['.github/workflows/build-aquila-apk.yml']
+    branches: [aquila, 'feat/**', 'fix/**']
+    paths-ignore: ['docs/**', '**.md']
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build (empty = aquila)
+        required: false
+        default: aquila
+        type: string
+
+concurrency:
+  group: ci-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: actions/setup-java@v4
         with:
@@ -26,6 +54,8 @@ jobs:
         id: py
         with:
           python-version: '3.10'
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Install SDK packages
         run: |
@@ -41,8 +71,14 @@ jobs:
             echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
           } > local.properties
 
+      - name: Kotlin unit tests
+        run: ./gradlew :app:testArm64DebugUnitTest
+
+      - name: Python tests
+        run: python3 -m unittest discover -s app/src/test/python -v
+
       - name: Build
-        run: ./gradlew :app:assembleArm64Debug --no-daemon
+        run: ./gradlew :app:assembleArm64Debug
 
       - name: Re-sign with the release key
         env:
@@ -57,12 +93,34 @@ jobs:
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
-            --out "$RUNNER_TEMP/KlipPocket-aquila.apk" "$APK"
+            --out "$RUNNER_TEMP/KlipPocket.apk" "$APK"
           rm -f "$KS"
-          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/KlipPocket-aquila.apk"
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/KlipPocket.apk"
+          {
+            echo "Built \`$(git rev-parse --short HEAD)\` ($(git log -1 --format=%s))"
+            echo
+            echo "Signer:"
+            "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/KlipPocket.apk" | grep 'SHA-256'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KlipPocket-aquila
-          path: ${{ runner.temp }}/KlipPocket-aquila.apk
+          name: KlipPocket-apk
+          path: ${{ runner.temp }}/KlipPocket.apk
+          retention-days: 7
           if-no-files-found: error
+
+      - name: Report
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+          t = f = s = 0
+          for p in glob.glob("app/build/test-results/testArm64DebugUnitTest/*.xml"):
+              r = ET.parse(p).getroot()
+              t += int(r.get("tests", 0))
+              f += int(r.get("failures", 0)) + int(r.get("errors", 0))
+              s += int(r.get("skipped", 0))
+          print(f"::notice title=kotlin-tests::tests={t} failed={f} skipped={s}")
+          PY
