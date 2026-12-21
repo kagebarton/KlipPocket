@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (plan: `docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
+KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (its finished plan is archived: `git show archive/aquila-plan:docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
 
 ## Code Style
 
@@ -17,14 +17,14 @@ Refactor only code you're touching, when it's hard to follow, does too much (a c
 
 JUnit unit tests in `app/src/test` (no device needed); Compose UI tests in `app/src/androidTest`. Test business logic and integration, skip trivial getters/setters. A firmware or `printer.cfg` change is tested on the printer, and the result goes in the plan.
 
-While building, run only the tests for the classes you change (`--tests '<pattern>' --fail-fast`). Before each commit and at a gate run the full unit suite without `--fail-fast`, so every failure shows, and show only its tail.
+No computer of Ken's builds Android locally; the fork's CI runs the whole unit suite on every push. A phase ends on a green run. Read a failure with `gh run view <id> -R kagebarton/KlipPocket --log-failed | tail -40`; the test count is in the `kotlin-tests` annotation.
 
 ## Test Data
 
 For work that drives the printer (firmware, `printer.cfg`, the DWIN display, PC-harness and printer runs), on this PC. The scratchpad holds nothing worth keeping: it is wiped on reboot.
 
 - **While working:** logs, kits and experiments go in `.local/` at the repo root (ignored via `.git/info/exclude`, this checkout only).
-- **When a plan entry cites it:** trim the raw data to the lines that matter into `docs/dev/test-data/<date>-<topic>.log` and commit it with the entry, which names the file. Replay or model scripts go in `docs/dev/pc-harness/`. Both are fork-only, like the plans.
+- **When a plan entry cites it:** trim the raw data to the lines that matter into `docs/dev/test-data/<date>-<topic>.log` and commit it with the entry, which names the file. Replay or model scripts go in `docs/dev/pc-harness/`. Both are fork-only. Test data rides with its plan on the feature branch and is archived with it; harness scripts land on `aquila` as tools.
 - App work done elsewhere keeps its usual habits; `.local/` may not exist there.
 
 ## Self-Review
@@ -42,7 +42,7 @@ Size every change before starting and say which size you picked; Ken can overrul
 - **Small** (1-2 commits, no design question: a UI tweak, an open-issues fix): **Sonnet**, on `aquila` or a short branch, Self-Review only. No plan, no gate, no archive tag.
 - **Medium** (a few commits in one area: a dashboard panel, a settings screen): **Opus** questions Ken and writes a plan of a page or less; **Sonnet** builds; **Opus**, in a fresh session, runs one `/code-review medium`.
 - **Large** (multi-phase; USB/serial, concurrency, firmware; anything checked on the printer): **Opus** questions Ken, specs, reads gates, reviews; **Sonnet** builds, fixes findings, opens upstream PRs and retires; **Fable** gives a second read only when Ken asks.
-- **Chores** (moving or rewording open-issues entries, version bumps): **Haiku**. Tagging, upstream branches and retiring push and delete on origin: Sonnet, never Haiku.
+- **Chores** (moving or rewording open-issues entries, version bumps): **Haiku**. Landing, tagging, upstream branches and retiring push and delete on origin: Sonnet, never Haiku.
 
 For Medium and Large, load the `feature-process` skill before the first question or plan line, and when resuming one.
 
@@ -77,13 +77,21 @@ For the rest, propose an open-issues entry for any real one not worth fixing now
 ## Commits
 
 - Group by feature, not file—each commit coherent and self-contained. Tests ride with the code they exercise.
-- Before committing: build or compile the changed code, strip debug logging, and read `git diff --cached` against what you intended.
+- Before committing: strip debug logging and read `git diff --cached` against what you intended. Android code is compiled and tested by CI after the push, not here; build or run firmware and Python changes locally first.
 - Commits headed upstream use upstream's conventional style (`feat(scope): ...`, `fix(...)`); fork-only commits use a plain sentence.
 
 ## Environment
 
-Build and test commands are in `docs/build-app.md`. Unit tests: `./gradlew :app:testArm64DebugUnitTest`. Firmware builds run in Docker (`firmware/`, `scripts/build_*_firmware.sh`; see `docs/build-firmware.md`).
+Build and test commands are in `docs/build-app.md`. Unit tests: `./gradlew :app:testArm64DebugUnitTest`, run by CI (`.github/workflows/build-aquila-apk.yml`: tests, then the signed arm64 APK, on every push to `aquila`, `feat/**` and `fix/**` except docs-only ones). Firmware builds run in Docker (`firmware/`, `scripts/build_*_firmware.sh`; see `docs/build-firmware.md`).
 
 ## Branches, Plans and Open Issues
 
-`main` tracks `upstream/main`. Fork work and plans (`docs/dev/`) live on `aquila`; upstream PRs go on branches cut from `upstream/main`. Plan layout, upstream branches and archive tags are in `feature-process`. Open issues go in `docs/dev/open-issues.md`; past ~20 KB, split it into area files under `docs/dev/open-issues/` and keep it as their index.
+Ken works from two computers: `git fetch origin` before touching a branch, and never leave its commits only here.
+
+- **`main`** mirrors `upstream/main` and nothing else (`git push origin upstream/main:main`).
+- **`aquila`** is the landing branch and the fork's GitHub default: finished work only, plus the Aquila config, fork CI and open issues. It picks up upstream by merging `main` in; never rebase it.
+- **Features:** each Medium or Large one gets its own branch cut from `aquila`, carrying its plan, log and cited test data. It lands on `aquila` when Ken calls it done. Nothing goes upstream until Ken decides. Starting, landing, upstream branches and archive tags are in `feature-process`.
+- **Pushing:** push your branch at every phase end and gate, and before a session stops with commits unpushed (or say why not). Force-pushes, deleting branches and anything on Brozinga/KlipPocket need Ken's OK.
+- **Phone builds:** the phone holds one APK. A test build is one feature branch (which already holds `aquila`); the artifact of its push run is the phone build (`redmi-phone-test`). Dispatch the workflow by hand only for a ref nobody pushed (a combined branch, a tag, an upstream branch). Two features at once means a throwaway combined branch, deleted after the test.
+- **`printer.cfg`:** `aquila`'s `firmware/printer-configs/voxelab-aquila-kalico.cfg` is what the phone runs. A feature's test edits go on the phone only for its test, and its log says when the phone went back to `aquila`'s copy.
+- **Open issues:** `docs/dev/open-issues.md` opens with **Open branches** (each open branch, what it's for, where it stands), then the issues. Past ~20 KB, split the issues into area files under `docs/dev/open-issues/` and keep the file as their index.

@@ -1,5 +1,17 @@
 # Open issues
 
+## Open branches
+
+One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
+
+- `feat/webrtc-camera`: WebRTC camera on the 8889 server and the 4400 dashboard, headed upstream (Large). Built: 33 commits on `aquila`, CI green. The on-device GATE is mostly run but not written into the log's GATE entry; G12, G13, G17 and G27 are left, G4 and G30 skipped. Next: Ken calls it done, then it lands.
+- `feat/dwin-control`: the DWIN Control menu, screen settings, info page and restart after a shutdown (steps G to J of `dwin-ui-plan.md`). Plan only so far: one commit editing `dwin-ui-plan.md`, no code. 24 commits behind `aquila`: merge `aquila` in first; expect a modify/delete conflict on `dwin-ui-plan.md` and keep the branch's copy.
+- `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). L0 to L3 are in the log (model, review, PC ranking, seed values in the Aquila config); the printer checks are next. 24 commits behind `aquila`: merge `aquila` in first.
+
+**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md` and `git show archive/dwin-ui-plan:docs/dev/dwin-ui-plan.md` (`feat/dwin-control` keeps editing its own copy of the latter). Code comments and entries that cite `aquila-plan.md` or `dwin-ui-plan.md` mean those.
+
+## Issues
+
 Real findings not worth fixing now. Each entry names the files, the cause, and why it was left.
 
 ## DWIN screen: Z shows the offset for about 0.25 s after a babystep
@@ -63,3 +75,43 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   `G1 X+200`, and read the rule from straight above, at 40 and at 40.34. Side checks if X is really off: `M503` on
   Marlin (`M92 X` near 79.3 means a calibration the config lacks); one hand turn of the pulley moves 40 mm, and it
   has 20 teeth; `DUMP_TMC STEPPER=stepper_x` shows `mres=4` (16 microsteps).
+
+## WebRTC: the start-up probe fails in about half of first viewers
+
+- **Where:** libwebrtc's GoogCC inside `WebRTCManager` peers; the start estimate is `START_BITRATE_BPS` (2.5 Mbit/s).
+- **What:** when the viewer's first TWCC arrives later than about 90 ms, the first probe cluster is dropped and the estimate
+  climbs about 8 % a second. On the phone (2026-12-20, 23 first viewers after a `/snapshot` and an idle gap) 11 failed (48 %);
+  a failed start takes about 6 s to reach 3 Mbit/s, against 3.7-5.9 s when the probe works. Which libwebrtc rule drops the
+  cluster is not known. Phase 8 `FINDINGS.md` issue 1; results in `phase9-verify/RESULTS.md`.
+- **Why not fixed:** the 2.5 Mbit/s start removed the bad outcome (a session stuck at 0.2-0.35 Mbit/s). A Wi-Fi high-performance
+  lock, held from the first peer, turned the phone's power save off before ICE finished and made no difference (reverted), so
+  the phone is not the cause; the laptop's power save is the remaining suspect and can't be switched off from here.
+- **If it matters later:** capture on the laptop during a failed start; try the field trial
+  `WebRTC-Bwe-ProbingBehavior/abort_delayed_probes:false/` through `InitializationOptions.setFieldTrials` (untested); hold the
+  high-performance mode through the idle gap too, as phase 8's forced `cmd wifi force-hi-perf-mode` runs did (2 of 16 failed).
+
+## WebRTC: the picture sometimes dips mid-session
+
+- **Where:** the Wi-Fi path after the phone; not `:camera`.
+- **What:** 3 of 26 sessions in phase 7 fell to about 2.1-2.5 Mbit/s after reaching 3, and a few viewers show one freeze tick
+  mid-session (phase 9: Chrome once, Firefox in two of four Mainsail opens, one with no packet loss). Cause not found.
+- **Why not fixed:** brief, self-recovering, no stall; finding it needs a laptop-side capture.
+
+## WebRTC: eviction closes a peer that is still connecting before a stale one
+
+- **Where:** `WebRTCManager.evictIfFull`.
+- **What:** with three peers open, the first peer that is not connected or is in its 15 s disconnect grace goes, even when
+  a peer in its grace has certainly left and an older one is only 50-300 ms into negotiation. Intended, as the comment says.
+  FINDINGS.md issue 5 has the diff (grace first, then not yet connected, then oldest) and a test plan.
+- **Why not fixed:** the order only matters with four viewers on one page, and G11 now describes what the code does.
+
+## Mainsail: TRY AGAIN after the viewing laptop's Wi-Fi goes off for over 5 s
+
+- **Where:** Mainsail's `WebrtcCameraStreamer.start()` (bundled frontend, not patched).
+- **What:** the retry fetch has no retry and the socket gives up after 5 tries, so the page stops at TRY AGAIN; pressing it
+  makes two overlapping `start()`s that each build a peer (the first is closed in silence by the second, and the phone sees
+  one extra peer that goes after 15 s). Confirmed in Ken's own Firefox, 2026-12-20; the 4409 proxy and the camera server play
+  no part.
+- **Why not fixed:** it is upstream's. Fix for their report: call `restartStream()` in that catch, and give each `start()` a
+  generation number so a result after `terminate()` is dropped.
+
