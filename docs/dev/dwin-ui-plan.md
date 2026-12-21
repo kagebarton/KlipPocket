@@ -22,7 +22,7 @@ passthrough and draws. This plan turns it into a usable UI. Fork-only work: noth
 
 1. **Main menu:** all four ProUI buttons are drawn (Print, Prepare, Control, Level). Control and Level do nothing
    yet; selecting them shows "Not available yet" on the status line. Removing them would leave a gap in ProUI's
-   2×2 grid.
+   2×2 grid. (From step G, Control opens a menu: "Control menu" under "Code changes", 2026-12-21.)
 2. **No preheat presets in the first build** (Ken, 2026-12-07, from the worksheet below). Cooldown stays. Temperatures
    are set from Tune during a print, and from Mainsail before one. The earlier plan (PLA 210/60, ABS 240/75 as config
    options) is dropped, and so is the Prepare > Preheat Hotend entry, which would open an empty submenu.
@@ -31,7 +31,8 @@ passthrough and draws. This plan turns it into a usable UI. Fork-only work: noth
 4. **Remaining time** is `elapsed × (1 − p) / p`, where `p` is `display_status.progress` (M73 if the slicer sends
    it, otherwise the file position). Blank until `p` > 1%.
 5. **Stop asks first:** a confirm popup, as ProUI's `popupPauseOrStop`. Pause and resume don't ask.
-6. **Klippy shutdown and errors** are out of scope. The screen keeps its last frame.
+6. **Klippy shutdown and errors** are out of scope. The screen keeps its last frame. (Replaced by the shutdown
+   page in step J, 2026-12-21.)
    (Drawing the shutdown reason is cheap, since `dwin_write` runs in shutdown. It's a candidate for the next
    version.)
 
@@ -487,6 +488,167 @@ the whole page with `brightness(0)`; options out of range are config errors.
 
 One commit, fork-only (plain sentence), with the `addons_version` bump.
 
+### Control menu (steps G to J; Claude Opus 5.5, 2026-12-21)
+
+The main menu's Control button opens a menu. Level stays a stub. ProUI reference: `drawControlMenu` (`dwin.cpp`
+L3469), `drawTemperatureMenu` (L4135), `drawAdvancedSettingsMenu` (L3509), `drawBedPIDMenu` (L4515), checkbox rows
+`menus.cpp` L87-158. Worksheet items: the `control`, `temp`, `mpc`, `bedpid` and `adv` sections.
+
+Decided (Ken, 2026-12-21, interview):
+
+1. **Scope:** Temperature, the screen settings, and Machine (restart, info). Not Motion: no velocity, accel, SCV,
+   pressure advance, input shaper or TMC current from the screen. Also out: anything with no Klipper runtime setter
+   (steps/mm, homing feedrate, jerk, probe X/Y offsets, home offsets), colours, toolbar, lock screen, print stats.
+2. **Heater values are shown, not edited.** MPC and bed PID each get an autotune item and read-only rows of the
+   current values. Tuning by hand stays in `printer.cfg`, where it is saved.
+3. **After an autotune:** a results page with the new values, then the popup "Save and restart?". Confirm runs
+   `SAVE_CONFIG`; Cancel leaves the result pending (Mainsail shows `SAVE_CONFIG` pending).
+4. **MPC autotune runs `MPC_TUNE_HOTEND`** (`mpc-lag-plan.md` §3.3 and §7, on `feat/mpc-lag`). The item is built now
+   and shown only when the config defines `[gcode_macro MPC_TUNE_HOTEND]`, so the mpc-lag merge needs no DWIN change.
+   The merge adds rows for dead time and side mass to the MPC menu.
+5. **Bed PID page while tuning:** the target and the live bed temperature, knob ignored, no cancel (Klipper's
+   `PID_CALIBRATE` has none), as the tramming wizard's "Probing..." page.
+6. **Screen settings** (all four): Screen Timeout, Brightness, Enable Sound, Reverse Encoder. Saved at once with
+   `[save_variables]` (`SAVE_VARIABLE`); the `[dwin_display]` options stay the defaults.
+7. **Restart Printer** is `FIRMWARE_RESTART` behind a Confirm/Cancel popup. Klipper's host-only `RESTART` is not
+   offered: `FIRMWARE_RESTART` covers it, and only it clears a shutdown.
+8. **Restart works after a shutdown.** Today the knob is dead after any shutdown: every Klippy shutdown sends
+   `emergency_stop` (`mcu.py` `_shutdown`), the MCU's `run_shutdown` clears all timers (`sched.c`), and `buttons.c`
+   reads the knob from a timer. So the fork's firmware gets a shutdown-only knob reader (step J), and needs a reflash.
+9. **The shutdown page** (replaces "keep the last frame", Assumption 6, and the "draw the shutdown reason" note):
+   "Printer halted", Klipper's reason, "Click to restart". A click opens the Restart popup (turn to choose).
+10. **Info screen:** versions, machine, network. No print stats.
+
+Not asked, taken from ProUI: the menu names and order, the placement of the screen settings under Advanced
+Settings, and checkboxes drawn as ProUI draws them.
+
+#### Menus
+
+Every menu starts with Back. Icons are `common/dwin_set.h` numbers; a new one goes in `ui.py`.
+
+| Menu | Title | Items (icon) |
+|---|---|---|
+| `control` | Control | Temperature (40, submenu `temp`), Restart Printer (44, action `restart` with popup `confirm_restart`), Advanced Settings (34, submenu `adv`), Info (45, page `info`) |
+| `temp` | Temperature | Hotend Temp (9), Bed Temp (47), Fan Speed (48), MPC Settings (9, submenu `mpc`), Bed PID Settings (10, submenu `bedpid`) |
+| `mpc` | MPC Settings | MPC Autotune (40, popup `confirm_mpc`; only with the macro), then read-only: Heater Power W, Heat Capacity J/K, Sensor Resp. W/K, Ambient Coeff. W/K, Fan coeff. W/K (57) |
+| `bedpid` | Bed PID Settings | Bed PID Autotune (10, popup `confirm_bedpid`), Temperature (40, value), then read-only: Kp, Ki, Kd (57) |
+| `adv` | Advanced Settings | Screen Timeout (16), Brightness (205), Enable Sound (33, checkbox), Reverse Encoder (41, checkbox) |
+
+- **Temp edits** are Tune's own `Item`s (same keys, ranges, effects, `accel`), built by one shared function. Control
+  opens only from the main page, and a print starting resets the UI (§1), so these never run during a print.
+- **Read-only rows** are a new kind, `INFO`: caption and value text, as a `VALUE` row draws them. A click does
+  nothing and gives no beep. The values come from the snapshot, so the tick redraws them as they change.
+- **MPC values** come from `heaters.lookup_heater("extruder").control`'s `const_heater_power`,
+  `const_block_heat_capacity`, `const_sensor_responsiveness`, `const_ambient_transfer` and
+  `const_fan_ambient_transfer` (Kalico only; the last one shows its full-fan value if it is a list). If the control
+  is not MPC, the rows show `---`. On stock Klipper the `mpc` item is left out.
+- **PID values** are shown as `printer.cfg` writes them (`control.Kp × PID_PARAM_BASE`, and the same for Ki and Kd;
+  both engines).
+- **Bed PID Temperature** is a `VALUE` with no effect. It is held in `Ui`, as the E counter is: 60 at startup
+  (ProUI's `PREHEAT_1_TEMP_BED`), range 40 to `max_temp` − 10, `accel`, not saved. ProUI's PID Cycles item is
+  left out, because `PID_CALIBRATE` has no cycle count.
+- **Checkboxes** are a new kind, `TOGGLE`. Its click flips the value and returns the effect at once, with no edit.
+  The box is ProUI's `drawCheckbox`: an outline from (x+2, y+2) to (x+17, y+17), filled from (x+6, y+6) to
+  (x+13, y+13) in the text color when checked, at x = `VALX` + 3 × font width and y = `MBASE(row)` − 1. Both are
+  existing rectangle primitives.
+
+#### Autotune flow (steps G; `tune.py`)
+
+One wizard for both tunes, built as the tramming wizard is (`Wizard` in `menu.py`, the completion callback in
+`__init__`, `_on_tram`'s pattern):
+
+| | Bed PID | MPC |
+|---|---|---|
+| Popup | "Start bed PID autotune?" | "Start MPC autotune?" |
+| Script | `PID_CALIBRATE HEATER=heater_bed TARGET=<t>` | `MPC_TUNE_HOTEND` |
+| Running page | "Bed PID autotune", target, live bed temp | "MPC autotune", live hotend temp (the macro homes and parks first) |
+| Results from | `configfile` status `save_config_pending_items["heater_bed"]`: `pid_kp`, `pid_ki`, `pid_kd` (keys compared case-folded: stock Klipper writes `pid_Kp`) | `save_config_pending_items["extruder"]`: the MPC keys above |
+
+- **Running:** the knob is ignored and nothing cancels. The dashboard keeps updating. The screen timeout still
+  applies, and the end of a run wakes the screen.
+- **Done:** a results page lists the new values. The popup "Save and restart?" opens over it. Confirm runs
+  `SAVE_CONFIG`, and Klippy restarts (the screen greets again). Cancel returns to the tune's menu.
+- **Failed:** a `command_error`, or a run that leaves nothing pending, shows "Autotune failed" and the first line of
+  the message, with Back to the tune's menu.
+- **Refused** while `printing`, with the notice "Not while printing". It can't be reached from the print page, but
+  a print started from Mainsail between the click and the confirm could get there.
+
+#### Screen settings (step H)
+
+| Item | Option (default) | Variable | Range | Applied |
+|---|---|---|---|---|
+| Screen Timeout | `screen_timeout` (10) | `dwin_screen_timeout` | 0-99 min, 0 = never | on click |
+| Brightness | `brightness` (127) | `dwin_brightness` | 1-250 | live: each detent sends the brightness frame; saved on click |
+| Enable Sound | `sound` (True, new) | `dwin_sound` | checkbox | at once: off means no click beep |
+| Reverse Encoder | `reverse_encoder` (False, new) | `dwin_reverse_encoder` | checkbox | at once: `_on_turn` flips the direction, and so does the shutdown reader (J) |
+
+- **Load:** at `klippy:ready`, from `printer.lookup_object("save_variables").allVariables`. Each variable that is
+  present and in range replaces the option. An out-of-range variable is ignored and logged as a warning.
+- **Save:** `SAVE_VARIABLE VARIABLE=<name> VALUE=<v>` through `Actions`, after the value has been applied.
+- **No `[save_variables]`:** the items still work for the session. The first change sets the notice "Not saved: add
+  [save_variables]".
+- **Config:** `voxelab-aquila-kalico.cfg` gets `[save_variables]` with `filename:` in the kit's config folder, using
+  the same path convention as the kit's other files (check where `printer.cfg` lives on the phone).
+
+#### Info page (step I)
+
+A page with only Back. Its rows are `INFO` rows that update each tick:
+
+- Firmware: `software_version` from `printer.get_start_args()`. MCU: the mcu's `mcu_version`. KlipPocket: the
+  installed `addons_version`.
+- Machine: "Aquila" (the title bar's name). Bed: `axis_maximum` X × Y × Z from the toolhead. Link: `srtt` in ms,
+  `bytes_retransmit` and `bytes_invalid` from the mcu's stats.
+- Network: the phone's address, found with a UDP `connect` to 192.0.2.1 and `getsockname` (no packet is sent), then
+  `Dashboard :4400` and `Mainsail :4409`. With no network: `---`.
+
+#### Restart and the shutdown page (steps G and J)
+
+- **Restart Printer** (G): its popup "Restart printer?" defaults to Cancel, as every popup does. Confirm runs
+  `FIRMWARE_RESTART`.
+- **Firmware** (J, `firmware/kalico-dwin/src/stm32/dwin_uart.c`, fork-only):
+  - `config_dwin_knob oid=%c pin_a=%u pin_b=%u pin_click=%u pull_up=%c invert=%c`. The host sends it at config
+    time, from the same `encoder_pins` and `click_pin` as `[dwin_display]` (the pins are already in use by the
+    buttons, so it uses `allow_multi_use_pin`). It sets up three `gpio_in`s.
+  - Only while `sched_is_shutdown()`, `dwin_task` wakes itself on every pass and samples the pins without a timer.
+    It decodes the quadrature into a signed step count (the same state table as `buttons.c`'s host side) and
+    debounces the click (stable for 10 ms by `timer_read_time`), counting presses. While the MCU is running, nothing
+    changes: the `buttons` module owns the knob.
+  - `dwin_knob_query oid=%c` with `HF_IN_SHUTDOWN` replies `dwin_knob oid=%c steps=%hi clicks=%c` (running counts;
+    the host takes the differences).
+- **Host** (J):
+  - With `printer.is_shutdown()`, a reactor timer polls `dwin_knob_query` every 0.05 s. It turns steps into detents
+    by `encoder_steps_per_detent`, keeping the remainder, and passes them to `Ui.turn` and `Ui.click`.
+  - `_accepts_input` lets this input through in shutdown, and only this input. There is no beep: the beeper is a
+    timed pin.
+  - If the firmware has no `dwin_knob_query` (`mcu.try_lookup_command` returns None), it logs one INFO line, and the
+    shutdown page reads "FIRMWARE_RESTART from Mainsail" in place of "Click to restart".
+- **The `HALTED` page** (J): a third base page, chosen when `printer.is_shutdown()`. Changing to it resets the UI and
+  wakes the screen, as any base-page change does.
+  - Title "Printer halted". Below it, the first line of `printer.get_state_message()[0]`, wrapped to the screen's
+    width and cut to 5 lines. Then "Click to restart". The dashboard stays drawn below, frozen as today.
+  - A click opens `confirm_restart`. Confirm runs `FIRMWARE_RESTART` through `gcode.run_script`, which allows it
+    in shutdown. Cancel returns to the page.
+  - Lost communication with the MCU is out of scope: the screen is behind that same link.
+
+#### Unit tests
+
+- **Control navigation:** Control opens `control`; Level still shows "Not available yet"; Back returns with Control
+  selected; the menus hold the items above; `mpc` is left out on stock Klipper, and its autotune row appears only
+  with the macro.
+- **INFO and TOGGLE rows:** an INFO click gives no effect and no beep; a TOGGLE click flips and returns its effect;
+  the checkbox frame bytes for both states.
+- **Autotune:** confirm → the script, PID with the set temperature; the running page ignores the knob; a done run
+  shows the pending values and the save popup; Confirm → `SAVE_CONFIG`; Cancel → the menu; an error and an empty
+  pending set both → "Autotune failed"; refused while printing; the case-folded `pid_Kp` key.
+- **Screen settings:** variables override the options and out-of-range ones are ignored; each change sends
+  `SAVE_VARIABLE`; brightness sends a frame per detent; Sound off → no beep frame; Reverse flips a turn; no
+  `[save_variables]` → the notice once.
+- **Info:** the rows from fake objects; the address lookup failing → `---`.
+- **Shutdown:** the page's frames and its 5-line wrap; a polled click opens the popup and Confirm runs
+  `FIRMWARE_RESTART`; polled steps make detents with the remainder kept; reverse applies; no `dwin_knob_query` →
+  the Mainsail text and no polling; polling stops once the printer isn't shut down.
+- Firmware: build only (`scripts/build_aquila_dwin_firmware.sh`); its behaviour is checked on the printer.
+
 ## Steps
 
 Each step is one commit with its tests, and its result goes in this file. Each APK build bumps
@@ -547,6 +709,40 @@ order on the one command queue, `BEEP_TIME` and `BEEP_LEAD`. `addons_version` 20
   cold print longer than the 10-minute `screen_timeout`, the knob left alone from start to end: the screen goes dark
   and the end of the print lights it on the main page. Record `srtt`, `bytes_retransmit` and `bytes_invalid` as for
   the GATE.
+
+**G. Control, Temperature and Restart** (Claude Sonnet 5.5; design in "Control menu" under "Code changes"). The
+`control`, `temp`, `mpc` and `bedpid` menus, the `INFO` kind, `tune.py` and its pages, Restart Printer and its
+popup. No firmware, no config change. `addons_version` bump.
+- Unit tests: Control navigation, INFO rows, Autotune.
+- PC: walk Control > Temperature, and set a hotend and a bed target from there. Run a bed PID autotune at 60 from
+  the knob: check the running page, the results against the console's `PID_CALIBRATE` lines, and that Confirm saves
+  and restarts (the `printer.cfg` autosave block). Run it again and Cancel. The MPC menu shows the values and has
+  no autotune row. Restart Printer → Cancel, then Confirm.
+
+**H. Screen settings** (Claude Sonnet 5.5). The `adv` menu, the `TOGGLE` kind, the `sound` and `reverse_encoder`
+options, `[save_variables]` in `voxelab-aquila-kalico.cfg`. `addons_version` bump.
+- Unit tests: TOGGLE rows, Screen settings.
+- PC: each item changed, then Restart Printer: all four keep their values. Brightness follows the knob while
+  turning. Sound off is silent. Reverse flips the selection's direction, then set it back.
+
+**I. Info page** (Claude Sonnet 5.5). `addons_version` bump.
+- Unit tests: Info.
+- PC and phone: the versions match Mainsail's, the link numbers move, and the address is the phone's (the PC shows
+  its own).
+
+**J. Restart after a shutdown** (Claude Sonnet 5.5). Two commits: the firmware (`dwin_uart.c`, built with
+`scripts/build_aquila_dwin_firmware.sh`; the build needs the `klippocket-firmware` image), then the host (the
+`HALTED` page, polling, `_accepts_input`). `addons_version` bump.
+- Unit tests: Shutdown.
+- Printer: flash the new firmware first. With the old firmware the page must show the Mainsail text. Then cause a
+  shutdown three ways: `M112`; a host-side one (`SET_HEATER_TEMPERATURE` on a heater with its thermistor
+  unplugged, or a `verify_heater` fault, whichever Ken prefers); and an MCU-side one if one can be made safely.
+  Each time: the reason on the page, a turn moves the popup's choice, Cancel returns, and Confirm comes back to the
+  main page.
+
+**GATE 2** (Opus): the phone with G to J and the new firmware. A bed PID autotune saved from the knob, then a print
+of at least 30 minutes started from the knob, link numbers as for the first GATE. Then `M112` from Mainsail and a
+restart from the knob. The screen settings must survive the phone app restarting.
 
 ## Risks
 
