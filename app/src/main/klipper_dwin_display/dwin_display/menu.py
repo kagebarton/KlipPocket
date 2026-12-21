@@ -6,30 +6,39 @@
 # Marlin/src/lcd/dwin/proui/ (menus.cpp, dwin.cpp) and common/encoder.cpp.
 import collections
 
-from . import tram
+from . import tram, tune
 
 # The base pages, under any open menu or popup.
 MAIN, PRINT = "main", "print"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 TRAMMING = "tramming"
+CONTROL, TEMP, MPC, BEDPID = "control", "temp", "mpc", "bedpid"
 CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM = "confirm_stop", "confirm_print", "confirm_tram"
+CONFIRM_RESTART, CONFIRM_MPC, CONFIRM_BEDPID = "confirm_restart", "confirm_mpc", "confirm_bedpid"
 # The tramming wizard's pages, in the order it passes through them.
 TRAM_PROBING, TRAM_RESULT, TRAM_FAILED = "tram_probing", "tram_result", "tram_failed"
+# An autotune's pages: running, then its result or its failure.
+TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED = "tune_running", "tune_result", "tune_failed"
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
 # Tune, Pause/Resume, Stop.
 BUTTON_COUNT = {MAIN: 4, PRINT: 3}
-PRINT_BUTTON, PREPARE_BUTTON = 0, 1
+PRINT_BUTTON, PREPARE_BUTTON, CONTROL_BUTTON = 0, 1, 2
 TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 
 # Visible rows of a menu, Back included.
 ROWS = 6
 
-BACK, SUBMENU, ACTION, VALUE = "back", "submenu", "action", "value"
+BACK, SUBMENU, ACTION, VALUE, INFO = "back", "submenu", "action", "value", "info"
 
 NOT_AVAILABLE = "Not available yet"
 NOT_HOMED = "Home axes first"
 TOO_COLD = "Hotend too cold"
+NOT_WHILE_PRINTING = "Not while printing"
+
+# The bed PID autotune's target (ProUI's PREHEAT_1_TEMP_BED), kept by Ui and
+# edited as the Bed PID menu's Temperature row, whose snapshot key is this.
+BED_PID_KEY, BED_PID_TEMP = "bed_pid_temp", 60
 
 # Detents in the last RATE_WINDOW seconds, in one direction, and the
 # multiplier they earn. Starts lower than ProUI (x5 from about 20 detents a
@@ -53,6 +62,9 @@ class Item:
     - `relative`: the effect carries the change, not the new value;
     - `accel`: a fast spin multiplies the step (see Rate);
     - `guard`: "homed:<axis>" or "extrude", checked before the edit opens.
+
+    A VALUE with no `effect` only holds its number (the bed PID target). INFO
+    shows snapshot field `key` (to `decimals` places); a click does nothing.
     """
 
     def __init__(self, kind, caption, icon, *, target=None, effect=None, arg=None,
@@ -116,6 +128,19 @@ class Wizard:
         self.again = False
 
 
+class Autotune:
+    """An autotune's page of kind `kind` (tune.BED or tune.MPC): running (the
+    knob does nothing), the result (`rows`, with Confirm or Cancel to saving
+    selected by `yes`) or the failure (`message`)."""
+
+    def __init__(self, kind):
+        self.kind = kind
+        self.name = TUNE_RUNNING
+        self.rows = ()
+        self.message = ""
+        self.yes = False
+
+
 class Rate:
     """Encoder rate: the multiplier a run of detents has earned.
 
@@ -175,6 +200,7 @@ class Ui:
         # The Move menu's E value: 0 each time Move opens, then what the
         # last E move was sent to. No G-code: Klipper moves E relative here.
         self.e = 0.0
+        self.bed_pid_temp = BED_PID_TEMP
         self.reset(MAIN)
 
     def reset(self, base):
@@ -190,6 +216,13 @@ class Ui:
     def top(self):
         """The open Menu, Popup or Wizard, or None on the base page."""
         return self._stack[-1] if self._stack else None
+
+    @property
+    def on_info(self):
+        """Whether a click now lands on a read-only row, which gives no beep."""
+        top = self.top
+        return (isinstance(top, Menu) and self._edit is None
+                and top.items[top.selected].kind == INFO)
 
     @property
     def editing(self):
@@ -216,6 +249,9 @@ class Ui:
         elif isinstance(top, Popup):
             # ProUI hmiPopup: clockwise is Cancel, the other way is Confirm.
             top.yes = direction < 0
+        elif isinstance(top, Autotune):
+            if top.name == TUNE_RESULT:
+                top.yes = direction < 0
         elif isinstance(top, Wizard):
             if top.name == TRAM_RESULT:
                 # Again is on the left, as a popup's Confirm.
@@ -233,7 +269,9 @@ class Ui:
         if top is None:
             return self._click_base(snap)
         if isinstance(top, Popup):
-            return self._click_popup(top)
+            return self._click_popup(top, snap)
+        if isinstance(top, Autotune):
+            return self._click_autotune(top)
         if isinstance(top, Wizard):
             return self._click_wizard(top)
         if self._edit:
@@ -260,6 +298,27 @@ class Ui:
         if isinstance(wizard, Wizard) and wizard.name == TRAM_PROBING:
             wizard.name, wizard.message = TRAM_FAILED, message
 
+    def tune_done(self, rows):
+        """The autotune finished with `rows`, (caption, text) pairs. Ignored if
+        its page is gone (a print started) or not running."""
+        page = self.top
+        if isinstance(page, Autotune) and page.name == TUNE_RUNNING:
+            page.name, page.rows = TUNE_RESULT, rows
+
+    def tune_failed(self, message):
+        """The autotune failed with `message`; see tune_done."""
+        page = self.top
+        if isinstance(page, Autotune) and page.name == TUNE_RUNNING:
+            page.name, page.message = TUNE_FAILED, message
+
+    def value_of(self, key, snap):
+        """What a VALUE or INFO row shows: a number Ui holds, else the snapshot's."""
+        if key == "e":
+            return self.e
+        if key == BED_PID_KEY:
+            return self.bed_pid_temp
+        return snap[key]
+
     def _push(self, page):
         if isinstance(page, Menu) and page.name == MOVE:
             self.e = 0.0
@@ -271,6 +330,8 @@ class Ui:
                 self._push(self._build(FILES))
             elif self.button == PREPARE_BUTTON:
                 self._push(self._build(PREPARE))
+            elif self.button == CONTROL_BUTTON:
+                self._push(self._build(CONTROL))
             else:
                 self.notify(NOT_AVAILABLE, snap)
         elif self.button == TUNE_BUTTON:
@@ -281,17 +342,38 @@ class Ui:
             self._push(Popup(CONFIRM_STOP, "Stop Print"))
         return None
 
-    def _click_popup(self, popup):
+    def _click_popup(self, popup, snap):
         if popup.name == CONFIRM_PRINT and popup.yes:
             self._stack.clear()
             return Effect("print", popup.text)
         self._stack.pop()
-        if popup.name == CONFIRM_STOP and popup.yes:
+        if not popup.yes:
+            return None
+        if popup.name == CONFIRM_STOP:
             return Effect("cancel")
-        if popup.name == CONFIRM_TRAM and popup.yes:
+        if popup.name == CONFIRM_RESTART:
+            return Effect("restart")
+        if popup.name == CONFIRM_TRAM:
             self._stack.append(Wizard())
             self._tramming = True
             return Effect("tram")
+        if popup.name in (CONFIRM_BEDPID, CONFIRM_MPC):
+            if snap["printing"]:
+                self.notify(NOT_WHILE_PRINTING, snap)
+                return None
+            if popup.name == CONFIRM_MPC:
+                self._stack.append(Autotune(tune.MPC))
+                return Effect("autotune_mpc")
+            self._stack.append(Autotune(tune.BED))
+            return Effect("autotune_bed", self.bed_pid_temp)
+        return None
+
+    def _click_autotune(self, page):
+        if page.name == TUNE_RUNNING:
+            return None
+        self._stack.pop()
+        if page.name == TUNE_RESULT and page.yes:
+            return Effect("save_config")
         return None
 
     def _click_wizard(self, wizard):
@@ -312,6 +394,8 @@ class Ui:
                 return Effect("mesh_load")
         elif item.kind == SUBMENU:
             self._push(self._build(item.target))
+        elif item.kind == INFO:
+            pass
         elif item.kind == ACTION:
             if item.confirm:
                 self._push(Popup(item.confirm, item.arg))
@@ -337,8 +421,7 @@ class Ui:
         if refusal:
             self.notify(refusal, snap)
         else:
-            start = self.e if item.key == "e" else snap[item.key]
-            self._edit = Edit(item, start, item.lo, item.hi)
+            self._edit = Edit(item, self.value_of(item.key, snap), item.lo, item.hi)
 
     def _turn_edit(self, direction, eventtime):
         edit = self._edit
@@ -363,5 +446,9 @@ class Ui:
             return None
         if item.key == "e":
             self.e = edit.value
+        elif item.key == BED_PID_KEY:
+            self.bed_pid_temp = edit.value
+        if item.effect is None:
+            return None
         arg = edit.change_from(edit.opened) if item.relative else edit.value
         return Effect(item.effect, arg)
