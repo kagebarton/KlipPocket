@@ -1652,3 +1652,46 @@ Worksheet: the confirm-to-print popup set back to `printer`; the Stop button and
 (ten stops on the phone; Stop during a long `M109` wait still untested).
 
 Guessed: none; no code changed.
+
+### G. Control, Temperature and Restart (2026-12-21, Claude Sonnet 5.5)
+
+Commit `2b04ab4`, built on `feat/dwin-control` after merging `aquila` in (the branch's plan copy kept). Not run on the PC or the
+printer: the walk-through under "Steps, G" is Ken's.
+
+- **Menus:** Control opens from the main page, with Temperature and Restart Printer. Advanced Settings (step H) and
+  Info (step I) come with their steps. Temperature holds Hotend Temp, Bed Temp, Fan Speed (Tune's own rows, now
+  built by shared functions in `screens.py`), MPC Settings and Bed PID Settings. `INFO` is a new row kind for the
+  read-only values (`menu.Item`); a click does nothing and gives no beep (`Ui.on_info`, asked from `_on_click`).
+  Bed PID Settings holds the autotune row, a Temperature row (60, 40 to the bed's top, held by `Ui` like the E
+  counter, not saved) and Kp, Ki, Kd. MPC Settings holds the five constants, and the autotune row when the config
+  defines `[gcode_macro MPC_TUNE_HOTEND]`.
+- **Snapshot:** `state.read` gains `bed_kp/ki/kd` (gain x 255, as `printer.cfg` writes them) and `mpc_power`,
+  `mpc_capacity`, `mpc_response`, `mpc_ambient`, `mpc_fan` (the fan's list gives its last, the full-fan value). A
+  control without them gives `None`, drawn `---`. `state.limits` gains `mpc` (Kalico has registered `MPC_CALIBRATE`)
+  and `mpc_tune` (the macro exists).
+- **Autotune:** `tune.py` holds the scripts and reads the new values from `configfile`'s
+  `save_config_pending_items` (section = the heater's name, options compared in lower case). `Actions` takes a
+  fourth argument, `on_tune(rows, message)`, as `on_tram`; `DwinDisplay._on_report` is the one place both enter
+  (the tramming report moved onto it). `menu.Autotune` is the page model: running (knob ignored), result, failed.
+  Refused while printing with "Not while printing".
+- **Restart:** `confirm_restart` runs `FIRMWARE_RESTART`. `SAVE_CONFIG` is the result page's Confirm.
+- `addons_version` 21. Tests: `test_dwin_display` 383 run, OK; the full Python suite 601 run, OK, 8 skipped.
+
+Guessed:
+- **The result page carries its own question.** The spec says the "Save and restart?" popup opens over the results
+  page. The popups are whole pages, so one on top would hide the values. The result page lists the values, asks
+  "Save and restart?" and has the Confirm and Cancel buttons itself (as the tramming result has Again and Done).
+  Ken sees this on the PC walk; changing it back to a window popup is a drawing change only.
+- **Popup icons:** every new confirm popup uses the stop popup's icon (78) and its own title.
+- **Icons from ProUI's header:** the plan's "Bed PID Settings (10)" is `ICON_PIDBed`, which `dwin_set.h` defines as
+  `ICON_BedTemp` (47); the read-only rows use `ICON_PIDValue` (`ICON_Contact`, 57), the restart row `ICON_Reboot`
+  (44).
+- **MPC captions** are cut to fit beside the value cells ("Heater Power W", "Heat Capacity J/K", "Sensor Resp.",
+  "Ambient W/K", "Fan Coeff. W/K"): a longer caption would be painted over by the value's padding.
+- **Result rows:** the MPC result lists the four values `MPC_CALIBRATE` writes, not the heater power (the user's
+  config value). Values are shown as Klipper stored them, cut to 22 characters.
+- **A run with no new values** shows "No new values" on the failure page.
+- **The MPC Settings item** is shown when Kalico has registered `MPC_CALIBRATE` (an MPC extruder), not on every
+  Kalico config.
+- **The running page** shows "Tuning..." and "actual / target" in the head font, redrawn each tick; nothing in
+  the plan fixed its layout.
