@@ -164,3 +164,56 @@ the Marlin values as fallback. Then L3 needs A0 first (Ken's push).
 - No fan, no filament, sensor noise 0.2 K (the kit's), seed 1. A and R are the Marlin A 0.0654 and R in {0.2673, 0.35...}.
 - The 5% PWM hold uses the real `Heater.set_pwm` with `min_pwm_change` 0.05 and `lost_update_tolerance` 3; Marlin mode
   has neither and does not round the PWM to 1/127.
+
+## L2 (finish). Kalico-mode ranking and seed values (2026-12-21)
+
+Code: `docs/dev/pc-harness/mpc/robust.py` (new: a candidate and its neighbours, noise seeds 1-5). Commands:
+`rank.py --mode kalico --grid kit` (3528 settings, 126 within the caps), `--grid near` (780 settings, 73 within the
+caps), `robust.py --cands ...`. Raw output in `.local/mpc/out/rank-kalico-{kit,near}.{txt,json}` (git-ignored).
+Caps as before: cold max 1.5 K, step max 1.0 K, down under 1.0 K, PETG-start peak 1.0 K. Worse of the two plant fits
+(L3.0, L2.0). The ranking key is PETG wait + 0.2 x 220-to-240 release.
+
+**Seed (L3): `C17 M1 K0.03 D6`, R 0.2673, A 0.0654** (`dead_time: 6`, `side_heat_capacity: 1`, `side_transfer: 0.03`;
+C and R only matter if `block_heat_capacity` and `sensor_responsiveness` are not already tuned to them).
+Predicted, Kalico mode, worst of both fits and noise seeds 1-5:
+
+| | Seed `C17 M1 K0.03 D6` | Marlin values `C16 M2 K0.05 D5.5` (fallback) |
+|---|---|---|
+| PETG wait at the wiper | 26-27 s (seeds 1-5: 26 26 26 27 26) | 24 s |
+| PETG peak over 240 | +0.8 K (0.40-0.81) | **+1.6 K** (1.25-1.56) |
+| Cold start: release after 200 C | 28.8 s | 20.8 s |
+| Cold start: peak | +0.6 K | +1.0 K |
+| 220 to 240: release / peak | 22 s / +0.7 K | 21 s / +1.1 K |
+| 240 to 220: dip under 220 | 0.7 K | 1.0 K |
+| Within the caps | 5 of 5 seeds | 0 of 5 (PETG peak, up max 1.1, down 1.0 at the cap) |
+
+Seed 1 alone, Marlin values: wait 24.0 s, peak +1.4 K (as the entry above). The Marlin values stay the fallback
+(plan: GATE 1 failing means Marlin values, then a re-rank), but in Kalico mode they exceed the 1.0 K margin and the
+2 K cap is 0.4 K away on the worst seed, after allowing for the simulator reading overshoot 0.6-1.3 K low.
+
+Robustness: the seed and all six neighbours (C +-1, D +-0.5, K one grid step: C16/C18, D5.5/D6.5, K0.05, M and R
+fixed) pass the caps on all five seeds (C16 M1 K0.03 and C16 M1 K0.05 at D6 do too; 35 of 35 runs each). Only 5 of the
+780 near-grid settings with M above 0 have all neighbours passing (seed 1); these three were checked on 5 seeds.
+**D is the cliff.** At D5.5 the C18, C19 and C17 K0.05-0.07 settings fail their own D-0.5 neighbour: `C18 M1 K0.05 D5.5`
+is the top of both rankings (wait 23 s, peak 1.0 K) but at D5 it peaks 2.0 K, and at C19 1.7 K. An underestimate of D
+is the failure, an overestimate only costs time (D6.5 of the seed: wait up to 30 s, cold release 38.6 s). So the
+seed takes D6, not the first-ranked D5.5.
+
+Other observations:
+- **M1, not the Marlin M2**, wins in Kalico mode: M2 settings that pass the caps rank behind M1 ones (`C15 M2 K0.03 D5.5`
+  wait 26 s, peak 1.0). The M0 (no side mass) settings pass too, but their cold release is 46-54 s (the 1 K release
+  window against slow ringing), against 20-30 s with M1.
+- The cold-start release (28.8 s on the seed) is not in the ranking key and jumps in steps of about 25 s with the
+  K and D (e.g. `C17 M1 K0.07 D6`: 42.6 s, `C17 M1 K0.1 D6`: 51.6 s), so K0.03 was also picked to stay low there.
+- **The margin on the goal is thin.** Decision 1 asks for no worse than Marlin's 27.0 s at the wiper. The seed
+  predicts 26-27 s; my Marlin-mode check read 26.6 s against the printer's 27.0 s (0.4 s low), so it may come out
+  at 27 or just over. The faster neighbours (`C18 M1 K0.05 D6`: 24 s, peak 0.8 K, passes 5 of 5 seeds; `C18 M1 K0.05
+  D5.5`: 23 s) have a failing D-0.5 neighbour or sit on the cap, which is why they are not the seed. GATE 1 decides.
+- Not run: Gradle (no Android SDK on this machine). Python: 43 passed (`pytest docs/dev/pc-harness/mpc`).
+
+**Guessed:**
+- "Not a cliff edge" means: C +-1, D +-0.5 and K one grid step (0.03/0.05/0.07/0.1) all pass the caps on seeds 1-5,
+  M and R held. The plan does not define it.
+- Only the sensor noise seed varies (1-5); there is no variation of the plant, the fits, fan or filament.
+- The seed R 0.2673 and A 0.0654 are the Marlin values the grids were built on, not re-measured.
+- Preferring D6 over the first-ranked D5.5 for a 3 s slower predicted PETG wait is my judgement of the trade-off.
