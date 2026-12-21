@@ -77,7 +77,7 @@ For the rest, propose an open-issues entry for any real one not worth fixing now
 ## Commits
 
 - Group by feature, not file—each commit coherent and self-contained. Tests ride with the code they exercise.
-- Before committing: build or compile the changed code, strip debug logging, and read `git diff --cached` against what you intended.
+- Before committing: strip debug logging and read `git diff --cached` against what you intended. Android code is compiled and tested by CI after the push, not here; build or run firmware and Python changes locally first.
 - Commits headed upstream use upstream's conventional style (`feat(scope): ...`, `fix(...)`); fork-only commits use a plain sentence.
 
 ## Environment
