@@ -25,9 +25,9 @@ if [ ! -f "$dest/.kit-rev" ] || [ "$(cat "$dest/.kit-rev")" != "$rev" ]; then
   echo "$rev" > "$dest/.kit-rev"
 fi
 
-# numba: the kit's closedloop.py needs it. pytest: for test_mpc_lag.py. requests and websockets are only for
+# numba: the kit's closedloop.py needs it. pytest and jinja2: for test_mpc_lag.py (jinja2 is for Kalico's configfile). requests and websockets are only for
 # the kit's OctoPrint scripts, which this harness doesn't run.
-pkgs="numpy scipy numba pytest"
+pkgs="numpy scipy numba pytest jinja2"
 if [ ! -d "$dest/venv" ]; then
   if command -v uv >/dev/null; then
     uv venv -q "$dest/venv"

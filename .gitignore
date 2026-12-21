@@ -48,3 +48,4 @@ dist/
 
 # PC harness scratch (kits, venvs)
 /.local/
+/docs/dev/pc-harness/mpc/__pycache__/

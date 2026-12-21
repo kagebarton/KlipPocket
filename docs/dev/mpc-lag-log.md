@@ -29,3 +29,58 @@ own output; for example the 376 s step to 240 on `cold1.log`: real +2.0 K, sim +
   `mpc-tuning/` because the kit's `fit_path` only searches `fits/` for bare names.
 - The kit runs without `python -I` (it imports its own `common.py` from its directory). It is Ken's own code,
   not downloaded data.
+
+## L1. Model MPC dead time and side mass (2026-12-21)
+
+Code: `mpc_lag.py` (new, no Klipper imports), hooks in `control_mpc.py` (`temperature_update`, `cmd_MPC_SET`,
+`get_status`, `_load_profile`, `MpcCalibrate.run`), options in `heaters.py`. Both klippy copies
+(`app/src/main/kalico/` and `app/src/main/assets/kalico/`) carry the same three files. New options in
+`[extruder]`: `dead_time` (0-8 s), `side_heat_capacity` (M, J/K), `side_transfer` (K, W/K), all default 0.
+`MPC_SET`: `DEAD_TIME=`, `SIDE_HEAT_CAPACITY=`, `SIDE_TRANSFER=`. Status: `temp_side`.
+
+Tests (`.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc/test_mpc_lag.py`): 33 passed in 0.5 s.
+- D, M, K = 0: all 1600 ticks of `stock_golden.scenario` (0.3 s ticks with jitter, a 1.7 s gap, 931 ticks in
+  the linear range) equal the record captured from the unmodified `control_mpc.py`
+  (`docs/dev/test-data/mpc-stock-golden.json`), bit for bit.
+- Against a reference written from Marlin's equations (whole 0.25 s ticks, toy plant with a heater delay),
+  `rel 1e-6`: (D0 M0), (D5.5), (M2 K0.05), (D5.5 M2 K0.05) and (D3 M8 K0.4) all match tick by tick.
+- Toy plant, heater acting 5.5 s late, step 150 to 170 C: overshoot 1.25 K stock, 0.03 K with D5.5.
+- Mutations of `mpc_lag.py` all fail the suite: loss sign flipped (6 tests fail), no side term in the plan (4),
+  seed overwritten by the first record (3), `delayed_power` returns `last_power` (7), side mass never advanced (5).
+- Config load, through Kalico's real `ConfigWrapper` and `heaters.py`: defaults 0; `dead_time` 8.5, -1, nan,
+  `side_heat_capacity` -2, `side_transfer` -0.05 and a K above the step limit are rejected.
+- Real klippy (`docs/dev/pc-harness/setup.sh` kit, no MCU attached) on `voxelab-aquila-kalico.cfg`: loads as it is,
+  and with `dead_time: 5.5 / side_heat_capacity: 2 / side_transfer: 0.05` (stops at the missing serial port,
+  after the config). `dead_time: 9` gives `Option 'dead_time' in section 'extruder' must have maximum of 8.0`.
+  `side_transfer: 5` with M2 gives `side_transfer must be under 1.8260 for block_heat_capacity=20.99 and
+  side_heat_capacity=2`.
+- `python3 -m unittest discover -s app/src/test/python`: 535 tests, OK, 8 skipped (137 s).
+- **Gradle unit suite: not run.** This machine has no Android SDK and no `~/.gradle`. The Kotlin tests that read
+  klippy sources (`BundleRulesTest`) check other files and strings.
+
+**Guessed:**
+- `PID_PROFILE SAVE` isn't hooked. §3.1 lists it, but this Kalico refuses to save MPC profiles ("Saving [mpc]
+  profiles with PID_PROFILE SAVE is not supported"), so there is nothing to extend. Only the profile parsing
+  has the new options.
+- `delayed_power(now, dt, last_power)` averages the history over the model step's window `[now-D-dt, now-D]`
+  instead of sampling one instant, because Kalico's ticks are irregular. It equals Marlin's sample when D is a
+  whole number of ticks (the reference test relies on that). With D = 0 it returns `last_power` untouched.
+- The first record of a swapped-in control seeds the history at minus infinity: the heater's `last_pwm_value`
+  times `heater_power` acts for all time before the first update. (A first version seeded at the first tick
+  and the first `record` overwrote it; found while writing the reference test.)
+- The plan's losses use `planned_block` for the filament loss as well as the ambient loss. The in-flight heat
+  leaves out the filament loss, as Marlin does (open question 4).
+- `side_transfer` stability limit is `K * dt * (1/C + 1/M) < 1` at dt = 1 s, the longest step
+  `temperature_update` allows, because Kalico's ticks vary. Marlin checks at its fixed 0.16 s, so this is
+  stricter (K < 1.83 at C20.99 M2; Marlin's would be 6.2). Checked at config load (skipped if
+  `block_heat_capacity` isn't set yet) and in `MPC_SET`, which checks against the C the same command sets.
+  It rejects, never clamps, as `9df7e90b3` does.
+- Stock `MPC_CALIBRATE` zeroes the lag in its own internal model and, if the config has dead time or side
+  mass, prints a note that the saved C and R are lumped values and the three options should go back to 0.
+  Not in the plan. Without it, a stock calibration with D/M/K set would mix the lumped fit with the lag terms.
+- `temp_side` in the status equals the block when M = 0.
+- A new golden file, `mpc-stock-golden.json`, so "identical to stock" is checked against what stock produced
+  rather than against a reimplementation. After a vendor merge that changes the model on purpose, regenerate
+  it with `stock_golden.py --write` on a tree whose `control_mpc.py` is stock.
+- `docs/dev/pc-harness/setup.sh` (the existing kit) got the same `python3 -m venv` fallback as the new
+  `mpc/setup.sh`, and its serial directory was patched in a scratch copy only, for the klippy config loads above.
