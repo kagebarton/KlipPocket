@@ -17,7 +17,7 @@ Refactor only code you're touching, when it's hard to follow, does too much (a c
 
 JUnit unit tests in `app/src/test` (no device needed); Compose UI tests in `app/src/androidTest`. Test business logic and integration, skip trivial getters/setters. A firmware or `printer.cfg` change is tested on the printer, and the result goes in the plan.
 
-While building, run only the tests for the classes you change (`--tests '<pattern>' --fail-fast`). Before each commit and at a gate run the full unit suite without `--fail-fast`, so every failure shows, and show only its tail.
+No computer of Ken's builds Android locally; the fork's CI runs the whole unit suite on every push. A phase ends on a green run. Read a failure with `gh run view <id> -R kagebarton/KlipPocket --log-failed | tail -40`; the test count is in the `kotlin-tests` annotation.
 
 ## Test Data
 
@@ -82,7 +82,7 @@ For the rest, propose an open-issues entry for any real one not worth fixing now
 
 ## Environment
 
-Build and test commands are in `docs/build-app.md`. Unit tests: `./gradlew :app:testArm64DebugUnitTest`. Firmware builds run in Docker (`firmware/`, `scripts/build_*_firmware.sh`; see `docs/build-firmware.md`).
+Build and test commands are in `docs/build-app.md`. Unit tests: `./gradlew :app:testArm64DebugUnitTest`, run by CI (`.github/workflows/build-aquila-apk.yml`: tests, then the signed arm64 APK, on every push to `aquila`, `feat/**` and `fix/**` except docs-only ones). Firmware builds run in Docker (`firmware/`, `scripts/build_*_firmware.sh`; see `docs/build-firmware.md`).
 
 ## Branches, Plans and Open Issues
 
@@ -92,6 +92,6 @@ Ken works from two computers: `git fetch origin` before touching a branch, and n
 - **`aquila`** is the landing branch and the fork's GitHub default: finished work only, plus the Aquila config, fork CI and open issues. It picks up upstream by merging `main` in; never rebase it.
 - **Features:** each Medium or Large one gets its own branch cut from `aquila`, carrying its plan, log and cited test data. It lands on `aquila` when Ken calls it done. Nothing goes upstream until Ken decides. Starting, landing, upstream branches and archive tags are in `feature-process`.
 - **Pushing:** push your branch at every phase end and gate, and before a session stops with commits unpushed (or say why not). Force-pushes, deleting branches and anything on Brozinga/KlipPocket need Ken's OK.
-- **Phone builds:** the phone holds one APK. A test build is one feature branch (which already holds `aquila`), built by the workflow on `aquila` (`redmi-phone-test`). Two features at once means a throwaway combined branch, deleted after the test.
+- **Phone builds:** the phone holds one APK. A test build is one feature branch (which already holds `aquila`); the artifact of its push run is the phone build (`redmi-phone-test`). Dispatch the workflow by hand only for a ref nobody pushed (a combined branch, a tag, an upstream branch). Two features at once means a throwaway combined branch, deleted after the test.
 - **`printer.cfg`:** `aquila`'s `firmware/printer-configs/voxelab-aquila-kalico.cfg` is what the phone runs. A feature's test edits go on the phone only for its test, and its log says when the phone went back to `aquila`'s copy.
 - **Open issues:** `docs/dev/open-issues.md` opens with **Open branches** (each open branch, what it's for, where it stands), then the issues. Past ~20 KB, split the issues into area files under `docs/dev/open-issues/` and keep the file as their index.

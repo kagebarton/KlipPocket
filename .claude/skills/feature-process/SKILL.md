@@ -34,11 +34,11 @@ On the feature branch, in `docs/dev/`, kebab-case names (e.g. `webrtc-camera-pla
   - `docs/dev/<feature>-plan.md`, the spec: goal, Ken's rulings, phases, gates, commits. Edited in place as rulings change; keep it under ~15 KB.
   - `docs/dev/<feature>-log.md`, the Results log: append-only, raw tables and full provenance, no verdicts. A cold resume reads only its last entry; read more when a decision needs it.
 
-A gate is a check only Ken can make: a print, a look at a screen, a ruling. Passing tests is a commit condition, not a gate.
+A gate is a check only Ken can make: a print, a look at a screen, a ruling. A green CI run on the push is a condition for ending a phase, not a gate.
 
 The builder ends each phase's log entry with a **Guessed** line: where the spec was silent and what it chose. Reviewers start there.
 
-Push the branch at each phase end and gate, and before the session stops with commits unpushed.
+Push the branch at each phase end and gate, and before the session stops with commits unpushed, then wait for a green CI run.
 
 ## 4. Review lines
 
@@ -49,9 +49,9 @@ Always include the production profile from CLAUDE.md Review Triage in the prompt
 
 ## 5. Landing on aquila
 
-When Ken calls the feature done. Sonnet's job, never Haiku's. Merge `origin/aquila` into the branch first if it has moved, and rebuild and test there. Then copy the code commits onto `aquila` one by one, in order, with their messages: no merges, no squash, no plan-only commits. Strip the feature's plan, log and test data (`docs/dev/<feature>*`, `docs/dev/test-data/` files it added) from mixed commits. PC-harness scripts land as tools. Of the plans, `aquila` carries only open issues.
+When Ken calls the feature done. Sonnet's job, never Haiku's. Merge `origin/aquila` into the branch first if it has moved, then push and wait for green. Then copy the code commits onto `aquila` one by one, in order, with their messages: no merges, no squash, no plan-only commits. Strip the feature's plan, log and test data (`docs/dev/<feature>*`, `docs/dev/test-data/` files it added) from mixed commits. PC-harness scripts land as tools. Of the plans, `aquila` carries only open issues.
 
-Recipe that works: `git cherry-pick --no-commit <sha>`, `git rm --cached -f <plan files>` and delete those files, check for unmerged paths, `git commit -C <sha>`. Check after every commit; don't loop blind. For a long branch, rehearse on a throwaway worktree of `aquila` first. Build and run the full unit suite on `aquila` before pushing.
+Recipe that works: `git cherry-pick --no-commit <sha>`, `git rm --cached -f <plan files>` and delete those files, check for unmerged paths, `git commit -C <sha>`. Check after every commit; don't loop blind. For a long branch, rehearse on a throwaway worktree of `aquila` first. Before pushing `aquila`, `git diff <branch> aquila -- . ':!docs/dev'` must be empty; the push run on `aquila` confirms.
 
 If the feature changed `printer.cfg`, `aquila`'s copy must now match what the phone runs: say so to Ken, with the diff, before pushing. Then retire the branch (§7).
 
@@ -59,7 +59,7 @@ If the feature changed `printer.cfg`, `aquila`'s copy must now match what the ph
 
 Only when Ken asks for an upstream PR; landing on `aquila` never implies one. Sonnet's job, never Haiku's. Cut a branch from `upstream/main` named in upstream's style (`feat/...`, `fix/...`). Copy the upstreamable commits onto it one by one, in order: no merges, no squash, no plan-only or Aquila-only commits. Strip `docs/dev/` edits from mixed commits; reword messages to upstream style where needed.
 
-Recipe that works: `git cherry-pick --no-commit <sha>`, `git rm --cached -f docs/dev/<files>` and delete those files, check for unmerged paths, `git commit -C <sha>` (or `-c` to reword). Check after every commit; don't loop blind. Build and run the unit suite on the branch before pushing. Opening the PR on Brozinga/KlipPocket is outward-facing: confirm with Ken first.
+Recipe that works: `git cherry-pick --no-commit <sha>`, `git rm --cached -f docs/dev/<files>` and delete those files, check for unmerged paths, `git commit -C <sha>` (or `-c` to reword). Check after every commit; don't loop blind. Push the branch to origin, then dispatch CI with `-f ref=<branch>` and wait for green (see the workflow header). Opening the PR on Brozinga/KlipPocket is outward-facing: confirm with Ken first.
 
 ## 7. Retiring a branch
 
