@@ -718,15 +718,21 @@ popup. No firmware, no config change. `addons_version` bump.
   the knob: check the running page, the results against the console's `PID_CALIBRATE` lines, and that Confirm saves
   and restarts (the `printer.cfg` autosave block). Run it again and Cancel. The MPC menu shows the values and has
   no autotune row. Restart Printer → Cancel, then Confirm.
+- **Review** (Ken, 2026-12-21): `/code-review high <range>` over G's commits, after the PC walk-through, naming
+  the files, "Control menu" under "Code changes", G's Guessed lines and three finder angles (correctness, simplicity,
+  robustness).
 
 **H. Screen settings** (Claude Sonnet 5.5). The `adv` menu, the `TOGGLE` kind, the `sound` and `reverse_encoder`
 options, `[save_variables]` in `voxelab-aquila-kalico.cfg`. `addons_version` bump.
 - Unit tests: TOGGLE rows, Screen settings.
+- **Review:** Self-Review covers it (rows, toggles and a `SAVE_VARIABLE` call), unless H's Guessed lines say
+  otherwise.
 - PC: each item changed, then Restart Printer: all four keep their values. Brightness follows the knob while
   turning. Sound off is silent. Reverse flips the selection's direction, then set it back.
 
 **I. Info page** (Claude Sonnet 5.5). `addons_version` bump.
 - Unit tests: Info.
+- **Review:** Self-Review covers it (read-only rows from existing objects).
 - PC and phone: the versions match Mainsail's, the link numbers move, and the address is the phone's (the PC shows
   its own).
 
@@ -739,6 +745,8 @@ options, `[save_variables]` in `voxelab-aquila-kalico.cfg`. `addons_version` bum
   unplugged, or a `verify_heater` fault, whichever Ken prefers); and an MCU-side one if one can be made safely.
   Each time: the reason on the page, a turn moves the popup's choice, Cancel returns, and Confirm comes back to the
   main page.
+- **Review** (Ken, 2026-12-21): `/code-review high <range>` over both commits, with the firmware first in the
+  prompt, a shutdown-time reader that runs with every timer cleared; same angles and inputs as G.
 
 **GATE 2** (Opus): the phone with G to J and the new firmware. A bed PID autotune saved from the knob, then a print
 of at least 30 minutes started from the knob, link numbers as for the first GATE. Then `M112` from Mainsail and a
