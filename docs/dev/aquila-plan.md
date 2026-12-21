@@ -256,8 +256,8 @@ octo4a.
 
 KlipPocket's camera (`service/CameraService.kt`) encodes YUV frames to JPEG and serves MJPEG over
 its own socket server on port 8889. octo4a has a WebRTC camera that is already tuned on this phone.
-The port is planned in [`webrtc-camera-plan.md`](webrtc-camera-plan.md): design, commits, and an
-on-device GATE that holds the PR. Code goes on `feat/webrtc-camera`, cut from `main` at `a67453b`.
+The port is planned in `docs/dev/webrtc-camera-plan.md` on `feat/webrtc-camera`: design, commits, and an
+on-device GATE that holds the PR. Code goes on `feat/webrtc-camera` (first cut from `main` at `a67453b`, rebuilt on `aquila` 2026-12-21).
 
 Decided 2026-12-08:
 
