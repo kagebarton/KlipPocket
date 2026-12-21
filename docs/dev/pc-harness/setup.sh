@@ -11,10 +11,18 @@ src=$repo/app/src/main/kalico/klippy
 serial_dir=/dev/serial/by-id
 
 mkdir -p "$dest"
-[ -d "$dest/venv" ] || {
-  uv venv -q "$dest/venv"
-  uv pip install -q --python "$dest/venv/bin/python" pyserial cffi greenlet jinja2 markupsafe numpy
-}
+pkgs="pyserial cffi greenlet jinja2 markupsafe numpy"
+if [ ! -d "$dest/venv" ]; then
+  if command -v uv >/dev/null; then
+    uv venv -q "$dest/venv"
+    # shellcheck disable=SC2086
+    uv pip install -q --python "$dest/venv/bin/python" $pkgs
+  else # no uv on this machine
+    python3 -m venv "$dest/venv"
+    # shellcheck disable=SC2086
+    "$dest/venv/bin/python" -m pip install -q $pkgs
+  fi
+fi
 
 rm -rf "$dest/klippy"
 cp -r "$src" "$dest/klippy"
