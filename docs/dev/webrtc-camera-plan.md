@@ -1896,6 +1896,25 @@ green). Ken's browser was Firefox; Fluidd was not tested (Ken doesn't use it), s
 4. **Opening Mainsail opens the camera.** Mainsail's pre-existing MJPEG camera entry started `/stream` as soon as Mainsail loaded, with the camera tile "closed" on the page: by design (§1 on-demand), but it spoils any test that needs a closed camera while Mainsail is open.
 5. **The "Closing WebRTC peer" log comes 15 s after the viewer leaves**, not at once (`disconnected for 15s`); G11 says 30 s, so it holds.
 
+### Phase 8 fixes (2026-12-20): built, not yet tried on the phone
+
+Three small changes from `/home/ken/gate-evidence-2026-12-19/phase8-investigation/FINDINGS.md` (issues 4 and 1), on `feat/webrtc-camera` on top of d32456a. Written after FINDINGS.md's drafts, checked against the code, not pasted.
+
+| Commit | Hash | What | Tests |
+|---|---|---|---|
+| Firefox without RTX | 79336d3 | `WebRtcSignal.isFirefox` (an `o=mozilla` origin line) and `withoutRtx` (drops every RTX payload type: its rtpmap, fmtp and rtcp-fb lines and its number on the m= line); `WebRTCManager.forPeer` applies `preferH264`, then `withoutRtx` for Firefox only, for both the offer we answer and the answer we receive | `WebRtcSignalRtxTest`: the real Firefox and Chrome answers saved in `rtc/out-e4-ff.jsonl` and `out-e4-ch.jsonl` (trimmed), plus an SDP with no RTX, unchanged |
+| Start estimate 2.5 Mbit/s | f04f8f5 | `START_BITRATE_BPS` 1,000,000 to 2,500,000: a failed start-up probe then costs little | none (a constant) |
+| Wi-Fi lock while a viewer is connected | 946a17d | `WIFI_MODE_FULL_HIGH_PERF` lock `BeamKlipper::WebRtcHiPerfLock`, owned by `WebRTCManager`, taken in `newPeer` before the peer connection exists, released 30 s after the last peer closes (a new peer in that time cancels it) and at once on `release()`. The timing is `utils/LingeringHold.kt`; every call runs on `peerEvents`. FINDINGS.md's draft put the lock in `CameraService.acquireLocks()`, for as long as the service runs: not used | `LingeringHoldTest`, 11 cases with a fake clock |
+
+**CI:** run 50696932074 on `ci/webrtc-gate8` = `origin/aquila` + merge of 946a17d + the CI workflow, green on the first run: 689 Kotlin tests run, 0 failed, 4 skipped; Python tests and all six APKs build. The branch was deleted on 2026-12-20 (local and origin). Signer digest 43dca23b8d16850fd3f77f597e45d0f2496699dfb95685287510437377ac9ae2, Ken's debug key. Artifact `KlipPocket-arm64`, sha256 45ed908533ecf4f99644156a47259c80a4bde9742f067944b443f27a7959790b. No lint warning for the deprecated lock mode (CI runs only lintVital). `WebRTCManager` can't be compiled outside Gradle (libwebrtc), so CI was its first compile; the pure parts were also compiled and run here with Gradle's bundled Kotlin compiler (22 of 22 tests pass).
+
+**Phone: nothing tried.** The APK was not installed. To do, from FINDINGS.md:
+
+- Firefox (issue 4): `view2.sh` with `RUNNER=run-ff.sh` plus the 60 s drop rule, without `nortx`; pass is about 0 lost and no second with fewer than 5 frames decoded; the same for Chrome; one Mainsail open in Firefox.
+- Start estimate (issue 1a): `exp2.sh` (snapshot first, gaps of 6, 10 and 20 s, 24 sessions) with `vendor.vidc.debug.level` 3; pass is `cfg` about 2.35M, no target below 1.9M after the first second, every session at 2.9M within 6 s; one capped run (`cap=700`) for the back-off.
+- Wi-Fi lock (issue 1b): logcat tag `WebRTCManager` shows "Acquired the Wi-Fi high-performance lock" when a viewer connects and "Released ..." about 30 s after the last one leaves, none between a reload within 30 s; `su -c 'iw dev wlan0 get power_save'` reads off with the screen off; the idle laptop-to-phone ping average falls.
+- Expected, not a leak: any `/webrtc` request that creates a peer, a curl test included, holds the lock for the 30 s connect timeout plus the 30 s grace.
+
 ### GATE (date, app build hash)
 
 Pending (2026-12-19). Build under test: `feat/webrtc-camera` at e6123c7 (C11, with C8b-C10 below it), as the arm64 debug APK of CI run 50544876802 on `ci/webrtc-c8b` (63d4e58), signed with Ken's debug key. Not installed yet.
