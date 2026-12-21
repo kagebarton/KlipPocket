@@ -56,7 +56,7 @@ class ControlMPC:
     cmd_MPC_SET_help = "Set MPC parameter"
 
     def cmd_MPC_SET(self, gcmd):
-        self.lag.set_from_gcmd(
+        lag_values = self.lag.parse_gcmd(
             gcmd,
             gcmd.get_float(
                 "BLOCK_HEAT_CAPACITY", self.const_block_heat_capacity
@@ -112,6 +112,7 @@ class ControlMPC:
                 self.filament_temp_src = (FILAMENT_TEMP_SRC_FIXED, value)
 
         self._update_filament_const()
+        self.lag.configure(*lag_values)
 
     cmd_MPC_CALIBRATE_help = "Run MPC calibration"
 
@@ -190,10 +191,9 @@ class ControlMPC:
 
         if not self.lag.seeded:
             self.lag.seed(
-                read_time,
                 getattr(self.heater, "last_pwm_value", 0.0)
                 * self.const_heater_power,
-                self.state_block_temp,
+                temp,
             )
 
         # Extruder position
@@ -503,15 +503,6 @@ class MpcCalibrate:
                 f"  fan_ambient_transfer={fan_ambient_transfer} [W/K]\n"
             )
 
-            lag = self.orig_control.lag
-            if lag.dead_time > 0.0 or lag.side_heat_capacity > 0.0:
-                gcmd.respond_info(
-                    "These values are a lumped model that already includes "
-                    "the dead time and side mass. Set dead_time, "
-                    "side_heat_capacity and side_transfer to 0 in the config "
-                    "when you save them."
-                )
-
             configfile = self.heater.printer.lookup_object("configfile")
             configfile.set(cfgname, "control", "mpc")
             configfile.set(
@@ -530,12 +521,25 @@ class MpcCalibrate:
                 "fan_ambient_transfer",
                 fan_ambient_transfer,
             )
+            lag = self.orig_control.lag
+            if lag.dead_time > 0.0 or lag.side_heat_capacity > 0.0:
+                # These values are a lumped model that already includes the
+                # dead time and side mass
+                for key in ["dead_time", "side_heat_capacity", "side_transfer"]:
+                    configfile.set(cfgname, key, "0")
+                gcmd.respond_info(
+                    "dead_time, side_heat_capacity and side_transfer are set "
+                    "to 0 in the saved config: the values above are a lumped "
+                    "model that already includes them."
+                )
 
         except self.printer.command_error as e:
             raise gcmd.error("%s failed: %s" % (gcmd.get_command(), e))
         finally:
             self.heater.set_control(old_control)
             self.heater.alter_target(0.0)
+            # It sat out the calibration, so its side mass and history are old
+            self.orig_control.lag.reset()
 
     def wait_stable(self, cycles=5):
         """

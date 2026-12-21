@@ -84,3 +84,36 @@ Tests (`.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc/test_mpc_la
   it with `stock_golden.py --write` on a tree whose `control_mpc.py` is stock.
 - `docs/dev/pc-harness/setup.sh` (the existing kit) got the same `python3 -m venv` fallback as the new
   `mpc/setup.sh`, and its serial directory was patched in a scratch copy only, for the klippy config loads above.
+
+## L1 review: `/code-review high` on 39f6d91 (2026-12-21)
+
+Six findings; five fixed in the follow-up commit, one declined.
+
+Fixed (tests `test_mpc_lag.py`, now 37 passed in 0.5 s):
+- **Stale lag state after `MPC_CALIBRATE`** (reviewer: important). The original control sat out the calibration
+  with its side mass and power history from before it. `MpcCalibrate.run` now calls `lag.reset()` on it when it
+  restores it, and the lag seeds the side mass from the sensor reading at the first update (as Marlin does),
+  not from the model block. The model block itself is as stale as stock leaves it for one tick: in the test the
+  side mass takes about 1.3 K of phantom flow in that tick, against 170 K of staleness without the reset.
+- **Stock calibrate left D, M and K in the saved config**, so `SAVE_CONFIG` plus a restart counted the lag twice.
+  It now also saves `dead_time`, `side_heat_capacity` and `side_transfer` as 0 when any lag was set, and says
+  so. Its own C and R overwrite the tuned lumped model anyway. Without lag set it saves the same five options
+  as stock and prints only the "Finished" message (tested).
+- **`MPC_SET` half-applied** when a later option failed to parse: the lag values are now read and checked first
+  (`parse_gcmd`) and applied at the end (`configure`). Stock's own constants are still assigned one by one, as
+  upstream does.
+- **`check_params` divided by zero** for a negative `BLOCK_HEAT_CAPACITY` that cancels M (1/-10 + 1/10).
+  The K check now needs a positive C. `MPC_SET` still doesn't validate C itself: that is stock's.
+- `seed(now, ...)` had an unused argument. It is `seed(power, sensor_temp)` now.
+
+Declined:
+- **The history records the power asked for, not the power `Heater.set_pwm` delivers** (it drops changes under 5%
+  inside its cycle time, and zeroes the output at the main-thread timeout). Stock's `last_power` makes the same
+  assumption, a target of 0 is recorded as 0 W on the next tick, and the main-thread cut-off is a fault state.
+
+Mutations of the new code, all caught: `reset()` doing nothing (16 tests fail), calibrate not zeroing its
+internal lag (2), calibrate not resetting the original control (1).
+
+**Guessed:**
+- The decision to save 0 for the three options rather than only warn. Ken may prefer the warning alone, or
+  refusing a stock calibration while lag is set; the plan says only that a run without `LAG=1` behaves as stock.

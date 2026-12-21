@@ -183,7 +183,7 @@ def test_dead_time_reduces_overshoot_on_a_delayed_heater(mpc):
 
 def test_delayed_power_is_the_mean_over_the_window(lagmod):
     lag = lagmod.MpcLag(dead_time=2.0)
-    lag.seed(10.0, 7.0, 25.0)
+    lag.seed(7.0, 25.0)
     for t, w in [(10.0, 10.0), (10.3, 20.0), (10.6, 30.0), (11.0, 40.0)]:
         lag.record(t, w)
     # window [10.3 - 0.6 - 2, 10.3 - 2] is before the first record: the seed
@@ -198,7 +198,7 @@ def test_delayed_power_is_the_mean_over_the_window(lagmod):
 
 def test_in_flight_energy(lagmod):
     lag = lagmod.MpcLag(dead_time=1.0)
-    lag.seed(0.0, 0.0, 25.0)
+    lag.seed(0.0, 25.0)
     lag.record(0.0, 10.0)
     lag.record(0.5, 30.0)
     # at t=1.2 the window is [0.2, 1.2]: 0.3 s of 10 W, then 0.7 s of 30 W (the last one reaches `now`)
@@ -209,20 +209,20 @@ def test_in_flight_energy(lagmod):
 
 def test_planned_block_is_block_with_no_dead_time(lagmod):
     lag = lagmod.MpcLag(dead_time=0.0)
-    lag.seed(0.0, 50.0, 25.0)
+    lag.seed(50.0, 25.0)
     assert lag.planned_block(1.0, 123.0, 10.0, 1.0, 16.0) == 123.0
 
 
 def test_planned_block_formula(lagmod):
     lag = lagmod.MpcLag(dead_time=2.0)
-    lag.seed(0.0, 40.0, 25.0)  # 40 W all along
+    lag.seed(40.0, 25.0)  # 40 W all along
     # in flight: 2 s * 40 W = 80 J; losses 2 s * (6 + 1) W = 14 J; C = 16 -> +66/16
     assert lag.planned_block(5.0, 100.0, 6.0, 1.0, 16.0) == pytest.approx(100.0 + 66.0 / 16.0)
 
 
 def test_history_is_pruned_but_keeps_the_entry_in_effect(lagmod):
     lag = lagmod.MpcLag(dead_time=8.0)
-    lag.seed(0.0, 5.0, 25.0)
+    lag.seed(5.0, 25.0)
     for i in range(1, 400):
         lag.record(i * 0.3, float(i))
     assert len(lag.history) < 50
@@ -239,7 +239,7 @@ def test_history_is_pruned_but_keeps_the_entry_in_effect(lagmod):
 
 def test_a_clock_that_goes_backwards_restarts_the_history(lagmod):
     lag = lagmod.MpcLag(dead_time=1.0)
-    lag.seed(100.0, 1.0, 25.0)
+    lag.seed(1.0, 25.0)
     lag.record(100.0, 10.0)
     lag.record(99.0, 20.0)
     assert lag.history == [(99.0, 20.0)]
@@ -299,6 +299,9 @@ def test_check_params(lagmod):
     assert "under 1.7778" in ok(0.0, 2.0, 1.8, 16.0)
     # with no side mass K is unused
     assert ok(0.0, 0.0, 50.0, 16.0) is None
+    # a C that isn't positive is stock's business: no division by zero here (1/-10 + 1/10 = 0)
+    assert ok(0.0, 10.0, 0.05, -10.0) is None
+    assert ok(0.0, 10.0, 0.05, 0.0) is None
 
 
 class FakeGcmd:
@@ -338,6 +341,93 @@ def test_mpc_set_applies_and_rejects(mpc):
     control.cmd_MPC_SET(FakeGcmd("MPC_SET", ambient_transfer=0.3))
     assert (lag.dead_time, lag.side_heat_capacity, lag.side_transfer) == (5.5, 2.0, 0.05)
     assert control.const_ambient_transfer == 0.3
+
+
+def test_mpc_set_applies_nothing_when_a_later_option_fails(mpc):
+    control, _ = mpc_stub.make_control(mpc)
+    with pytest.raises(RuntimeError):
+        control.cmd_MPC_SET(FakeGcmd("MPC_SET", dead_time=3, filament_temp="abc"))
+    assert control.lag.dead_time == 0.0
+    control.cmd_MPC_SET(FakeGcmd("MPC_SET", block_heat_capacity=-10, side_heat_capacity=10, side_transfer=0.05))
+    assert control.lag.side_heat_capacity == 10.0  # no ZeroDivisionError
+
+
+def test_reset_seeds_again_from_the_sensor(mpc):
+    control, heater = mpc_stub.make_control(mpc, side_heat_capacity=2.0, side_transfer=0.05)
+    t = 100.0
+    for i in range(50):
+        t += 0.3
+        control.temperature_update(t, 200.0, 200.0)
+    control.lag.temp_side = 200.0  # it sat at 200 C while the control was set aside
+    control.lag.reset()
+    assert not control.lag.seeded and control.lag.history == []
+    heater.last_pwm_value = 0.0
+    control.temperature_update(t + 0.3, 30.0, 0.0)
+    # the side mass starts at the sensor's 30 C, not the stale 200 C. (The model block is as stale as stock leaves it
+    # for one tick, so a little flow, about 1.3 K, goes into the side mass before the sensor correction.)
+    assert control.lag.temp_side == pytest.approx(30.0, abs=3.0)
+    assert control.lag.history[0] == (-math.inf, 0.0)
+
+
+# ---- MPC_CALIBRATE stays stock ----
+
+
+class CalibGcmd(FakeGcmd):
+    def __init__(self):
+        super().__init__("MPC_CALIBRATE HEATER=extruder TARGET=240")
+        self.info = []
+
+    def get_float(self, name, default=None, **kw):
+        return default
+
+    def get_int(self, name, default=None, **kw):
+        return default
+
+    def get_command(self):
+        return "MPC_CALIBRATE"
+
+    def respond_info(self, msg):
+        self.info.append(msg)
+
+
+def run_calibrate(mpc, **profile_over):
+    control, heater = mpc_stub.make_control(mpc, **profile_over)
+    heater.control = control
+    cal = mpc.MpcCalibrate(heater.printer, heater, control)
+    first = dict(block_heat_capacity=20.0, ambient_transfer=0.08, sensor_responsiveness=0.14,
+                 post_block_temp=240.0, post_sensor_temp=239.0)
+    second = dict(block_heat_capacity=20.0, sensor_responsiveness=0.14, ambient_transfer=0.08,
+                  fan_ambient_transfer=[0.08, 0.11])
+    cal.await_ambient = lambda gcmd, control, threshold: 25.0
+    cal.heatup_test = lambda gcmd, target, control: []
+    cal.process_first_pass = lambda *a: first
+    cal.transfer_test = lambda *a: {}
+    cal.process_second_pass = lambda *a: second
+    gcmd = CalibGcmd()
+    cal.run(gcmd)
+    return control, heater, gcmd
+
+
+def test_stock_calibrate_without_lag_saves_the_same_five_options(mpc):
+    control, heater, gcmd = run_calibrate(mpc)
+    keys = [k for _, k, _ in heater.printer.configfile.sets]
+    assert keys == ["control", "block_heat_capacity", "sensor_responsiveness", "ambient_transfer",
+                    "fan_ambient_transfer"]
+    assert len(gcmd.info) == 1  # only the "Finished" message
+
+
+def test_calibrate_with_lag_set_runs_lumped_and_saves_zero_lag(mpc):
+    control, heater, gcmd = run_calibrate(mpc, dead_time=5.5, side_heat_capacity=2.0, side_transfer=0.05)
+    # tuning control, then the calibration's own model, then the original again
+    assert len(heater.controls_set) == 3 and heater.controls_set[-1] is control
+    internal = heater.controls_set[1]
+    assert (internal.lag.dead_time, internal.lag.side_heat_capacity, internal.lag.side_transfer) == (0, 0, 0)
+    saved = {k: v for _, k, v in heater.printer.configfile.sets}
+    assert (saved["dead_time"], saved["side_heat_capacity"], saved["side_transfer"]) == ("0", "0", "0")
+    assert "saved config" in gcmd.info[-1]
+    # the original is put back with a fresh lag state, and its tuned values are still in force
+    assert not control.lag.seeded
+    assert (control.lag.dead_time, control.lag.side_heat_capacity) == (5.5, 2.0)
 
 
 # ---- config load: Kalico's own ConfigWrapper and heaters.py ----
