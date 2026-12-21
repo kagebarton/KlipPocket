@@ -30,6 +30,16 @@ def load_extras(extras_dir=EXTRAS, pkg="kx"):
     return module
 
 
+def load_heaters(pkg="kx"):
+    """heaters.py as kx.heaters, next to the kx.control_mpc that load_extras made. For its real Heater.set_pwm."""
+    extras_dir = sys.modules[pkg].__path__[0]
+    spec = importlib.util.spec_from_file_location(pkg + ".heaters", os.path.join(extras_dir, "heaters.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[pkg + ".heaters"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 class StubToolhead:
     """No extruder, so no filament loss."""
 
