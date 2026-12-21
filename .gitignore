@@ -45,3 +45,6 @@ NOVA_IDENTIDADE_VISUAL/
 !dummy.keystore
 !dummydummy.keystore
 dist/
+
+# PC harness scratch (kits, venvs)
+/.local/
