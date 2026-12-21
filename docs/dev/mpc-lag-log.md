@@ -117,3 +117,50 @@ internal lag (2), calibrate not resetting the original control (1).
 **Guessed:**
 - The decision to save 0 for the three options rather than only warn. Ken may prefer the warning alone, or
   refusing a stock calibration while lag is set; the plan says only that a run without `LAG=1` behaves as stock.
+
+## L2. Re-rank on the PC: harness built, Kalico ranking NOT finished (2026-12-21)
+
+Code: `docs/dev/pc-harness/mpc/` `kalico_loop.py` (real `ControlMPC`, `MpcLag` and `Heater.set_pwm` against the kit's
+plant fits), `rank.py`, `compare_kit.py`, `test_kalico_loop.py`. Tests: `test_kalico_loop.py` 6 passed,
+`test_mpc_lag.py` 37 passed (43 together, 2 s).
+
+Harness checks:
+- Plant: at the kit's 0.08 s step my numba plant equals the kit's `plant.simj` to 1e-9 (both fits). **At 0.06 s the
+  L3.0 fit is a different plant (up to 78 K off)**: its 0.05 s heater node only works with the kit's Euler step. So the
+  plant stays at 0.08 s and Kalico's 0.3 s ticks are interleaved with it (sensor interpolated to the tick time, a
+  PWM change lands on the first plant step at or after its time, 0.04 s late on average).
+- Marlin mode (real ControlMPC, 0.16 s ticks, PWM lands at once, steady_state_rate 1.0) vs the kit's `closedloop.run`,
+  PETG start, Marlin values, no noise: sensor rms difference under 0.5 K, wait at the wiper 26.6 s (printer: 27.0 s),
+  peak +0.8 K (printer +1.5 K; the kit says the simulator reads 0.6-1.3 K low).
+- Marlin mode on the kit's whole `sweep.py` grid (3528 settings, `rank.py --mode marlin --grid kit`, `compare_kit.py`):
+  per setting, median |difference| to the kit's scorer: cold release 0.16 s, cold max 0.04 K, up release 0.08 s,
+  up max 0.06 K, down under 0.05 K (cold release 99th percentile 14.8 s: threshold flips). Within the caps: kit 578,
+  mine 543, both 537. Top 10 overlap 6, top 30 overlap 18, top 100 overlap 75, Spearman 0.849 over the 537.
+  Both top-30 lists span C 13-19, M 1-3, K 0.05-0.15, D 4-6. The Marlin values C16 M2 K0.05 D5.5 rank 63 of 543 (mine)
+  and 78 of 578 (kit); my #1 is C19 M2 K0.05 D5.5, the kit's #1 is C18 M3 K0.05 D5.5. This is the plan's "lands near
+  C16 D5.5 M2 K0.05" check.
+- Informational, not a gate: `M104 S80` from cold on the old lumped values (C20.99 R0.1397 A0.0821) in Kalico mode
+  peaks +4.4 to +4.8 K on the two fits; the printer peaked +7.4 K (from a 40 C start, 80 C is outside the 150-240 C the
+  fits cover).
+
+First Kalico-mode numbers (worse of L3.0 and L2.0, `rank.py --mode kalico --one 16 2 0.05 5.5`): cold release 19.8 s,
+cold max +1.0 K, 220-to-240 release 21.0 s, up max +0.8 K, down under 0.7 K, **PETG wait at the wiper 24.0 s, peak
++1.4 K**. The same values in Marlin mode peak +0.8 K, so Kalico's one-tick PWM delay and 5% hold cost about 0.6 K, and
+the Marlin values break the 1.0 K margin (decision 13) in Kalico mode.
+
+**Not done:** the Kalico-mode ranking (`--mode kalico --grid kit`, then `--grid near`), picking the seeds, and their
+predicted releases. A run of `--grid kit --mode kalico` was started in the background writing
+`.local/mpc/out/rank-kalico-kit.{txt,json}` (git-ignored); if the session was cleared it may or may not have finished
+(about 12 min on 10 cores). Re-run it if the files are missing. Then: `--grid near`, check the top choices for noise
+seeds 1-5 and for neighbours that also pass (not a cliff edge), log the seed with predicted wait, peaks and
+the Marlin values as fallback. Then L3 needs A0 first (Ken's push).
+
+**Guessed:**
+- Caps in Kalico mode: cold max 1.5, step max 1.0, down under 1.0 as the kit, plus PETG-start peak 1.0 K (a 120 to 240
+  step, so the step cap), ranked by PETG wait + 0.2 x up-step release. Decision 13 names only 1.0/1.5.
+- Kalico's M109 release is a 1 s poll of `check_busy` (smoothed reading within 1 K, 1 s smoothing), first poll at the
+  M109 send. The PETG scenario soaks from cold at 120 C from t=0.5 s, M104 S240 at 210.5 s and M109 30 s later, as in
+  `real_petg_k05.log` (wiper 29-30 s after M104).
+- No fan, no filament, sensor noise 0.2 K (the kit's), seed 1. A and R are the Marlin A 0.0654 and R in {0.2673, 0.35...}.
+- The 5% PWM hold uses the real `Heater.set_pwm` with `min_pwm_change` 0.05 and `lost_update_tolerance` 3; Marlin mode
+  has neither and does not round the PWM to 1/127.
