@@ -6,6 +6,7 @@
 import collections
 import logging
 
+from . import tune
 from .menu import Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
@@ -15,6 +16,8 @@ FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
 TRAM_Z_FEED, TRAM_XY_FEED, TRAM_CLEAR_Z = 300, 5000, 5
 # Effects that need the axes homed first, as ProUI's "G28 O".
 NEEDS_HOME = ("tram", "tram_move")
+# The autotune effects; the kind (tune.BED or tune.MPC) is the rest of the name.
+TUNE_PREFIX = "autotune_"
 
 NAME_REFUSED = "File name not supported"
 SCRIPT_FAILED = "Error, see klippy.log"
@@ -34,6 +37,9 @@ _FIXED = {
     "cooldown": "TURN_OFF_HEATERS",
     # Leaving Bed Tramming: the mesh the tramming cleared comes back.
     "mesh_load": "BED_MESH_PROFILE LOAD=default",
+    # The only restart that also clears a shutdown; Klipper's RESTART is host only.
+    "restart": "FIRMWARE_RESTART",
+    "save_config": "SAVE_CONFIG",
 }
 
 
@@ -49,6 +55,8 @@ def script(effect, homed=True, z=0.0):
     name, arg = effect
     if name in _FIXED:
         return _FIXED[name]
+    if name.startswith(TUNE_PREFIX):
+        return tune.script(name[len(TUNE_PREFIX):], arg)
     if name == "print":
         return 'SDCARD_PRINT_FILE FILENAME="%s"' % arg
     if name == "speed":
@@ -105,15 +113,17 @@ class Actions:
 
     `notify(text)` shows a failure on the status line. The tramming wizard's
     run reports to `on_tram(results, message)` instead: Kalico's results, or
-    None and the failure. run_script takes the gcode mutex, so a Tune change
-    during a print slots in between file lines.
+    None and the failure; an autotune's to `on_tune(rows, message)` likewise.
+    run_script takes the gcode mutex, so a Tune change during a print slots in
+    between file lines.
     """
 
-    def __init__(self, printer, notify, on_tram):
+    def __init__(self, printer, notify, on_tram, on_tune):
         self.printer = printer
         self.reactor = printer.get_reactor()
         self._notify = notify
         self._on_tram = on_tram
+        self._on_tune = on_tune
         self._jobs = collections.deque()
         self._dispatching = False
 
@@ -152,12 +162,21 @@ class Actions:
         # exception would shut klippy down.
         text = effect
         results = failure = None
+        tuning = effect.name.startswith(TUNE_PREFIX)
         try:
             text = script(effect, *self._toolhead()) if effect.name in NEEDS_HOME else script(effect)
             self.printer.lookup_object("gcode").run_script(text)
             if effect.name == "tram":
                 results = self.printer.lookup_object("screws_tilt_adjust").get_status(
                     self.reactor.monotonic())["results"]
+            elif tuning:
+                pending = self.printer.lookup_object("configfile").get_status(
+                    self.reactor.monotonic())["save_config_pending_items"]
+                try:
+                    results = tune.results(effect.name[len(TUNE_PREFIX):], pending)
+                except ValueError as e:
+                    # The run ended but left no values.
+                    failure = str(e)
         except self.printer.command_error as e:
             logging.info("dwin_display: %r failed: %s", text, e)
             lines = str(e).splitlines()
@@ -167,5 +186,7 @@ class Actions:
             failure = SCRIPT_FAILED
         if effect.name == "tram":
             self._on_tram(results, failure)
+        elif tuning:
+            self._on_tune(results, failure)
         elif failure:
             self._notify(failure)

@@ -11,6 +11,7 @@ import importlib.util
 import logging
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -29,7 +30,7 @@ def load_package():
 
 
 dwin_display = load_package()
-from dwin_display import actions, link, menu, screen, screens, state, ui  # noqa: E402
+from dwin_display import actions, link, menu, screen, screens, state, tram, tune, ui  # noqa: E402
 
 TAIL = bytes.fromhex('cc33c33c')
 
@@ -160,12 +161,23 @@ class FakeExtruder(FakeObject):
 
 
 class FakeHeaters:
-    """lookup_heater with the max_temp of the Aquila's config."""
+    """lookup_heater with the max_temp and control of the Aquila's config: MPC
+    on the hotend, and a PID bed that printer.cfg writes as 22.865 and so on."""
 
     MAX_TEMP = {'extruder': 300.0, 'heater_bed': 120.0}
 
+    def __init__(self):
+        self.controls = {
+            'extruder': types.SimpleNamespace(
+                const_heater_power=40.0, const_block_heat_capacity=12.3456,
+                const_sensor_responsiveness=0.18274, const_ambient_transfer=0.10183,
+                const_fan_ambient_transfer=[0.10183, 0.2]),
+            'heater_bed': types.SimpleNamespace(
+                Kp=22.8654 / 255, Ki=1.0 / 255, Kd=0.5 / 255),
+        }
+
     def lookup_heater(self, name):
-        return mock.Mock(max_temp=self.MAX_TEMP[name])
+        return mock.Mock(max_temp=self.MAX_TEMP[name], control=self.controls[name])
 
 
 class FakeSdcard:
@@ -196,6 +208,7 @@ def idle_objects():
         'heaters': FakeHeaters(),
         'virtual_sdcard': FakeSdcard(),
         'screws_tilt_adjust': FakeScrews(),
+        'gcode': FakeGcode(),
     }
 
 
@@ -1275,13 +1288,11 @@ class NavigationTests(UiTestCase):
         self.click()
         self.assertEqual(self.ui.top.name, 'files')
 
-    def test_control_and_level_only_set_a_notice(self):
-        for button in (2, 3):
-            self.ui.reset(menu.MAIN)
-            self.turn(1, button)
-            self.assertIsNone(self.click())
-            self.assertIsNone(self.ui.top)
-            self.assertEqual(self.ui.status(''), menu.NOT_AVAILABLE)
+    def test_level_only_sets_a_notice(self):
+        self.turn(1, 3)
+        self.assertIsNone(self.click())
+        self.assertIsNone(self.ui.top)
+        self.assertEqual(self.ui.status(''), menu.NOT_AVAILABLE)
 
     def test_actions_return_their_effect(self):
         self.open_menu(1)
@@ -1710,11 +1721,13 @@ def string_frames(data):
     return out
 
 
-def real_build(paths=('benchy.gcode', 'dir/cube.gcode')):
-    """A `build` for Ui made by screens.build_menu, on the fake printer's limits."""
+def real_build(paths=('benchy.gcode', 'dir/cube.gcode'), **limit_changes):
+    """A `build` for Ui made by screens.build_menu, on the fake printer's limits
+    (with `limit_changes` on top)."""
     printer = FakePrinter()
     printer.objects.update(idle_objects())
     limits = state.limits(printer, 0.0)
+    limits.update(limit_changes)
     sdcard = FakeSdcard(paths)
     return lambda name: screens.build_menu(
         name, limits, lambda: sdcard.get_file_list(check_subdirs=True))
@@ -1773,6 +1786,7 @@ class StateLimitsTests(unittest.TestCase):
         self.assertEqual(state.limits(printer, 0.0), {
             'hotend': 285, 'bed': 110, 'max_e': 100.0,
             'x': (0.0, 220.0), 'y': (0.0, 220.0), 'z': (-2.0, 250.0),
+            'mpc': True, 'mpc_tune': False,
             'tram': [(32.5, 32.0), (203.5, 32.0), (203.5, 203.0), (32.5, 203.0),
                      (118.0, 117.5)]})
 
@@ -2148,6 +2162,8 @@ class FakePins:
 
 class FakeGcode:
     def __init__(self):
+        # Kalico registers MPC_CALIBRATE for an MPC heater.
+        self.ready_gcode_handlers = {'MPC_CALIBRATE': None}
         self.scripts = []
         self.on_run = None
         self.fail = {}
@@ -2326,7 +2342,8 @@ class RunnerTests(unittest.TestCase):
         self.notices = []
         self.trams = []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.trams.append(report))
+            self.printer, self.notices.append, lambda *report: self.trams.append(report),
+            lambda *report: None)
 
     def dispatch(self):
         self.printer.reactor.run_callbacks()
@@ -2901,7 +2918,6 @@ class ScreenTimeoutTests(KnobCase):
 
 
 # The tramming wizard (step E).
-from dwin_display import tram  # noqa: E402
 
 
 def screw_results(zs, adjusts=('00:00', '00:15', '00:30', '00:45')):
@@ -2982,9 +2998,10 @@ class TramRunnerTests(unittest.TestCase):
         self.results = screw_results((1.0, 1.2, 0.8, 1.0))
         self.printer.objects['screws_tilt_adjust'] = FakeScrews(self.results)
         self.set_homed('xyz')
-        self.notices, self.reports = [], []
+        self.notices, self.reports, self.tunes = [], [], []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.reports.append(report))
+            self.printer, self.notices.append, lambda *report: self.reports.append(report),
+            lambda *report: self.tunes.append(report))
 
     def set_homed(self, axes):
         self.printer.objects['toolhead'].status['homed_axes'] = axes
@@ -3440,3 +3457,610 @@ class TramDisplayTests(KnobCase):
         self.finish((1.0, 1.2, 0.8, 1.0))
         self.assertFalse(self.display._dark)
         self.assertEqual(self.display._ui.top.name, 'tram_result')
+
+
+class LimitsMpcTests(unittest.TestCase):
+    def limits(self, **objects):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        printer.objects.update(objects)
+        return state.limits(printer, 0.0)
+
+    def test_stock_klipper_has_no_mpc(self):
+        gcode = FakeGcode()
+        gcode.ready_gcode_handlers = {}
+        self.assertFalse(self.limits(gcode=gcode)['mpc'])
+
+    def test_the_macro_is_found_by_its_section_name(self):
+        limits = self.limits(**{'gcode_macro MPC_TUNE_HOTEND': object()})
+        self.assertTrue(limits['mpc_tune'])
+
+
+class TuningValuesTests(unittest.TestCase):
+    def read(self, **controls):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        printer.objects['heaters'].controls.update(controls)
+        return state.read(printer, 0.0)
+
+    def test_the_bed_gains_are_as_printer_cfg_writes_them(self):
+        snap = self.read()
+        self.assertEqual((snap['bed_kp'], snap['bed_ki'], snap['bed_kd']), (22.865, 1.0, 0.5))
+
+    def test_the_mpc_constants_with_the_fans_full_speed_value(self):
+        snap = self.read()
+        self.assertEqual(
+            (snap['mpc_power'], snap['mpc_capacity'], snap['mpc_response'],
+             snap['mpc_ambient'], snap['mpc_fan']),
+            (40.0, 12.3456, 0.1827, 0.1018, 0.2))
+
+    def test_a_control_without_them_gives_none(self):
+        snap = self.read(extruder=types.SimpleNamespace(), heater_bed=types.SimpleNamespace())
+        self.assertEqual(
+            [snap[k] for k in ('bed_kp', 'mpc_power', 'mpc_fan')], [None, None, None])
+
+    def test_an_empty_fan_list_gives_none(self):
+        control = types.SimpleNamespace(const_fan_ambient_transfer=[])
+        self.assertIsNone(self.read(extruder=control)['mpc_fan'])
+
+
+def next_time(model, _clock=[0.0]):
+    """A turn time that moves on, so menu walks never read as a fast spin."""
+    _clock[0] += 10.0
+    return _clock[0]
+
+
+def go(model, snap, *rows):
+    """In the open menu: select each row (an index) in turn and click it."""
+    for row in rows:
+        n = row - model.top.selected
+        for _ in range(abs(n)):
+            model.turn(1 if n > 0 else -1, next_time(model))
+        model.click(snap)
+
+
+def control_ui(snap=None, **limit_changes):
+    """A Ui on the real menus, walked from the main page into Control."""
+    model = menu.Ui(real_build(**limit_changes))
+    snap = snap or ui_snapshot()
+    model.turn(1, next_time(model))
+    model.turn(1, next_time(model))
+    model.click(snap)
+    assert screens.page_for(model) == 'control'
+    return model
+
+
+def captions(page):
+    return [item.caption for item in page.items]
+
+
+class ControlMenuTests(unittest.TestCase):
+    def setUp(self):
+        self.snap = ui_snapshot()
+
+    def test_control_opens_its_menu_and_back_returns_with_control_selected(self):
+        model = control_ui()
+        self.assertEqual(captions(model.top), ['Back', 'Temperature', 'Restart Printer'])
+        self.assertEqual(model.top.title, 'Control')
+        go(model, self.snap, 0)
+        self.assertIsNone(model.top)
+        self.assertEqual(model.button, 2)
+
+    def test_the_temperature_menu(self):
+        model = control_ui()
+        go(model, self.snap, 1)
+        self.assertEqual(captions(model.top), [
+            'Back', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'MPC Settings',
+            'Bed PID Settings'])
+
+    def test_the_mpc_menu_is_left_out_without_mpc(self):
+        model = control_ui(mpc=False)
+        go(model, self.snap, 1)
+        self.assertNotIn('MPC Settings', captions(model.top))
+
+    def test_the_hotend_and_bed_targets_are_edited_as_in_tune(self):
+        model = control_ui()
+        go(model, self.snap, 1, 1)
+        model.turn(1, next_time(model))
+        self.assertEqual(model.click(self.snap), menu.Effect('hotend', 1))
+        go(model, self.snap, 2)
+        model.turn(1, next_time(model))
+        model.turn(1, next_time(model))
+        self.assertEqual(model.click(self.snap), menu.Effect('bed', 2))
+
+    def test_no_autotune_row_without_the_macro(self):
+        model = control_ui(mpc_tune=False)
+        go(model, self.snap, 1, 4)
+        self.assertEqual(captions(model.top)[:2], ['Back', 'Heater Power W'])
+
+    def test_the_autotune_row_with_the_macro(self):
+        model = control_ui(mpc_tune=True)
+        go(model, self.snap, 1, 4)
+        self.assertEqual(captions(model.top)[:3], ['Back', 'MPC Autotune', 'Heater Power W'])
+
+    def test_the_mpc_values_are_read_only_rows(self):
+        model = control_ui()
+        go(model, self.snap, 1, 4)
+        self.assertEqual(
+            [i.kind for i in model.top.items], ['back'] + ['info'] * 5)
+
+    def test_the_bed_pid_menu(self):
+        model = control_ui()
+        go(model, self.snap, 1, 5)
+        self.assertEqual(captions(model.top), [
+            'Back', 'Bed PID Autotune', 'Temperature', 'Kp', 'Ki', 'Kd'])
+        self.assertEqual(model.top.title, 'Bed PID Settings')
+
+
+class InfoRowTests(unittest.TestCase):
+    def setUp(self):
+        self.snap = ui_snapshot()
+        self.model = control_ui()
+        go(self.model, self.snap, 1, 5, 3)      # the Kp row of Bed PID Settings
+
+    def test_a_click_does_nothing_and_opens_no_edit(self):
+        self.assertTrue(self.model.on_info)
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertIsNone(self.model.editing)
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+
+    def test_other_rows_are_not_info(self):
+        self.model.turn(-1, next_time(self.model))
+        self.assertFalse(self.model.on_info)
+
+    def test_the_row_shows_its_snapshot_value(self):
+        view = screens.view('bedpid', self.snap, self.model)
+        self.assertEqual(
+            [row[3] for row in view['rows'][3:]], ['22.865', '1.000', '0.500'])
+
+    def test_a_value_the_control_lacks_shows_dashes(self):
+        snap = dict(self.snap, bed_kp=None)
+        view = screens.view('bedpid', snap, self.model)
+        self.assertEqual(view['rows'][3][3], '---')
+
+    def test_the_fans_coefficient_is_drawn_with_four_places(self):
+        model = control_ui()
+        go(model, self.snap, 1, 4)
+        view = screens.view('mpc', self.snap, model)
+        self.assertEqual([row[3] for row in view['rows'][1:]],
+                         ['40.00', '12.35', '0.1827', '0.1018', '0.2000'])
+
+
+class TuneToolTests(unittest.TestCase):
+    def test_the_scripts(self):
+        self.assertEqual(
+            tune.script(tune.BED, 60), 'PID_CALIBRATE HEATER=heater_bed TARGET=60')
+        self.assertEqual(tune.script(tune.MPC), 'MPC_TUNE_HOTEND')
+
+    def test_the_bed_results_in_order(self):
+        pending = {'heater_bed': {'control': 'pid', 'pid_kp': '22.865', 'pid_ki': '1.2',
+                                  'pid_kd': '300'}, 'extruder': {'control': 'mpc'}}
+        self.assertEqual(
+            tune.results(tune.BED, pending), (('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')))
+
+    def test_stock_klippers_mixed_case_keys_are_read(self):
+        pending = {'heater_bed': {'pid_Kp': '22.865', 'pid_Ki': '1.2', 'pid_Kd': '300'}}
+        self.assertEqual(
+            [caption for caption, _ in tune.results(tune.BED, pending)], ['Kp', 'Ki', 'Kd'])
+
+    def test_the_mpc_results(self):
+        pending = {'extruder': {
+            'control': 'mpc', 'block_heat_capacity': '12.3456', 'sensor_responsiveness': '0.18',
+            'ambient_transfer': '0.1', 'fan_ambient_transfer': '0.1, 0.2'}}
+        self.assertEqual(
+            [caption for caption, _ in tune.results(tune.MPC, pending)],
+            ['Heat Capacity', 'Sensor Resp.', 'Ambient Coeff.', 'Fan coeff.'])
+
+    def test_nothing_pending_for_the_heater_is_a_failure(self):
+        for pending in ({}, {'extruder': {'pid_kp': '1'}}, {'heater_bed': None},
+                        {'heater_bed': {'control': 'pid'}}):
+            with self.assertRaises(ValueError):
+                tune.results(tune.BED, pending)
+
+    def test_a_long_value_is_cut(self):
+        pending = {'extruder': {'fan_ambient_transfer': '0.1018, ' * 10}}
+        text = tune.results(tune.MPC, pending)[0][1]
+        self.assertEqual(len(text), tune.VALUE_CHARS)
+
+
+def tune_ui(snap=None, mpc=False, **limit_changes):
+    """A Ui at the Bed PID Settings menu (or MPC Settings with the macro)."""
+    model = control_ui(snap, mpc_tune=mpc, **limit_changes)
+    go(model, snap or ui_snapshot(), 1, 4 if mpc else 5)
+    return model
+
+
+def start_tune(model, snap=None, row=1):
+    """Click the autotune row and Confirm; the effect."""
+    snap = snap or ui_snapshot()
+    go(model, snap, row)
+    assert screens.page_for(model) in ('confirm_bedpid', 'confirm_mpc')
+    model.turn(-1, next_time(model))
+    return model.click(snap)
+
+
+class AutotuneFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.snap = ui_snapshot()
+        self.model = tune_ui()
+
+    def test_the_popup_asks_first_with_cancel_selected(self):
+        go(self.model, self.snap, 1)
+        self.assertEqual(screens.page_for(self.model), 'confirm_bedpid')
+        self.assertEqual(self.model.top.text, 'Start bed PID autotune?')
+        self.assertFalse(self.model.top.yes)
+
+    def test_cancel_goes_back_to_the_menu(self):
+        go(self.model, self.snap, 1)
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+
+    def test_confirm_runs_it_at_the_set_temperature(self):
+        self.assertEqual(start_tune(self.model), menu.Effect('autotune_bed', 60))
+        self.assertEqual(screens.page_for(self.model), 'tune_running')
+
+    def test_the_temperature_row_sets_the_target_and_runs_nothing(self):
+        go(self.model, self.snap, 2)
+        for _ in range(5):
+            self.model.turn(1, next_time(self.model))
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(self.model.bed_pid_temp, 65)
+        self.assertEqual(start_tune(self.model, row=1), menu.Effect('autotune_bed', 65))
+
+    def test_the_temperature_row_stays_within_its_range(self):
+        go(self.model, self.snap, 2)
+        for _ in range(30):
+            self.model.turn(-1, next_time(self.model))
+        self.model.click(self.snap)
+        self.assertEqual(self.model.bed_pid_temp, 40)
+
+    def test_the_mpc_autotune(self):
+        model = tune_ui(mpc=True)
+        self.assertEqual(start_tune(model), menu.Effect('autotune_mpc'))
+        self.assertEqual(screens.page_for(model), 'tune_running')
+
+    def test_the_knob_does_nothing_while_it_runs(self):
+        start_tune(self.model)
+        for direction in (1, -1):
+            self.assertIsNone(self.model.turn(direction, next_time(self.model)))
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(screens.page_for(self.model), 'tune_running')
+
+    def test_the_result_asks_to_save_with_cancel_selected(self):
+        start_tune(self.model)
+        self.model.tune_done((('Kp', '22.865'),))
+        self.assertEqual(screens.page_for(self.model), 'tune_result')
+        self.assertFalse(self.model.top.yes)
+
+    def test_confirm_saves(self):
+        start_tune(self.model)
+        self.model.tune_done((('Kp', '22.865'),))
+        self.model.turn(-1, next_time(self.model))
+        self.assertTrue(self.model.top.yes)
+        self.assertEqual(self.model.click(self.snap), menu.Effect('save_config'))
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+
+    def test_cancel_leaves_the_values_pending(self):
+        start_tune(self.model)
+        self.model.tune_done((('Kp', '22.865'),))
+        self.model.turn(-1, next_time(self.model))
+        self.model.turn(1, next_time(self.model))
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+
+    def test_a_failure_shows_and_back_returns_to_the_menu(self):
+        start_tune(self.model)
+        self.model.tune_failed('Heater not heating')
+        self.assertEqual(screens.page_for(self.model), 'tune_failed')
+        self.assertEqual(self.model.top.message, 'Heater not heating')
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+
+    def test_refused_while_printing(self):
+        go(self.model, self.snap, 1)
+        self.model.turn(-1, next_time(self.model))
+        printing = dict(self.snap, printing=True)
+        self.assertIsNone(self.model.click(printing))
+        self.assertEqual(screens.page_for(self.model), 'bedpid')
+        self.assertEqual(self.model.status(printing['message']), menu.NOT_WHILE_PRINTING)
+
+    def test_a_late_report_after_a_reset_or_off_the_running_page_is_ignored(self):
+        start_tune(self.model)
+        self.model.reset(menu.PRINT)
+        self.model.tune_done((('Kp', '1'),))
+        self.model.tune_failed('late')
+        self.assertIsNone(self.model.top)
+        model = tune_ui()
+        start_tune(model)
+        model.tune_done((('Kp', '1'),))
+        model.tune_failed('again')
+        self.assertEqual(screens.page_for(model), 'tune_result')
+
+
+class RestartPopupTests(unittest.TestCase):
+    def setUp(self):
+        self.snap = ui_snapshot()
+        self.model = control_ui()
+        go(self.model, self.snap, 2)
+
+    def test_it_asks_with_cancel_selected(self):
+        self.assertEqual(screens.page_for(self.model), 'confirm_restart')
+        self.assertEqual(self.model.top.text, 'Restart printer?')
+        self.assertFalse(self.model.top.yes)
+
+    def test_cancel_goes_back_to_control(self):
+        self.assertIsNone(self.model.click(self.snap))
+        self.assertEqual(screens.page_for(self.model), 'control')
+        self.assertEqual(self.model.top.selected, 2)
+
+    def test_confirm_restarts(self):
+        self.model.turn(-1, next_time(self.model))
+        self.assertEqual(self.model.click(self.snap), menu.Effect('restart'))
+
+
+class TuneScriptTests(unittest.TestCase):
+    def test_the_scripts(self):
+        for effect, expected in (
+            (menu.Effect('restart'), 'FIRMWARE_RESTART'),
+            (menu.Effect('save_config'), 'SAVE_CONFIG'),
+            (menu.Effect('autotune_bed', 65), 'PID_CALIBRATE HEATER=heater_bed TARGET=65'),
+            (menu.Effect('autotune_mpc'), 'MPC_TUNE_HOTEND'),
+        ):
+            self.assertEqual(actions.script(effect), expected)
+
+
+class TuneRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.printer = FakePrinter()
+        self.printer.objects.update(idle_objects())
+        self.gcode = self.printer.objects['gcode'] = FakeGcode()
+        self.pending = {'heater_bed': {'pid_kp': '22.865', 'pid_ki': '1.2', 'pid_kd': '300'}}
+        self.printer.objects['configfile'] = FakeObject(save_config_pending_items=self.pending)
+        self.notices, self.tunes = [], []
+        self.runner = actions.Actions(
+            self.printer, self.notices.append, lambda *report: None,
+            lambda *report: self.tunes.append(report))
+
+    def run_effect(self, *effect):
+        self.runner.run(menu.Effect(*effect))
+        self.printer.reactor.run_callbacks()
+
+    def test_the_new_values_are_reported_after_the_run(self):
+        self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.gcode.scripts, ['PID_CALIBRATE HEATER=heater_bed TARGET=60'])
+        self.assertEqual(self.tunes, [((('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')), None)])
+        self.assertEqual(self.notices, [])
+
+    def test_a_command_error_reports_its_first_line(self):
+        self.gcode.fail['PID_CALIBRATE HEATER=heater_bed TARGET=60'] = CommandError(
+            'Heater heater_bed not heating at expected rate\nmore')
+        with self.assertLogs(level='INFO'):
+            self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.tunes, [(None, 'Heater heater_bed not heating at expected rate')])
+        self.assertEqual(self.notices, [])
+
+    def test_a_run_that_leaves_nothing_pending_is_a_failure(self):
+        self.pending.clear()
+        self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.tunes, [(None, tune.NO_VALUES)])
+
+    def test_another_exception_reports_the_generic_failure(self):
+        self.gcode.fail['PID_CALIBRATE HEATER=heater_bed TARGET=60'] = RuntimeError('boom')
+        with self.assertLogs(level='ERROR'):
+            self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.tunes, [(None, actions.SCRIPT_FAILED)])
+
+    def test_restart_and_save_report_nothing(self):
+        self.run_effect('restart')
+        self.run_effect('save_config')
+        self.assertEqual(self.gcode.scripts, ['FIRMWARE_RESTART', 'SAVE_CONFIG'])
+        self.assertEqual((self.tunes, self.notices), ([], []))
+
+    def test_a_failed_restart_is_a_notice(self):
+        self.gcode.fail['SAVE_CONFIG'] = CommandError('Nothing to save')
+        with self.assertLogs(level='INFO'):
+            self.run_effect('save_config')
+        self.assertEqual((self.notices, self.tunes), (['Nothing to save'], []))
+
+
+class ControlPageTests(unittest.TestCase):
+    def page(self, model, snap=None):
+        page = screens.page_for(model)
+        return page, make_view(page, snap or ui_snapshot(), model=model)
+
+    def tuning(self):
+        model = tune_ui()
+        start_tune(model)
+        return model
+
+    def test_the_restart_popup_is_the_stop_popups_with_its_own_words(self):
+        model = control_ui()
+        go(model, ui_snapshot(), 2)
+        data = draw_view(*self.page(model))
+        self.assertEqual(string_frames(data)[0][2], 'Restart Printer')
+        self.assertEqual({(s[1], s[2]) for s in string_frames(data) if s[1] in (210, 240)},
+                         {(210, 'Please confirm'), (240, 'Restart printer?')})
+        self.assertIn((1, ui.TITLE_BG, 26, 280, 125, 317), rects(data))
+
+    def test_the_autotune_popup_names_the_tune(self):
+        model = tune_ui()
+        go(model, ui_snapshot(), 1)
+        data = draw_view(*self.page(model))
+        self.assertEqual(string_frames(data)[0][2], 'Bed PID')
+        self.assertIn('Start bed PID autotune?', [s[2] for s in string_frames(data)])
+
+    def test_the_running_page_shows_the_live_temperature_and_target(self):
+        model = self.tuning()
+        snap = ui_snapshot(bed=42, bed_target=60)
+        data = draw_view(*self.page(model, snap))
+        texts = [s[2] for s in string_frames(data)]
+        self.assertEqual(texts[0], 'Bed PID autotune')
+        self.assertIn('Tuning...', texts)
+        self.assertIn(' 42 /  60', texts)
+
+    def test_a_new_temperature_redraws_only_that_line(self):
+        model = self.tuning()
+        page, before = self.page(model, ui_snapshot(bed=42, bed_target=60))
+        after = make_view(page, ui_snapshot(bed=43, bed_target=60), model=model)
+        data = change_view(page, after, before)
+        # The dashboard's bed number and the page's line, nothing else.
+        self.assertEqual(sorted(s[2] for s in string_frames(data)), [' 43', ' 43 /  60'])
+        self.assertEqual(change_view(page, before, before), b'')
+
+    def test_the_mpc_page_follows_the_hotend(self):
+        model = tune_ui(mpc=True)
+        start_tune(model)
+        page, view = self.page(model, ui_snapshot(hotend=180, hotend_target=200))
+        self.assertEqual(view['title'], 'MPC autotune')
+        self.assertIn('180 / 200', [s[2] for s in string_frames(draw_view(page, view))])
+
+    def test_the_result_lists_the_values_and_asks(self):
+        model = self.tuning()
+        model.tune_done((('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')))
+        data = draw_view(*self.page(model))
+        frames = string_frames(data)
+        self.assertEqual(frames[0][2], 'Bed PID autotune')
+        self.assertEqual([f[2] for f in frames if f[1] in (50, 78, 106)],
+                         ['Kp', '22.865', 'Ki', '1.2', 'Kd', '300'])
+        self.assertIn('Save and restart?', [f[2] for f in frames])
+        self.assertIn((1, ui.TITLE_BG, 26, 300, 125, 337), rects(data))
+
+    def test_the_result_values_end_at_the_same_column(self):
+        model = self.tuning()
+        model.tune_done((('Kp', '22.865'), ('Ki', '1.2')))
+        frames = string_frames(draw_view(*self.page(model)))
+        ends = [f[0] + 8 * len(f[2]) for f in frames if f[2] in ('22.865', '1.2')]
+        self.assertEqual(ends, [252, 252])
+
+    def test_the_selected_button_follows_the_knob(self):
+        model = self.tuning()
+        model.tune_done((('Kp', '1'),))
+        page, before = self.page(model)
+        model.turn(-1, next_time(model))
+        after = make_view(page, ui_snapshot(), model=model)
+        self.assertTrue(rects(change_view(page, after, before)))
+
+    def test_the_failure_page_shows_the_message(self):
+        model = self.tuning()
+        model.tune_failed('Heater heater_bed not heating at expected rate')
+        frames = string_frames(draw_view(*self.page(model)))
+        texts = [f[2] for f in frames]
+        self.assertEqual(texts[:2], ['Bed PID autotune', 'Autotune failed'])
+        self.assertIn('Heater heater_bed not heating at', ' '.join(texts))
+        self.assertIn('Back', texts)
+
+
+class ControlDisplayTests(KnobCase):
+    """The knob, the runner and the screen together."""
+
+    def down(self, n):
+        self.spin((3,) + CLOCKWISE * n)
+
+    def up(self, n):
+        self.spin((3,) + COUNTER_CLOCKWISE * n)
+
+    def to_bed_pid_settings(self):
+        self.down(2)
+        self.press()                        # Control
+        self.down(1)
+        self.press()                        # Temperature
+        self.down(5)
+        self.press()                        # Bed PID Settings
+        self.assertEqual(self.display._page, 'bedpid')
+
+    def start_autotune(self):
+        self.to_bed_pid_settings()
+        self.down(1)
+        self.press()                        # Bed PID Autotune
+        self.up(1)
+        self.press()                        # Confirm
+        self.assertEqual(self.display._page, 'tune_running')
+
+    def set_pending(self, **options):
+        self.printer.objects['configfile'] = FakeObject(
+            save_config_pending_items={'heater_bed': options})
+
+    def test_control_opens_from_the_main_page(self):
+        self.down(2)
+        self.press()
+        self.assertEqual(self.display._page, 'control')
+
+    def test_the_autotune_runs_off_the_knob_and_its_values_are_drawn(self):
+        self.set_pending(pid_kp='22.865', pid_ki='1.2', pid_kd='300')
+        self.start_autotune()
+        self.assertEqual(self.gcode.scripts, [])
+        mark = len(self.mcu.screen_bytes)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['PID_CALIBRATE HEATER=heater_bed TARGET=60'])
+        self.assertEqual(self.display._page, 'tune_result')
+        self.assertIn('22.865', [s[2] for s in string_frames(self.sent_since(mark))])
+
+    def test_confirm_on_the_result_saves(self):
+        self.set_pending(pid_kp='22.865')
+        self.start_autotune()
+        self.printer.reactor.run_callbacks()
+        self.up(1)
+        self.press()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts[-1], 'SAVE_CONFIG')
+        self.assertEqual(self.display._page, 'bedpid')
+
+    def test_a_failed_run_shows_the_message(self):
+        self.gcode.fail['PID_CALIBRATE HEATER=heater_bed TARGET=60'] = CommandError('Too cold')
+        self.start_autotune()
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tune_failed')
+        self.assertEqual(self.display._ui.top.message, 'Too cold')
+
+    def test_a_print_starting_during_the_run_drops_the_page_and_its_late_report(self):
+        self.set_pending(pid_kp='22.865')
+        self.start_autotune()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_the_result_lights_a_dark_screen(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.set_pending(pid_kp='22.865')
+        self.start_autotune()
+        self.display._dark = True
+        self.printer.reactor.run_callbacks()
+        self.assertFalse(self.display._dark)
+
+    def test_the_running_page_follows_the_bed_temperature(self):
+        self.start_autotune()
+        mark = len(self.mcu.screen_bytes)
+        self.set_status('heater_bed', temperature=41.2, target=60.0)
+        self.tick()
+        self.assertIn(' 41 /  60', [s[2] for s in string_frames(self.sent_since(mark))])
+
+    def test_restart_printer_runs_firmware_restart_after_confirm(self):
+        self.down(2)
+        self.press()                        # Control
+        self.down(2)
+        self.press()                        # Restart Printer
+        self.assertEqual(self.display._page, 'confirm_restart')
+        self.press()                        # Cancel
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+        self.down(2)
+        self.press()
+        self.up(1)
+        self.press()                        # Confirm
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['FIRMWARE_RESTART'])
+
+    def test_a_click_on_a_read_only_row_makes_no_beep(self):
+        self.to_bed_pid_settings()
+        self.down(3)
+        calls = len(self.pins.pin.calls)
+        self.press()                        # Kp
+        self.assertEqual(len(self.pins.pin.calls), calls)
+        self.up(1)
+        self.press()                        # Temperature row opens an edit, and beeps
+        self.assertEqual(len(self.pins.pin.calls), calls + 2)

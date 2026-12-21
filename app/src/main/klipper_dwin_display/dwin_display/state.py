@@ -3,7 +3,7 @@
 # Values are rounded the way they are drawn, so two snapshots differ in a key
 # exactly when that field would look different on the screen.
 
-from . import tram
+from . import tram, tune
 
 PRINTING_STATES = ("printing", "paused")
 # Remaining time is extrapolated from progress, which means nothing at first.
@@ -13,6 +13,8 @@ SHUTDOWN_MESSAGE = "Shut down - FIRMWARE_RESTART"
 # Marlin's MAX_ETEMP and MAX_BEDTEMP: a target at Klipper's max_temp (Marlin's
 # MAXTEMP) shuts down on its first overshoot.
 HOTEND_MARGIN, BED_MARGIN = 15, 10
+# printer.cfg writes a PID gain times this (heaters.py PID_PARAM_BASE).
+PID_PARAM_BASE = 255.0
 
 
 def _rounded(value):
@@ -23,6 +25,34 @@ def _rounded(value):
 def _whole_degrees(t):
     # ProUI's wholeDegHotend: half a degree rounds up, not to even.
     return int(t + 0.5)
+
+
+def _control_value(control, name, scale=1.0, digits=4):
+    """A heater control's constant, rounded as the Control menu shows it, or
+    None if this control has none (a PID heater has no MPC constants). A list
+    (the fan's coefficients) gives its last, the full-fan one."""
+    value = getattr(control, name, None)
+    if isinstance(value, (list, tuple)):
+        value = value[-1] if value else None
+    return None if value is None else round(value * scale, digits) + 0.0
+
+
+def _tuning(printer):
+    """The values the heater menus show read-only: the bed's PID gains as
+    printer.cfg writes them, and the extruder's MPC constants."""
+    heaters = printer.lookup_object("heaters")
+    bed = heaters.lookup_heater("heater_bed").control
+    mpc = heaters.lookup_heater("extruder").control
+    return {
+        "bed_kp": _control_value(bed, "Kp", PID_PARAM_BASE, 3),
+        "bed_ki": _control_value(bed, "Ki", PID_PARAM_BASE, 3),
+        "bed_kd": _control_value(bed, "Kd", PID_PARAM_BASE, 3),
+        "mpc_power": _control_value(mpc, "const_heater_power"),
+        "mpc_capacity": _control_value(mpc, "const_block_heat_capacity"),
+        "mpc_response": _control_value(mpc, "const_sensor_responsiveness"),
+        "mpc_ambient": _control_value(mpc, "const_ambient_transfer"),
+        "mpc_fan": _control_value(mpc, "const_fan_ambient_transfer"),
+    }
 
 
 def read(printer, eventtime):
@@ -83,6 +113,7 @@ def read(printer, eventtime):
         # Klipper keeps as the gcode Z offset (the Z homing origin).
         "z_offset": _rounded(origin[2] - probe_z),
     }
+    snap.update(_tuning(printer))
     # An axis that is not homed has no position worth showing.
     for i, axis in enumerate("xyz"):
         snap[axis] = _rounded(position[i] - origin[i]) if axis in homed else None
@@ -93,7 +124,8 @@ def limits(printer, eventtime):
     """What the menus clamp to, read once: temperature tops, each axis's
     (minimum, maximum), the longest single extruder move and, if
     [screws_tilt_adjust] has the four screws, the nozzle positions of the
-    tramming moves (tram.nozzle_positions), else None."""
+    tramming moves (tram.nozzle_positions), else None, and whether the engine
+    has MPC (`mpc`) and the config the macro that autotunes it (`mpc_tune`)."""
     heaters = printer.lookup_object("heaters")
     toolhead = printer.lookup_object("toolhead").get_status(eventtime)
     found = {
@@ -104,6 +136,10 @@ def limits(printer, eventtime):
     for i, axis in enumerate("xyz"):
         found[axis] = (toolhead["axis_minimum"][i], toolhead["axis_maximum"][i])
     screws = printer.lookup_object("screws_tilt_adjust", None)
+    # Kalico registers MPC_CALIBRATE for an MPC heater; stock Klipper has none.
+    gcode = printer.lookup_object("gcode")
+    found["mpc"] = "MPC_CALIBRATE" in gcode.ready_gcode_handlers
+    found["mpc_tune"] = printer.lookup_object("gcode_macro " + tune.MPC_MACRO, None) is not None
     found["tram"] = None
     if screws is not None and len(screws.screws) == len(tram.CORNERS):
         found["tram"] = tram.nozzle_positions(

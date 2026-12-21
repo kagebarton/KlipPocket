@@ -67,7 +67,8 @@ class DwinDisplay:
         # A failed script's notice. Jobs come only from input, which waits
         # for the first snapshot.
         self._actions = Actions(
-            self.printer, lambda text: self._ui.notify(text, self._snap), self._on_tram
+            self.printer, lambda text: self._ui.notify(text, self._snap),
+            self._on_tram, self._on_tune,
         )
         self._beeper = None
         self._beep_end = 0.0
@@ -165,10 +166,11 @@ class DwinDisplay:
         self._on_input(lambda snap: self._ui.turn(direction, eventtime))
 
     def _on_click(self, _eventtime):
-        self._on_input(self._ui.click, beep=True)
+        self._on_input(self._ui.click, lambda: not self._ui.on_info)
 
-    def _on_input(self, act, beep=False):
+    def _on_input(self, act, beeps=None):
         """Apply `act(snap)` to the UI, run its effect, and draw the result.
+        `beeps()` says whether the input beeps; it is asked under the mutex.
 
         Under the mutex, so the UI does not change under a draw, and on a
         snapshot read now: the drawn one can be a tick old.
@@ -181,7 +183,7 @@ class DwinDisplay:
             self._wake(now)
             # An exception in a reactor callback would shut klippy down.
             try:
-                if beep:
+                if beeps and beeps():
                     self._beep()
                 snap = state.read(self.printer, now)
                 # The input that wakes the screen does nothing else, as in
@@ -200,21 +202,34 @@ class DwinDisplay:
 
     def _on_tram(self, results, message):
         """The wizard's probing ended: show Kalico's results, or the failure."""
+        def show():
+            failure = message
+            if failure is None:
+                try:
+                    self._ui.tram_done(tram.evaluate(results, self._tolerance))
+                except ValueError as e:
+                    failure = str(e)
+            if failure is not None:
+                self._ui.tram_failed(failure)
+        self._on_report(show)
+
+    def _on_tune(self, rows, message):
+        """An autotune ended: show its new values, or the failure."""
+        self._on_report(
+            lambda: self._ui.tune_failed(message) if message else self._ui.tune_done(rows)
+        )
+
+    def _on_report(self, show):
+        """Run `show()` on the UI for a wizard's report, and draw the result."""
         with self._mutex:
-            # Not _accepts_input: after a shutdown this is how the wizard
+            # Not _accepts_input: after a shutdown this is how a wizard
             # learns it failed.
             if not self._greeted or self._stopped:
                 return
             now = self.reactor.monotonic()
             self._wake(now)
             try:
-                if message is None:
-                    try:
-                        self._ui.tram_done(tram.evaluate(results, self._tolerance))
-                    except ValueError as e:
-                        message = str(e)
-                if message is not None:
-                    self._ui.tram_failed(message)
+                show()
             except Exception:
                 self._failed()
                 return

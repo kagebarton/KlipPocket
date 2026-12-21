@@ -4,10 +4,12 @@
 import os
 import textwrap
 
-from . import menu, tram, ui
+from . import menu, tram, tune, ui
 from .menu import (
-    CONFIRM_PRINT, CONFIRM_STOP, CONFIRM_TRAM, FILES, MAIN, MOVE, PAUSE_BUTTON, PREPARE,
-    PRINT, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
+    BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
+    CONFIRM_TRAM, CONTROL, FILES, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT, TEMP,
+    TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED, TUNE_RESULT,
+    TUNE_RUNNING,
 )
 from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
@@ -15,7 +17,10 @@ MACHINE_NAME = "Aquila"
 
 # Pages: the base pages, then one per menu and popup (their names in menu.py).
 # POPUPS are the pages with a pair of buttons to highlight.
-POPUPS = (CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, TRAM_RESULT)
+POPUPS = (
+    CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, CONFIRM_RESTART, CONFIRM_BEDPID, CONFIRM_MPC,
+    TRAM_RESULT, TUNE_RESULT,
+)
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
 # position. ProUI's 110x100 cells in a 2x2 grid.
@@ -69,13 +74,20 @@ PRINT_NAME_Y = 240
 WINDOW_POPUPS = {
     CONFIRM_STOP: ("Printing...", ui.ICON_BLTOUCH),
     CONFIRM_TRAM: ("Bed Tramming", ui.ICON_LEVELING),
+    CONFIRM_RESTART: ("Restart Printer", ui.ICON_BLTOUCH),
+    CONFIRM_BEDPID: ("Bed PID", ui.ICON_BLTOUCH),
+    CONFIRM_MPC: ("MPC", ui.ICON_BLTOUCH),
 }
 # Each page's pair of buttons: their top and the color around them.
 BUTTON_ROWS = {
     CONFIRM_STOP: (280, ui.POPUP_BG),
     CONFIRM_TRAM: (280, ui.POPUP_BG),
+    CONFIRM_RESTART: (280, ui.POPUP_BG),
+    CONFIRM_BEDPID: (280, ui.POPUP_BG),
+    CONFIRM_MPC: (280, ui.POPUP_BG),
     CONFIRM_PRINT: (290, ui.BACKGROUND),
     TRAM_RESULT: (300, ui.BACKGROUND),
+    TUNE_RESULT: (300, ui.BACKGROUND),
 }
 
 # The tramming result: a block per screw where it sits on the bed (column,
@@ -88,6 +100,13 @@ TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 222, 20
 # A single centered button, as ProUI's Continue.
 TRAM_BACK_X, TRAM_BACK_Y = 86, 300
 TRAM_MESSAGE_Y, TRAM_MESSAGE_CHARS, TRAM_MESSAGE_LINES = 130, 32, 6
+
+# An autotune's pages. The running page's temperature line; the result's value
+# rows (caption at the left, text ending at the right) and its question.
+TUNE_TEMP_Y = 180
+TUNE_ROW_Y, TUNE_ROW_STEP = 50, 28
+TUNE_ROW_X, TUNE_ROW_END_X = 20, 252
+TUNE_QUESTION_Y = 240
 
 
 def base_page(snap):
@@ -111,6 +130,26 @@ def build_menu(name, limits, list_files):
 
     def action(caption, icon, effect):
         return menu.Item(menu.ACTION, caption, icon, effect=effect)
+
+    def info(caption, key, decimals):
+        return menu.Item(menu.INFO, caption, ui.ICON_CONTACT, key=key, decimals=decimals)
+
+    def submenu(caption, icon, target):
+        return menu.Item(menu.SUBMENU, caption, icon, target=target)
+
+    def confirmed(caption, icon, effect, popup, question):
+        return menu.Item(menu.ACTION, caption, icon, effect=effect, confirm=popup, arg=question)
+
+    def hotend_temp():
+        return value("Hotend Temp", ui.ICON_HOTEND_TEMP, "hotend_target", "hotend",
+                     lo=0, hi=limits["hotend"], accel=True)
+
+    def bed_temp():
+        return value("Bed Temp", ui.ICON_BED_TEMP, "bed_target", "bed",
+                     lo=0, hi=limits["bed"], accel=True)
+
+    def fan_speed():
+        return value("Fan Speed", ui.ICON_FAN_SPEED, "fan", "fan", lo=0, hi=100, accel=True)
 
     def babystep():
         # Live, and one mm either side of where it opened.
@@ -168,12 +207,47 @@ def build_menu(name, limits, list_files):
             back(),
             value("Speed", ui.ICON_SPEED, "speed", "speed", lo=10, hi=999, accel=True),
             value("Flow", ui.ICON_FLOW, "flow", "flow", lo=10, hi=999, accel=True),
-            value("Hotend Temp", ui.ICON_HOTEND_TEMP, "hotend_target", "hotend",
-                  lo=0, hi=limits["hotend"], accel=True),
-            value("Bed Temp", ui.ICON_BED_TEMP, "bed_target", "bed",
-                  lo=0, hi=limits["bed"], accel=True),
-            value("Fan Speed", ui.ICON_FAN_SPEED, "fan", "fan", lo=0, hi=100, accel=True),
+            hotend_temp(),
+            bed_temp(),
+            fan_speed(),
             babystep(),
+        ])
+    if name == CONTROL:
+        return menu.Menu(name, "Control", [
+            back(),
+            submenu("Temperature", ui.ICON_TEMPERATURE, TEMP),
+            confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
+                      "Restart printer?"),
+        ])
+    if name == TEMP:
+        items = [back(), hotend_temp(), bed_temp(), fan_speed()]
+        if limits["mpc"]:
+            items.append(submenu("MPC Settings", ui.ICON_HOTEND_TEMP, MPC))
+        return menu.Menu(name, "Temperature", items + [
+            submenu("Bed PID Settings", ui.ICON_BED_TEMP, BEDPID),
+        ])
+    if name == MPC:
+        items = [back()]
+        if limits["mpc_tune"]:
+            items.append(confirmed("MPC Autotune", ui.ICON_TEMPERATURE, "autotune_mpc",
+                                   CONFIRM_MPC, "Start MPC autotune?"))
+        return menu.Menu(name, "MPC Settings", items + [
+            info("Heater Power W", "mpc_power", 2),
+            info("Heat Capacity J/K", "mpc_capacity", 2),
+            info("Sensor Resp.", "mpc_response", 4),
+            info("Ambient W/K", "mpc_ambient", 4),
+            info("Fan Coeff. W/K", "mpc_fan", 4),
+        ])
+    if name == BEDPID:
+        return menu.Menu(name, "Bed PID Settings", [
+            back(),
+            confirmed("Bed PID Autotune", ui.ICON_BED_TEMP, "autotune_bed", CONFIRM_BEDPID,
+                      "Start bed PID autotune?"),
+            value("Temperature", ui.ICON_TEMPERATURE, menu.BED_PID_KEY, None,
+                  lo=40, hi=limits["bed"], accel=True),
+            info("Kp", "bed_kp", 3),
+            info("Ki", "bed_ki", 3),
+            info("Kd", "bed_kd", 3),
         ])
     raise KeyError(name)
 
@@ -184,7 +258,9 @@ def view(page, snap, model):
     `button` is the selected button of a base page; `rows`, one tuple per
     visible menu row (icon, caption, has submenu, value text, editing), and
     `cursor`, the visible row selected; `popup_yes` and `popup_text`; the
-    tramming wizard's `corners` (its failure message is the `popup_text`); and
+    tramming wizard's `corners` (its failure message is the `popup_text`); an
+    autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
+    heater it runs, live; its failure message is the `popup_text`); and
     `message`, the status line, which may be a notice. Every key is always
     present, so two views of any pages compare key by key.
     """
@@ -194,6 +270,7 @@ def view(page, snap, model):
         message=model.status(snap["message"]),
         button=model.button if page in (MAIN, PRINT) else None,
         title=None, rows=(), cursor=None, popup_yes=None, popup_text=None, corners=(),
+        tune_rows=(), tune_temp=None, tune_target=None,
     )
     if isinstance(top, menu.Menu):
         shown["title"] = top.title
@@ -211,17 +288,26 @@ def view(page, snap, model):
         shown["popup_text"] = top.message
         if top.name == TRAM_RESULT:
             shown["popup_yes"] = top.again
+    elif isinstance(top, menu.Autotune):
+        shown["title"] = tune.KINDS[top.kind].title
+        shown["tune_rows"] = top.rows
+        shown["popup_text"] = top.message
+        if top.name == TUNE_RESULT:
+            shown["popup_yes"] = top.yes
+        elif top.name == TUNE_RUNNING:
+            key = "bed" if top.kind == tune.BED else "hotend"
+            shown["tune_temp"], shown["tune_target"] = snap[key], snap[key + "_target"]
     return shown
 
 
 def _value_text(item, snap, model):
-    if item.kind != menu.VALUE:
+    if item.kind not in (menu.VALUE, menu.INFO):
         return None
     edit = model.editing
     if edit is not None and edit.item is item:
         value = edit.value
     else:
-        value = model.e if item.key == "e" else snap[item.key]
+        value = model.value_of(item.key, snap)
     return NO_VALUE if value is None else "%.*f" % (item.decimals, value)
 
 
@@ -242,7 +328,14 @@ def draw_page(screen, page, view):
     elif page == TRAM_RESULT:
         _tram_result_frame(screen, view)
     elif page == TRAM_FAILED:
-        _tram_failed_frame(screen, view)
+        _failed_frame(screen, TRAM_TITLE, "Tramming failed", view["popup_text"])
+    elif page == TUNE_RUNNING:
+        ui.title_bar(screen, view["title"])
+        _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 120, "Tuning...")
+    elif page == TUNE_RESULT:
+        _tune_result_frame(screen, view)
+    elif page == TUNE_FAILED:
+        _failed_frame(screen, view["title"], "Autotune failed", view["popup_text"])
     else:
         _menu_frame(screen, view)
     _dashboard_frame(screen)
@@ -265,8 +358,10 @@ def changes(screen, page, view, prev):
         _button_changes(screen, page, view, prev)
     elif page in POPUPS:
         _popup_changes(screen, page, view, prev)
-    elif page not in (TRAM_PROBING, TRAM_FAILED):
-        # Those two are drawn whole and have nothing that changes.
+    elif page == TUNE_RUNNING:
+        _tune_running_changes(screen, view, prev)
+    elif page not in (TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
+        # Those are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
 
 
@@ -476,10 +571,11 @@ def _tram_block(screen, corner, x, y):
         _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
 
 
-def _tram_failed_frame(screen, view):
-    ui.title_bar(screen, TRAM_TITLE)
-    _centered(screen, ui.HEAD_FONT, ui.RED, 0, WIDTH, 90, "Tramming failed")
-    lines = textwrap.wrap(view["popup_text"], TRAM_MESSAGE_CHARS)
+def _failed_frame(screen, title, heading, message):
+    """A wizard's failure: the Kalico or Klipper message, cut to fit, and Back."""
+    ui.title_bar(screen, title)
+    _centered(screen, ui.HEAD_FONT, ui.RED, 0, WIDTH, 90, heading)
+    lines = textwrap.wrap(message, TRAM_MESSAGE_CHARS)
     if len(lines) > TRAM_MESSAGE_LINES:
         lines = lines[:TRAM_MESSAGE_LINES]
         lines[-1] = lines[-1][:TRAM_MESSAGE_CHARS - 3] + "..."
@@ -487,6 +583,26 @@ def _tram_failed_frame(screen, view):
         _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_MESSAGE_Y + 20 * i, text)
     ui.popup_button(screen, TRAM_BACK_X, TRAM_BACK_Y, "Back")
     ui.select_highlight(screen, TRAM_BACK_X, TRAM_BACK_Y, True, ui.BACKGROUND)
+
+
+def _tune_result_frame(screen, view):
+    ui.title_bar(screen, view["title"])
+    for i, (caption, text) in enumerate(view["tune_rows"]):
+        y = TUNE_ROW_Y + TUNE_ROW_STEP * i
+        screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, TUNE_ROW_X, y, caption)
+        x = TUNE_ROW_END_X - len(text) * FONT_SIZE[ui.MENU_FONT][0]
+        screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, x, y, text)
+    _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, TUNE_QUESTION_Y, "Save and restart?")
+    _confirm_buttons(screen, BUTTON_ROWS[TUNE_RESULT][0], "Confirm")
+
+
+def _tune_running_changes(screen, view, prev):
+    if _differs(view, prev, "tune_temp", "tune_target"):
+        text = "%3d / %3d" % (view["tune_temp"], view["tune_target"])
+        screen.string(
+            ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, ui.centered_x(text, ui.HEAD_FONT),
+            TUNE_TEMP_Y, text, show_bg=True,
+        )
 
 
 def _confirm_print_frame(screen):
