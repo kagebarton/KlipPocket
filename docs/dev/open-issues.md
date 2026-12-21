@@ -1,5 +1,17 @@
 # Open issues
 
+## Open branches
+
+One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
+
+- `feat/webrtc-camera`: WebRTC camera on the 8889 server and the 4400 dashboard, headed upstream (Large). Built: 33 commits on `aquila`, CI green. The on-device GATE is mostly run but not written into the log's GATE entry; G12, G13, G17 and G27 are left, G4 and G30 skipped. Next: Ken calls it done, then it lands.
+- `feat/dwin-control`: the DWIN Control menu, screen settings, info page and restart after a shutdown (steps G to J of `dwin-ui-plan.md`). Plan only so far: one commit editing `dwin-ui-plan.md`, no code. 24 commits behind `aquila`: merge `aquila` in first; expect a modify/delete conflict on `dwin-ui-plan.md` and keep the branch's copy.
+- `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). L0 to L3 are in the log (model, review, PC ranking, seed values in the Aquila config); the printer checks are next. 24 commits behind `aquila`: merge `aquila` in first.
+
+**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md` and `git show archive/dwin-ui-plan:docs/dev/dwin-ui-plan.md` (`feat/dwin-control` keeps editing its own copy of the latter). Code comments and entries that cite `aquila-plan.md` or `dwin-ui-plan.md` mean those.
+
+## Issues
+
 Real findings not worth fixing now. Each entry names the files, the cause, and why it was left.
 
 ## DWIN screen: Z shows the offset for about 0.25 s after a babystep

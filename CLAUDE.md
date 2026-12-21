@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (plan: `docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
+KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (its finished plan is archived: `git show archive/aquila-plan:docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
 
 ## Code Style
 
