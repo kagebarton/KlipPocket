@@ -217,3 +217,76 @@ Other observations:
 - Only the sensor noise seed varies (1-5); there is no variation of the plant, the fits, fan or filament.
 - The seed R 0.2673 and A 0.0654 are the Marlin values the grids were built on, not re-measured.
 - Preferring D6 over the first-ranked D5.5 for a 3 s slower predicted PETG wait is my judgement of the trade-off.
+
+## L2 correction (2026-12-21)
+
+The "Seed" paragraph of "L2 (finish)" says C and R "only matter if `block_heat_capacity` and `sensor_responsiveness` are
+not already tuned to them". That is wrong. The ranking ran on the Marlin D-fitted lumped values C 17 (the grid value;
+Marlin's stock-equivalent is 16.95), R 0.2673, A 0.0654 (`rank.py` `A_MEASURED`, `kalico_loop.simulate` passes C, R, A to
+`block_heat_capacity`, `sensor_responsiveness`, `ambient_transfer`). The config held the older values from before dead
+time and side mass existed: C 20.99, R 0.1397, A 0.0821. The seed's predictions hold only with all of C, R and A set,
+together with D, M and K, so L3 sets all six. The same goes for A in the "Guessed" list there, which said the values
+were "not re-measured": they are the Marlin values, and the config must be changed to them.
+
+## L3. Seed the Aquila config (2026-12-21)
+
+Commit: the one that adds this entry (hash in the push report). Pushed to `feat/mpc-lag` over SSH.
+
+**A0 skipped (Ken, 2026-12-21).** No catch-up merge of `aquila` before L3. Reason: the other dev computer has only pushed
+`feat/webrtc-camera` (origin tip 027bd29), which changes only the Android app and its tests; a trial merge of it into
+`feat/mpc-lag` had no conflicts; `aquila` is unchanged at 591b538 (`git ls-remote` over SSH at the start of L3: aquila
+591b538, `feat/mpc-lag` 449ebfa, `feat/webrtc-camera` 027bd29). The merge is still needed before GATE 1 (the APK is built
+from `feat/mpc-lag` with `aquila` merged in), and `feat/webrtc-camera` is not merged into this branch.
+
+Changed `firmware/printer-configs/voxelab-aquila-kalico.cfg`, `[extruder]`:
+
+| option | before | now |
+|---|---|---|
+| `block_heat_capacity` | 20.99 | 17 |
+| `sensor_responsiveness` | 0.1397 | 0.2673 |
+| `ambient_transfer` | 0.0821 | 0.0654 |
+| `dead_time` | (none) | 6 |
+| `side_heat_capacity` | (none) | 1 |
+| `side_transfer` | (none) | 0.03 |
+| `fan_ambient_transfer` | 0.0821, 0.1106 | 0.0654, 0.1018 |
+
+- **Mapping checked** in code: `rank.py`/`kalico_loop.py` C, R, A = Kalico `block_heat_capacity`,
+  `sensor_responsiveness`, `ambient_transfer` (`kalico_loop.simulate`, `mpc_stub.make_profile`), D, M, K = `dead_time`,
+  `side_heat_capacity`, `side_transfer`. The kit's klippy parses all six (below).
+- **Fan: found, not scaled.** The Marlin tuned line (plan, `dc0002bc5`) is `... A0.0654 F0.1018 ...`. In the Marlin port
+  (`kagebarton/Marlin` KT-Oct-2026, `M306.cpp` / `temperature.h`) `F` is the full-fan coefficient: `applyFanAdjustment(cf)`
+  stores `cf - A`, and `A` is applied before `F`, so F 0.1018 is absolute, as Kalico's second breakpoint is. Kalico, with a
+  `cooling_fan` and two or more breakpoints, uses the interpolated list instead of `ambient_transfer`
+  (`control_mpc.py` around line 222), so the first entry must equal `ambient_transfer`: 0.0654. Old pair 0.0821/0.1106 went
+  with the old A and is gone. The ranking had no fan, so the fan value is not simulated.
+- Header (lines 19-23) and the comment above `control: mpc` rewritten: dead time and side mass now carry over, the seed is
+  from a PC simulation and not yet confirmed (GATE 1), the Marlin fallback `C16 M2 K0.05 D5.5` (with R, A, fan unchanged)
+  and the old lumped values C 20.99, R 0.1397, A 0.0821, fan 0.1106 are in the comment.
+
+Tests (raw):
+- `step-c-kit.sh <scratch>/kit` builds the kit from this worktree and writes `printer.cfg` from the firmware config.
+  klippy on that `printer.cfg`: the log's config dump shows `block_heat_capacity = 17`, `sensor_responsiveness = 0.2673`,
+  `ambient_transfer = 0.0654`, `dead_time = 6`, `side_heat_capacity = 1`, `side_transfer = 0.03`,
+  `fan_ambient_transfer = 0.0654, 0.1018`; no `Config error`; it reached the MCU connect step and then looped on
+  `Unable to open serial port` (no printer on this machine; no heater can run). To get past the MCU constructor the
+  kit copy of `mcu.py` (in the scratch dir, not the repo) listed an empty directory holding a symlink to `/dev/null`.
+- Negative control: the same `printer.cfg` with `dead_time: 99` stops with `Config error` ...
+  `Option 'dead_time' in section 'extruder' must have maximum of 8.0`.
+- `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc -q`: 43 passed (1.3 s).
+- `rank.py --mode kalico --one 17 1 0.03 6` (seed 1): cold release 24.8 s, cold max +0.5 K, 220-to-240 release 21.0 s,
+  up max +0.5 K, down under 0.5 K, **PETG wait 26.0 s, peak +0.8 K**. This agrees with "L2 (finish)" (26-27 s, +0.8 K).
+- Gradle: not run (no Android SDK on this machine). Not run: anything on the printer.
+
+**Guessed:**
+- The fan value 0.1018 with A 0.0654 is Marlin's tuned pair, but I did not check that it suits Kalico's fan model; it only
+  matters with the part fan on. Part fan on is not in the ranking.
+- A first-breakpoint 0.0654 equal to `ambient_transfer` is my reading of the Kalico code (the list replaces the scalar
+  once a fan is set); not tested with a fan running.
+- "C 17" is the grid value the ranking used; Marlin's lumped value is 16.95. I did not re-rank at 16.95.
+- The kit test proves the config parses and the options are validated, not that the heater behaves: that is CHECK-150.
+
+**For Ken (not done, not in the plan):**
+- Stock `MPC_CALIBRATE` now saves 0 for `dead_time`, `side_heat_capacity` and `side_transfer` when any lag was set. You may
+  prefer a warning only.
+- `PID_PROFILE SAVE` is not hooked, because Kalico refuses to save MPC profiles.
+- The predicted PETG wait for this seed is 26-27 s against the 27.0 s goal. The margin is thin.
