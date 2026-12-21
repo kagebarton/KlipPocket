@@ -42,14 +42,26 @@ class StubReactor:
         return 0.0
 
 
+class StubConfigfile:
+    def __init__(self):
+        self.sets = []
+
+    def set(self, section, option, value):
+        self.sets.append((section, option, value))
+
+
 class StubPrinter:
+    command_error = RuntimeError
+
+    def __init__(self):
+        self.configfile = StubConfigfile()
+
     def lookup_object(self, name, default=None):
         if name == "toolhead":
             return StubToolhead()
+        if name == "configfile":
+            return self.configfile
         return default
-
-    def command_error(self, msg):
-        return RuntimeError(msg)
 
 
 class StubHeater:
@@ -60,6 +72,7 @@ class StubHeater:
         self.name = name
         self.last_pwm_value = 0.0
         self.pwm_calls = []
+        self.controls_set = []
         self.printer = StubPrinter()
         self.reactor = StubReactor()
 
@@ -75,6 +88,14 @@ class StubHeater:
     def set_pwm(self, read_time, value):
         self.last_pwm_value = value
         self.pwm_calls.append((read_time, value))
+
+    def set_control(self, control, keep_target=True):
+        old, self.control = getattr(self, "control", None), control
+        self.controls_set.append(control)
+        return old
+
+    def alter_target(self, target):
+        self.target = target
 
 
 def make_profile(**over):

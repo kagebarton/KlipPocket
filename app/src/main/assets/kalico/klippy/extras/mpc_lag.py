@@ -35,7 +35,7 @@ def check_params(
     model step or the model diverges: K * dt * (1/C + 1/M) < 1, checked at the
     longest step. Marlin rejects bad values rather than clamping them
     (9df7e90b3), and so does this. block_heat_capacity may be None (not
-    calibrated yet), which skips the K check.
+    calibrated yet) or not positive, which skips the K check.
     """
     # Written so that NaN fails too.
     if not 0.0 <= dead_time <= DEAD_TIME_MAX:
@@ -44,7 +44,11 @@ def check_params(
         return "side_heat_capacity must be 0 or more"
     if not 0.0 <= side_transfer <= PARAM_MAX:
         return "side_transfer must be 0 or more"
-    if side_heat_capacity > 0.0 and block_heat_capacity:
+    if (
+        side_heat_capacity > 0.0
+        and block_heat_capacity is not None
+        and block_heat_capacity > 0.0
+    ):
         k_max = 1.0 / (
             MAX_UPDATE_DT
             * (1.0 / block_heat_capacity + 1.0 / side_heat_capacity)
@@ -75,12 +79,13 @@ class MpcLag:
         self.side_heat_capacity = side_heat_capacity
         self.side_transfer = side_transfer
 
-    def set_from_gcmd(self, gcmd, block_heat_capacity):
-        """Apply DEAD_TIME=, SIDE_HEAT_CAPACITY= and SIDE_TRANSFER= (MPC_SET).
+    def parse_gcmd(self, gcmd, block_heat_capacity):
+        """Read DEAD_TIME=, SIDE_HEAT_CAPACITY= and SIDE_TRANSFER= (MPC_SET).
 
-        Raises gcmd.error and changes nothing if a value is out of range.
-        block_heat_capacity is the value the command leaves in force (the K
-        limit depends on it).
+        Returns the three values for configure(), or raises gcmd.error if one is
+        out of range. Changes nothing itself, so MPC_SET can check everything
+        before it applies anything. block_heat_capacity is the value the
+        command leaves in force (the K limit depends on it).
         """
         dead_time = gcmd.get_float("DEAD_TIME", self.dead_time)
         side_heat_capacity = gcmd.get_float(
@@ -92,18 +97,25 @@ class MpcLag:
         )
         if msg is not None:
             raise gcmd.error("Error on '%s': %s" % (gcmd._commandline, msg))
-        self.configure(dead_time, side_heat_capacity, side_transfer)
+        return dead_time, side_heat_capacity, side_transfer
 
     # Power history
 
-    def seed(self, now, power, block_temp):
-        """First update: say the heater had `power` all along before `now`, so a
-        control swap in the middle of a print doesn't plan as if no heat were on
-        its way (Marlin fills its history with the current PWM). The side mass
-        starts at the block temperature."""
+    def seed(self, power, sensor_temp):
+        """First update: say the heater had `power` all along, so a control swap
+        in the middle of a print doesn't plan as if no heat were on its way
+        (Marlin fills its history with the current PWM). The side mass starts at
+        the sensor temperature, as in Marlin."""
         self.history = [(-math.inf, power)]
-        self.temp_side = block_temp
+        self.temp_side = sensor_temp
         self.seeded = True
+
+    def reset(self):
+        """Forget the history and the side mass, for a control that was set
+        aside and is put back (its state is out of date). The next update seeds
+        them again."""
+        self.history = []
+        self.seeded = False
 
     def record(self, now, power):
         """The power chosen at `now`, in watts. It acts until the next record."""
