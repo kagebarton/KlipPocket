@@ -1710,6 +1710,6 @@ Kit `.local/step-g-kit` (Kalico, Aquila config, commit `2b04ab4`), the printer o
   Control display tests.
 - **Not reported yet:** the MPC menu (values, no autotune row) and Restart Printer, Cancel and Confirm.
 - The klippy log has two `BlockingIOError` tracebacks from `gcode.py` `_respond_raw`: nothing reads the harness's
-  console pipe, so the autotune's progress lines fill it. Harness only; the app's pipe is read.
+  console pipe, so the autotune's progress lines fill it. Seen in the PC harness only; not checked on the phone.
 
 Guessed: none; no code changed.
