@@ -63,7 +63,7 @@ record, filled in when Ken runs it.
 | Start estimate 1 Mbit/s | d32456a | 671 run, 0 failed, 4 skipped (CI run 50670440721 on `ci/webrtc-start`, 2026-12-20, green); replaced by 2.5 Mbit/s in f04f8f5 | Not reviewed |
 | Firefox without RTX | 79336d3 | 689 run, 0 failed, 4 skipped (CI run 50696932074, with the lock's 11 tests; see "Phase 8 fixes") | Not reviewed |
 | Start estimate 2.5 Mbit/s | f04f8f5 | As above | Not reviewed |
-| C12 | | | Built only if G18 meets §1's trigger |
+| C12 | not built | | Skipped on Ken's say-so, 2026-12-21. G18's trigger read yes (81 % of a core with one viewer), but the cycle comparison with octo4a found no extra work in KlipPocket: the gap was the converter tables and the 8 Mbit/s ceiling, both fixed (f158c61, 0259eb5, NEON b4958c0) |
 
 ### MJPEG with rotation, before C7
 
@@ -424,6 +424,6 @@ Run in phases on the phone, each on the build named in its section above: e6123c
 | G28 | recorded | (b) cannot happen as worded: a manual launch has the screen on. Not run, not failed |
 | G12, G27 | not run | Need a print; the printer was not available |
 | G29, G30 | not run | G29 (10 minutes dozing then viewers) not run as worded; G10 and G25 cover the nearest cases. G30: no USB webcam |
-| G20-G23 | n/a | Only if C12 is built |
+| G20-G23 | n/a | C12 not built |
 
-Camera settings were restored to Automatic, rotation 90, resolution 3 (Medium 4:3), zoom 1x after G17. Open: G12 and G27, and the decisions on 1920x1072 and C12.
+Camera settings were restored to Automatic, rotation 90, resolution 3 (Medium 4:3), zoom 1x after G17. Open: G12 and G27 (need a print). Decided 2026-12-21: C12 is skipped, and the 1920x1072 height stays (open-issues entry).
