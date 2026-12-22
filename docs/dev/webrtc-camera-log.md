@@ -427,7 +427,11 @@ of packets lost, Firefox with MID had 20 of 45 s under 5 frames and took 1 resen
 line taken out of the answer it took 43, with 0 such seconds. Chrome without MID: 36 resent, 0 such seconds. In three
 phase 8 captures, MID is on only 73-165 media packets, spanning under 0.62 s at the start, and on no RTX packet.
 
+CI: run 50958571841 on 500c72a, green: 675 Kotlin tests run, 0 failed, 4 skipped; artifact `KlipPocket-apk`.
+
 Phone test of the built fix: not run yet. The GATE below ran with the workaround.
+
+Guessed: nothing that changes behaviour. The line is matched on the exact `sdes:mid` URI, with or without a direction.
 
 ### GATE (2026-12-19 to 2026-12-21, app build 10968f3)
 
