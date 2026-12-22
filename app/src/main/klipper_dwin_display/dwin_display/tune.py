@@ -25,8 +25,6 @@ KINDS = {
 # The MPC autotune is this macro (mpc-lag-plan.md): the menu offers it only
 # when the config defines it.
 MPC_MACRO = "MPC_TUNE_HOTEND"
-# A result's text is cut to what fits beside its caption on the page.
-VALUE_CHARS = 22
 NO_VALUES = "No new values"
 
 
@@ -41,7 +39,9 @@ def results(kind, pending):
     """The (caption, text) rows of the values the run left in `pending`
     (configfile's save_config_pending_items). Raises ValueError if it left none.
 
-    Options are compared in lower case: stock Klipper writes pid_Kp.
+    Options are compared in lower case: stock Klipper writes pid_Kp. A list
+    (the fan's coefficients) shows its last, the full-fan one, as the menu does:
+    the whole list does not fit beside its caption.
     """
     spec = KINDS[kind]
     found = {
@@ -49,7 +49,7 @@ def results(kind, pending):
         for option, value in (pending.get(spec.heater) or {}).items()
     }
     rows = tuple(
-        (caption, str(found[option])[:VALUE_CHARS])
+        (caption, str(found[option]).split(",")[-1].strip())
         for caption, option in spec.rows if option in found
     )
     if not rows:

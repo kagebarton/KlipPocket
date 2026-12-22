@@ -543,7 +543,7 @@ Every menu starts with Back. Icons are `common/dwin_set.h` numbers; a new one go
   `const_fan_ambient_transfer` (Kalico only; the last one shows its full-fan value if it is a list). If the control
   is not MPC, the rows show `---`. On stock Klipper the `mpc` item is left out.
 - **PID values** are shown as `printer.cfg` writes them (`control.Kp × PID_PARAM_BASE`, and the same for Ki and Kd;
-  both engines).
+  both engines), Kp and Ki to three decimals and Kd to one (it runs to the hundreds or thousands).
 - **Bed PID Temperature** is a `VALUE` with no effect. It is held in `Ui`, as the E counter is: 60 at startup
   (ProUI's `PREHEAT_1_TEMP_BED`), range 40 to `max_temp` − 10, `accel`, not saved. ProUI's PID Cycles item is
   left out, because `PID_CALIBRATE` has no cycle count.
@@ -1713,3 +1713,19 @@ Kit `.local/step-g-kit` (Kalico, Aquila config, commit `2b04ab4`), the printer o
   console pipe, so the autotune's progress lines fill it. Seen in the PC harness only; not checked on the phone.
 
 Guessed: none; no code changed.
+
+### G. Review fixes (2026-12-21, Claude Sonnet 5.5)
+
+The review of `15333ce..2b04ab4` found nothing Critical and two Easy findings, both fixed here. Self-Review only; not
+run on the PC or the printer.
+
+- **A Kd of 1000 or more lost its leading digit** in Bed PID Settings (the value cells keep the last 7 characters).
+  `bed_kd` is now rounded and drawn to one decimal.
+- **The MPC result page showed the fan's whole coefficient list**, which overprinted its caption. It now shows the
+  last value, the full-fan one, as the MPC menu does. The 22-character cut is gone: it was wider than the room beside
+  a caption, and Kalico writes these values to six significant figures.
+- `open-issues.md`: the entry on a job queued behind a running one now names `FIRMWARE_RESTART` and the bed autotune.
+- `addons_version` 22. Tests: `test_dwin_display` 385 run, OK; the full Python suite 603 run, OK, 8 skipped.
+
+Guessed: the cut is dropped rather than set to 15 (the task allowed either); stock Klipper's PID results are three
+decimals and fit beside "Kp".
