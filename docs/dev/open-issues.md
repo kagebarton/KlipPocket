@@ -93,15 +93,18 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   FINDINGS.md issue 5 has the diff (grace first, then not yet connected, then oldest) and a test plan.
 - **Why not fixed:** the order only matters with four viewers on one page, and G11 now describes what the code does.
 
-## WebRTC: the High frame is 1920x1072, not 1920x1080
+## WebRTC: High is 1920x1072 by design (fix not yet tried on the phone)
 
-- **Where:** the WebRTC video path at High (and High 4:3); not `/snapshot`, the ImageReader or MJPEG, which are 1080.
-- **What:** the viewer's inbound frame is 1920x1072 (High 4:3: 1440x1072) in every sample, in Chrome and Firefox, light on or off.
-  1080 is not a multiple of 16; the picture loses 8 rows, a 0.7 % crop. The other sizes are exact. GATE G17, 2026-12-19 and
-  2026-12-21; `RESULTS.md` finding 1.
-- **Why not fixed:** acceptable to Ken (2026-12-21); a quick look by Opus found nothing obvious to fix. Not traced to a line.
-- **If it matters later:** check whether libwebrtc's H264 encoder or the hardware encoder (`OMX.qcom.video.encoder.avc`)
-  aligns the height; a fix would touch camera frames, so it is Large.
+- **Where:** `WebRTCManager.pushFrame` and `encodableSize`; the WebRTC video path at High (and High 4:3), not
+  `/snapshot` or MJPEG, which are 1080.
+- **Cause:** the hardware H.264 encoder refuses a side that is not a multiple of 16, and libwebrtc asks the source for
+  aligned frames only after the first one. The first viewer at High started with a failed encoder init (1080 rows), and
+  libwebrtc then read a count it sets only when init succeeds, which can abort `:camera`: the one native crash of
+  2026-12-19 17:53, never reproduced. The abort is read from the tombstone and libwebrtc's source; the bad value
+  itself is inferred.
+- **Fix:** `pushFrame` wraps the frame at width and height rounded down to a multiple of 16, so the first one is
+  already aligned. The viewer's picture stays 1072 rows; the 8 left out are the bottom ones.
+- **Still open:** High and High 4:3 from a closed camera, on the phone. Remove this entry when that passes.
 
 ## Mainsail: TRY AGAIN after the viewing laptop's Wi-Fi goes off for over 5 s
 

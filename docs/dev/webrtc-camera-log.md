@@ -455,3 +455,15 @@ Run in phases on the phone, each on the build named in its section above: e6123c
 | G20-G23 | n/a | C12 not built |
 
 Camera settings were restored to Automatic, rotation 90, resolution 3 (Medium 4:3), zoom 1x after G17. Open: G12 and G27 (need a print). Decided 2026-12-21: C12 is skipped, and the 1920x1072 height stays (open-issues entry).
+
+### High's first frame (2026-12-21)
+
+The one `:camera` crash (2026-12-19 17:53:43) was traced to High's 1080-row first frame, which the hardware encoder
+refuses (multiples of 16 only); after that failed init libwebrtc can abort on a count it never set. From the last
+tombstone in `gate-evidence-2026-12-19/tomb-system.txt` and libwebrtc branch-heads/4758; this replaces `RESULTS.md`
+finding 2 (an `RTC_CHECK`). It also explains the 1072 height. The count's value is not in the dump (inferred).
+
+`WebRTCManager.pushFrame` now wraps at `encodableSize(width)` x `encodableSize(height)`, strides and plane offsets
+unchanged, so 8 rows come off the bottom. Test: `WebRTCManagerTest`. The eviction order is untouched.
+Not yet tried on the phone.
+
