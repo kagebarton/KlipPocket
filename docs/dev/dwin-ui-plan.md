@@ -1716,7 +1716,7 @@ Guessed: none; no code changed.
 
 ### G. Review fixes (2026-12-21, Claude Sonnet 5.5)
 
-The review of `15333ce..2b04ab4` found nothing Critical and two Easy findings, both fixed here. Self-Review only; not
+Commit `98a159d`. The review of `15333ce..2b04ab4` found nothing Critical and two Easy findings, both fixed in it. Self-Review only; not
 run on the PC or the printer.
 
 - **A Kd of 1000 or more lost its leading digit** in Bed PID Settings (the value cells keep the last 7 characters).
