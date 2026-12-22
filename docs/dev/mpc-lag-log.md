@@ -309,3 +309,8 @@ Commit: `1900040` (merge of `origin/aquila` at `edd5738` into `feat/mpc-lag`). P
 - The **Open branches** line for this branch on `aquila` still says "24 commits behind"; it is on `aquila`, not edited here.
 
 **Guessed:** none; the spec was silent on the `dwin-ui-plan.md` deletion, and I left it as `aquila` has it.
+
+**A0 follow-up (2026-12-21).** The harness tests now run on this computer. `setup.sh` was run with
+`KIT_REMOTE=https://github.com/kagebarton/MriscocProUI.git` (this computer has no GitHub SSH key; `gh` is logged in over
+HTTPS). Kit at `0fa1a6e69`. `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc -q` on `1900040`: 43 passed
+(3.2 s). This replaces the "not run" line above.
