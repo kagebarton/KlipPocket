@@ -6,7 +6,7 @@
 import logging
 import time
 
-from . import menu, screens, state, tram
+from . import info, menu, screens, state, tram
 from .actions import Actions
 from .link import Link
 from .screen import TAIL, Screen
@@ -331,7 +331,9 @@ class DwinDisplay:
             logging.info("dwin_display: screen dark after %d min idle", minutes)
         level = 0 if self._dark else self._ui.settings["brightness"]
         page = screens.page_for(self._ui)
-        view = screens.view(page, snap, self._ui)
+        lines = (info.lines(self.printer, self.mcu, eventtime)
+                 if page == menu.INFO_PAGE else ())
+        view = screens.view(page, snap, self._ui, lines)
         whole = page != self._page
         if whole:
             self._draw_whole(screen, page, view, level)

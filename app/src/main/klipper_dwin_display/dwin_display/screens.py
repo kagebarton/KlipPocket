@@ -7,9 +7,9 @@ import textwrap
 from . import menu, tram, tune, ui
 from .menu import (
     ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
-    CONFIRM_TRAM, CONTROL, FILES, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT, TEMP,
-    TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED, TUNE_RESULT,
-    TUNE_RUNNING,
+    CONFIRM_TRAM, CONTROL, FILES, INFO_PAGE, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT,
+    TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED,
+    TUNE_RESULT, TUNE_RUNNING,
 )
 from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
@@ -107,6 +107,9 @@ TUNE_TEMP_Y = 180
 TUNE_ROW_Y, TUNE_ROW_STEP = 50, 28
 TUNE_ROW_X, TUNE_ROW_END_X = 20, 252
 TUNE_QUESTION_Y = 240
+
+# The Info page's lines, under its Back row; the last ends above the status line.
+INFO_X, INFO_Y, INFO_STEP = 16, 92, 20
 
 
 def base_page(snap):
@@ -227,7 +230,11 @@ def build_menu(name, limits, list_files):
             confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
                       "Restart printer?"),
             submenu("Advanced Settings", ui.ICON_ADVANCED, ADV),
+            submenu("Info", ui.ICON_ABOUT, INFO_PAGE),
         ])
+    if name == INFO_PAGE:
+        # Back is all the knob has here; view() carries the lines under it.
+        return menu.Menu(name, "Info", [back()])
     if name == ADV:
         return menu.Menu(name, "Advanced Settings", [
             back(),
@@ -269,7 +276,7 @@ def build_menu(name, limits, list_files):
     raise KeyError(name)
 
 
-def view(page, snap, model):
+def view(page, snap, model, info_lines=()):
     """What the screen shows: the snapshot plus the UI's part of it.
 
     `button` is the selected button of a base page; `rows`, one tuple per
@@ -278,9 +285,9 @@ def view(page, snap, model):
     selected; `popup_yes` and `popup_text`; the tramming wizard's `corners`
     (its failure message is the `popup_text`); an
     autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
-    heater it runs, live; its failure message is the `popup_text`); and
-    `message`, the status line, which may be a notice. Every key is always
-    present, so two views of any pages compare key by key.
+    heater it runs, live; its failure message is the `popup_text`); the Info
+    page's `info_lines`; and `message`, the status line, which may be a notice.
+    Every key is always present, so two views of any pages compare key by key.
     """
     shown = dict(snap)
     top = model.top
@@ -288,7 +295,7 @@ def view(page, snap, model):
         message=model.status(snap["message"]),
         button=model.button if page in (MAIN, PRINT) else None,
         title=None, rows=(), cursor=None, popup_yes=None, popup_text=None, corners=(),
-        tune_rows=(), tune_temp=None, tune_target=None,
+        tune_rows=(), tune_temp=None, tune_target=None, info_lines=info_lines,
     )
     if isinstance(top, menu.Menu):
         shown["title"] = top.title
@@ -383,6 +390,7 @@ def changes(screen, page, view, prev):
     elif page not in (TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
         # Those are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
+        _info_changes(screen, view, prev)
 
 
 def _differs(snap, prev, *keys):
@@ -543,6 +551,15 @@ def _draw_value(screen, row, value, editing):
         ui.menu_checkbox(screen, row, value)
     elif value is not None:
         ui.menu_value(screen, row, value, editing)
+
+
+def _info_changes(screen, view, prev):
+    for i, text in enumerate(view["info_lines"]):
+        if prev is None or text != prev["info_lines"][i]:
+            screen.string(
+                ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, INFO_X, INFO_Y + INFO_STEP * i, text,
+                show_bg=True,
+            )
 
 
 def _window_popup_frame(screen, page, view):

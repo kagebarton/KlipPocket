@@ -14,6 +14,8 @@ MAIN, PRINT = "main", "print"
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 TRAMMING = "tramming"
 CONTROL, TEMP, MPC, BEDPID, ADV = "control", "temp", "mpc", "bedpid", "adv"
+# The page, not the row kind INFO.
+INFO_PAGE = "info"
 CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM = "confirm_stop", "confirm_print", "confirm_tram"
 CONFIRM_RESTART, CONFIRM_MPC, CONFIRM_BEDPID = "confirm_restart", "confirm_mpc", "confirm_bedpid"
 # The tramming wizard's pages, in the order it passes through them.

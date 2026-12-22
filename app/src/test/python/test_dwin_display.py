@@ -11,6 +11,7 @@ import importlib.util
 import logging
 import os
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -30,7 +31,9 @@ def load_package():
 
 
 dwin_display = load_package()
-from dwin_display import actions, link, menu, screen, screens, state, tram, tune, ui  # noqa: E402
+from dwin_display import (  # noqa: E402
+    actions, info, link, menu, screen, screens, state, tram, tune, ui,
+)
 
 TAIL = bytes.fromhex('cc33c33c')
 
@@ -123,6 +126,9 @@ class FakePrinter:
 
     def is_shutdown(self):
         return self.shutdown
+
+    def get_start_args(self):
+        return {'software_version': 'v2026.01.00-12-g1a2b3c4d'}
 
 
 class FakeProbe:
@@ -278,6 +284,13 @@ class FakeMcu:
         self.queries = 0
         self.screen_bytes = b''
         self.held_at_write = []     # whether the draw mutex was held, per write
+        self.status = {
+            'mcu_version': 'v2026.01.00-12-g1a2b3c4d',
+            'last_stats': {'srtt': 0.002, 'bytes_retransmit': 9, 'bytes_invalid': 0},
+        }
+
+    def get_status(self, eventtime):
+        return self.status
 
     def create_oid(self):
         return 0
@@ -3557,7 +3570,7 @@ class ControlMenuTests(unittest.TestCase):
         model = control_ui()
         self.assertEqual(
             captions(model.top),
-            ['Back', 'Temperature', 'Restart Printer', 'Advanced Settings'])
+            ['Back', 'Temperature', 'Restart Printer', 'Advanced Settings', 'Info'])
         self.assertEqual(model.top.title, 'Control')
         go(model, self.snap, 0)
         self.assertIsNone(model.top)
@@ -4308,3 +4321,170 @@ class UnsavedSettingsTests(KnobCase):
         self.assertEqual(self.display._view['message'], '')
         self.printer.reactor.run_callbacks()
         self.assertEqual(self.gcode.scripts, [])
+
+
+class FakeSocket:
+    """socket.socket for the address lookup: getsockname gives `address`, or
+    connect raises it if it is an error."""
+
+    def __init__(self, address):
+        self.address = address
+        self.connected = []
+
+    def __call__(self, family, kind):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def connect(self, target):
+        if isinstance(self.address, OSError):
+            raise self.address
+        self.connected.append(target)
+
+    def getsockname(self):
+        return (self.address, 40000)
+
+
+class InfoCase(unittest.TestCase):
+    """The Info page's sources: a marker file and a fake socket."""
+
+    MARKER = 'klipper-abc_beamext-7_addons-24_octoeverywhere-none_beam-1.0'
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.marker = os.path.join(folder.name, '.bundle_installed_version')
+        with open(self.marker, 'w') as f:
+            f.write(self.MARKER)
+        self.socket = FakeSocket('192.168.1.20')
+        for patcher in (mock.patch.object(info, 'BUNDLE_MARKER', self.marker),
+                        mock.patch.object(info.socket, 'socket', self.socket)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class InfoLinesTests(InfoCase):
+    def setUp(self):
+        super().setUp()
+        self.printer = FakePrinter()
+        self.printer.objects.update(idle_objects())
+        self.mcu = FakeMcu(self.printer.reactor)
+
+    def lines(self):
+        """The lines, with the padding between caption and value squeezed."""
+        found = info.lines(self.printer, self.mcu, 0.0)
+        self.assertEqual({len(line) for line in found}, {info.LINE_CHARS})
+        return [' '.join(line.split()) for line in found]
+
+    def test_the_lines_from_the_printer(self):
+        self.assertEqual(self.lines(), [
+            'Firmware', 'v2026.01.00-12-g1a2b3c4d', 'MCU', 'v2026.01.00-12-g1a2b3c4d',
+            'KlipPocket 24', 'Machine Aquila', 'Bed 220 x 220 x 250', 'Link srtt 2 ms',
+            'Bytes retransmit 9', 'Bytes invalid 0', 'Address 192.168.1.20',
+            'Dashboard :4400', 'Mainsail :4409'])
+        self.assertEqual(self.socket.connected, [info.ROUTE_PROBE])
+
+    def test_values_end_at_the_same_column(self):
+        found = info.lines(self.printer, self.mcu, 0.0)
+        self.assertTrue(all(line[-1] != ' ' for line in found[4:]))
+
+    def test_a_long_version_is_cut_to_the_line(self):
+        self.mcu.status['mcu_version'] = 'v' * 60
+        self.assertEqual(self.lines()[3], 'v' * (info.LINE_CHARS - 2))
+
+    def test_no_link_figures_before_the_first_statistics(self):
+        del self.mcu.status['last_stats']
+        self.assertEqual(self.lines()[7:10], [
+            'Link srtt ---', 'Bytes retransmit ---', 'Bytes invalid ---'])
+
+    def test_no_network_shows_dashes(self):
+        self.socket.address = OSError(101, 'Network is unreachable')
+        self.assertEqual(self.lines()[10], 'Address ---')
+
+    def test_no_marker_or_no_number_in_it_shows_dashes(self):
+        with open(self.marker, 'w') as f:
+            f.write('something else')
+        self.assertEqual(self.lines()[4], 'KlipPocket ---')
+        os.remove(self.marker)
+        self.assertEqual(self.lines()[4], 'KlipPocket ---')
+
+
+class InfoMarkerTests(unittest.TestCase):
+    def test_the_marker_is_looked_for_in_the_apps_files_folder(self):
+        # The app unpacks the module to <files>/<engine>/klippy/extras.
+        marker = os.path.relpath(info.BUNDLE_MARKER, os.path.dirname(info.__file__))
+        installed = '/data/files/kalico/klippy/extras/dwin_display'
+        self.assertEqual(os.path.normpath(os.path.join(installed, marker)),
+                         '/data/files/.bundle_installed_version')
+
+
+class InfoPageTests(InfoCase):
+    def test_info_opens_from_control_with_only_back(self):
+        model = control_ui()
+        go(model, ui_snapshot(), 4)
+        self.assertEqual((screens.page_for(model), captions(model.top), model.top.title),
+                         ('info', ['Back'], 'Info'))
+        model.turn(1, next_time(model))
+        self.assertEqual(model.top.selected, 0)
+        self.assertIsNone(model.click(ui_snapshot()))
+        self.assertEqual(screens.page_for(model), 'control')
+
+    def test_the_lines_fit_above_the_status_line(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        lines = info.lines(printer, FakeMcu(printer.reactor), 0.0)
+        height = screen.FONT_SIZE[ui.MENU_FONT][1]
+        self.assertGreater(screens.INFO_Y, ui.row_y(1))
+        self.assertLessEqual(
+            screens.INFO_Y + screens.INFO_STEP * (len(lines) - 1) + height, ui.STATUS_Y)
+        self.assertLessEqual(
+            screens.INFO_X + info.LINE_CHARS * screen.FONT_SIZE[ui.MENU_FONT][0], screen.WIDTH)
+
+    def test_only_a_changed_line_is_redrawn(self):
+        model = control_ui()
+        go(model, ui_snapshot(), 4)
+        before = screens.view('info', ui_snapshot(), model, ('one', 'two'))
+        after = screens.view('info', ui_snapshot(), model, ('one', 'TWO'))
+        drawn = string_frames(change_view('info', after, before))
+        self.assertEqual([(f[0], f[1], f[2]) for f in drawn],
+                         [(screens.INFO_X, screens.INFO_Y + screens.INFO_STEP, 'TWO')])
+        self.assertEqual(change_view('info', after, after), b'')
+
+
+class InfoDisplayTests(InfoCase, KnobCase):
+    """The knob, the printer and the screen together."""
+
+    def open_info(self):
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                        # Control
+        self.spin((3,) + CLOCKWISE * 4)
+        self.press()                        # Info
+        self.assertEqual(self.display._page, 'info')
+
+    def test_the_page_is_drawn_and_its_link_figures_follow(self):
+        mark = len(self.mcu.screen_bytes)
+        self.open_info()
+        texts = [' '.join(f[2].split()) for f in string_frames(self.sent_since(mark))]
+        self.assertIn('Address 192.168.1.20', texts)
+        self.assertIn('Link srtt 2 ms', texts)
+        mark = len(self.mcu.screen_bytes)
+        self.mcu.status['last_stats'] = dict(self.mcu.status['last_stats'], srtt=0.007)
+        self.tick()
+        self.assertEqual(
+            [' '.join(f[2].split()) for f in string_frames(self.sent_since(mark))],
+            ['Link srtt 7 ms'])
+
+    def test_the_address_is_looked_up_only_on_the_page(self):
+        self.tick()
+        self.assertEqual(self.socket.connected, [])
+        self.open_info()
+        self.assertTrue(self.socket.connected)
+        self.press()                        # Back
+        del self.socket.connected[:]
+        self.tick()
+        self.assertEqual(self.socket.connected, [])
