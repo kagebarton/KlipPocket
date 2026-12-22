@@ -314,3 +314,38 @@ Commit: `1900040` (merge of `origin/aquila` at `edd5738` into `feat/mpc-lag`). P
 `KIT_REMOTE=https://github.com/kagebarton/MriscocProUI.git` (this computer has no GitHub SSH key; `gh` is logged in over
 HTTPS). Kit at `0fa1a6e69`. `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc -q` on `1900040`: 43 passed
 (3.2 s). This replaces the "not run" line above.
+
+## CHECK-150 (2026-12-21)
+
+Run on this PC, on `977baff`, with Ken present. Kit `.local/check150-kit` (`docs/dev/pc-harness/setup.sh` plus
+`firmware/printer-configs/voxelab-aquila-kalico.cfg` with only the serial path changed; klippy's config dump shows C 17,
+R 0.2673, A 0.0654, D 6, M 1, K 0.03, fan 0.0654/0.1018). Driver `docs/dev/pc-harness/mpc/check150.py` (hotend only, heater
+off on any exit, abort at target + 5 K). Data: `docs/dev/test-data/2026-12-21-mpc-150.log` (every 2 s).
+
+- **Run 1, cold start** (hotend 20.3 C, bed 21.8 C, bed never touched): `M104 S150` at t=0; reading within 1 K of 150 at
+  65.1 s; 300 s hold; `M104 S160` at 365.3 s; within 1 K of 160 at 388.3 s; 120 s hold. Peak 150.84 C at 114.9 s (+0.84 K);
+  after the first 60 s of the hold the reading stayed in 149.95 to 150.61. The 160 C step peaked at 160.20 C (+0.20 K).
+- The driver then stopped itself at 508.8 s on `M104 S150`: its +5 K check compared the 160 C reading with the new 150 C
+  target. That is a driver bug (fixed, the check now applies only once the reading has been within 1 K of the target), not a
+  printer fault; it sent heater off. The 160 to 150 step was therefore not in run 1.
+- **Run 2, hot start** (hotend 124 C, heater off): `M104 S160`, within 1 K at 35.1 s, 120 s hold, peak 160.38 C (+0.38 K);
+  `M104 S150`, within 1 K at 195.1 s (cooling by itself, 39.6 s), 120 s hold, reading 149.8 to 151.0 over the hold; `M104 S0` at the end. No `Timer too close`, no shutdown, no error in klippy.log;
+  klippy stopped by SIGINT afterwards.
+- **Pass criterion (no error, peak within 2 K): met.** Worst peak over target: +0.84 K cold start, +0.38 K up-step, +1.0 K at the
+  entry of the down-step's band.
+- **Replay** (`docs/dev/pc-harness/mpc/replay_check.py`, `kalico_loop.py` mode kalico, seed settings, run 1 to 508 s, same
+  target schedule, the loop's smoothed reading against the logged `extruder.temperature`, sensor noise 0.2 K seed 1):
+  - room 23 C (kalico_loop's constant): L3.0 plant rms **1.07 K** (max 3.62 K at 49 s), L2.0 plant 0.99 K. Heat-up 0 to 65 s
+    rms 2.3 K, the simulation ahead by 1.9 K on average; hold 65 to 365 s 0.82 K; 160 step 0.81 K; 160 hold 0.20 K.
+  - room 20.3 C (the measured start): L3.0 **0.71 K** (max 2.68 K at 73 s), L2.0 0.77 K. Heat-up 0.80 K; hold 0.78 K.
+  - The T1 gate is at most 0.6 K rms; neither number meets it. The error is largest at the heat-up knee (t about 49 to 73 s),
+    where the real reading reached 150 later than the simulation. Run 2 is not replayed: it starts hot, and `kalico_loop`
+    starts every run at room temperature.
+- Not done: GATE 1; any run above 160 C.
+
+**Guessed:**
+- Hold times for the 160 and return-to-150 steps (120 s each): the plan gave none.
+- A step counts as reached within 1 K of its target (the plan did not define it).
+- Run 2 stood in for the missing down-step of run 1, from a hot start, so the down-step began at 160 C after a 124 C start,
+  not after a continuous 150, 160, 150 sequence.
+- The replay uses the smoothed reading (what the status reports) against the loop's smoothed reading; the plan did not say.
