@@ -1775,3 +1775,24 @@ printer on the PC. Lines in `docs/dev/test-data/2026-12-21-step-h-walk.log`.
 - The klippy log has no tracebacks, errors or warnings.
 
 Guessed: none; no code changed.
+
+### I. Info page (2026-12-21, Claude Sonnet 5.6)
+
+Commit `7f60f6b`. Not run on the PC or the phone: the check under "Steps, I" is Ken's.
+
+- **Menu:** Control > Info, below Advanced Settings. `info.py` builds the page's lines; `__init__` asks for them only
+  while the page is up, and a tick redraws the lines that changed.
+- **KlipPocket version:** `addons_version` is not unpacked on the phone, so it is read from the app's installed-bundle
+  marker (`.bundle_installed_version`, `_addons-<n>_`). A PC has no marker and shows `---`.
+- **Firmware line on the phone:** the klippy logs from the phone say `Git version: '?'` (the bundle is not a git
+  checkout), so the line will read `?` there.
+- `addons_version` 24. Tests: `test_dwin_display` 415 run, OK; the full Python suite 633 run, OK, 8 skipped.
+
+Guessed (Self-Review covers them):
+- **Layout.** The spec says the rows are `INFO` rows. A version does not fit a row's seven value cells, and read-only
+  rows in a menu would have to be scrolled, so the page is a menu holding only Back, with thirteen text lines under
+  it, all on one screen. Ken sees this on the PC walk.
+- Each version has a line of its own under its caption, cut to 28 characters; the MCU's build date and host fall off.
+- **Captions:** "Link srtt", "Bytes retransmit", "Bytes invalid", "Address", "Dashboard", "Mainsail"; srtt in whole
+  ms, which is the resolution Klipper reports.
+- Ports 4400 and 4409 are constants, as the spec gives them.
