@@ -6,7 +6,7 @@ Append-only record of the checks and measurements for `webrtc-camera-plan.md` (t
 design, commits, GATE checks G1-G30). Raw numbers and provenance only; the verdicts are in the plan.
 Until 2026-12-21 this was §11 of the plan, so "§11" and `§11 "<entry>"` anywhere in the plan, the
 open issues and the commits mean this file. Entries are grouped by topic and run roughly in time order;
-the latest is "Phase 8 fixes". New entries go before "GATE (date, app build hash)", which is the GATE's
+the latest is "MID instead of RTX". New entries go before "GATE (date, app build hash)", which is the GATE's
 record, filled in when Ken runs it.
 
 ## 11. Results
@@ -410,6 +410,24 @@ Two small changes from `/home/ken/gate-evidence-2026-12-19/phase8-investigation/
 | Wi-Fi lock (issue 1b) | worked, no gain | Power save off 8-24 ms after the peer is created (`iw`, `dumpsys wifi`), so before ICE finishes. Released 30.1 s after the last peer closed, which is about 45 s after a viewer leaves (15 s ICE grace first). A viewer arriving 20 s after a peer closed: no release, no second acquire. 47 acquire and release lines, none failed. But the failed-probe rate did not fall (48 %), so the phone's power save at ICE time is not the cause of failed probes. Ken had it taken out (0d7f017) |
 
 **Accepted by Ken, 2026-12-20,** to finish the feature and move on (entries in `open-issues.md`): failed start-up probes (6 s to full rate), mid-session dips, the eviction order, Mainsail's behaviour with the laptop's Wi-Fi off.
+
+### MID instead of RTX (2026-12-21)
+
+Replaces 79336d3 (Firefox without RTX). Firefox can take the phone's RTX after all: what kept it out was the MID header
+extension. The phone puts MID on its first media packets and on no RTX packet, and Firefox's `MediaPipelineFilter`
+(source read on 2026-12-21), once any SSRC is bound by MID, drops every other SSRC, those listed in the SDP included.
+Without MID negotiated it goes by the SDP's SSRCs.
+
+`WebRtcSignal.withoutMid` drops the `sdes:mid` extmap line, and `WebRTCManager.forPeer` applies it after `preferH264`
+for every browser, to the offer we answer and the answer we receive. `isFirefox` and `withoutRtx` are gone, so Firefox
+keeps RTX. Tests: `WebRtcSignalMidTest` replaces `WebRtcSignalRtxTest`.
+
+Evidence: `test-data/2026-12-21-webrtc-mid.log`. On the installed 10968f3, with the workaround bypassed and 0.3-0.4 %
+of packets lost, Firefox with MID had 20 of 45 s under 5 frames and took 1 resent packet for 502 NACKs; with the MID
+line taken out of the answer it took 43, with 0 such seconds. Chrome without MID: 36 resent, 0 such seconds. In three
+phase 8 captures, MID is on only 73-165 media packets, spanning under 0.62 s at the start, and on no RTX packet.
+
+Phone test of the built fix: not run yet. The GATE below ran with the workaround.
 
 ### GATE (2026-12-19 to 2026-12-21, app build 10968f3)
 
