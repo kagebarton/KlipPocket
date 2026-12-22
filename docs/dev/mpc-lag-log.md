@@ -290,3 +290,22 @@ Tests (raw):
   prefer a warning only.
 - `PID_PROFILE SAVE` is not hooked, because Kalico refuses to save MPC profiles.
 - The predicted PETG wait for this seed is 26-27 s against the 27.0 s goal. The margin is thin.
+
+## A0. Catch up with `aquila` (2026-12-21)
+
+Commit: `1900040` (merge of `origin/aquila` at `edd5738` into `feat/mpc-lag`). Pushed over HTTPS.
+
+- Clean merge, no conflicts. `aquila` had moved 24 commits past the branch base `591b538`: the one-branch-per-feature
+  process, the fork CI workflow, and the archived plans. The merge deletes `docs/dev/aquila-plan.md`,
+  `dwin-ui-plan.md` and `webrtc-camera-plan.md` here (now tags `archive/aquila-plan`, `archive/dwin-ui-plan`; the camera
+  plan lives on `feat/webrtc-camera`). `feat/webrtc-camera` is still not merged into this branch.
+- CI on the push (run 50926198558): green, `tests=588 failed=0 skipped=4`.
+- `test_mpc_lag.py` and the rest of `docs/dev/pc-harness/mpc`: **not run.** `setup.sh` could not clone the tuning kit on
+  this computer: `Host key verification failed` (github.com is not in `known_hosts` here; the script clones over SSH). The
+  host-key check was not bypassed. The merge touches no file the harness tests read, so the 43 passed in L3 should still hold,
+  but that is not shown.
+- The plan's P0 note said the DWIN "Later" note goes into `dwin-ui-plan.md` at the merge. That file is now an archive tag
+  and `feat/dwin-control` keeps its own copy, so the note needs a new home (Ken's call).
+- The **Open branches** line for this branch on `aquila` still says "24 commits behind"; it is on `aquila`, not edited here.
+
+**Guessed:** none; the spec was silent on the `dwin-ui-plan.md` deletion, and I left it as `aquila` has it.
