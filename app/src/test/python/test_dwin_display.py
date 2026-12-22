@@ -906,6 +906,9 @@ class DisplayTests(unittest.TestCase):
             def getint(inner, name, default, minval=None, maxval=None):
                 return default
 
+            def getboolean(inner, name, default):
+                return default
+
         self.display = dwin_display.load_config(Config())
         self.mcu.configure()
         self.callback = None
@@ -2192,6 +2195,8 @@ class KnobCase(unittest.TestCase):
 
     options = KNOB
     started = True
+    # [save_variables]' allVariables; None: the config has no such section.
+    saved_variables = None
 
     def setUp(self):
         self.printer = FakePrinter()
@@ -2201,6 +2206,9 @@ class KnobCase(unittest.TestCase):
         self.printer.objects['buttons'] = self.buttons = FakeButtons()
         self.printer.objects['pins'] = self.pins = FakePins()
         self.printer.objects['gcode'] = self.gcode = FakeGcode()
+        if self.saved_variables is not None:
+            self.printer.objects['save_variables'] = types.SimpleNamespace(
+                allVariables=dict(self.saved_variables))
         options = self.options
 
         class Config:
@@ -2210,6 +2218,9 @@ class KnobCase(unittest.TestCase):
                 return self.printer
 
             def get(inner, name, default):
+                return options.get(name, default)
+
+            def getboolean(inner, name, default):
                 return options.get(name, default)
 
             def getfloat(inner, name, default, above=None):
@@ -3540,7 +3551,9 @@ class ControlMenuTests(unittest.TestCase):
 
     def test_control_opens_its_menu_and_back_returns_with_control_selected(self):
         model = control_ui()
-        self.assertEqual(captions(model.top), ['Back', 'Temperature', 'Restart Printer'])
+        self.assertEqual(
+            captions(model.top),
+            ['Back', 'Temperature', 'Restart Printer', 'Advanced Settings'])
         self.assertEqual(model.top.title, 'Control')
         go(model, self.snap, 0)
         self.assertIsNone(model.top)
@@ -4048,8 +4061,7 @@ class ControlDisplayTests(KnobCase):
         self.press()                        # Cancel
         self.printer.reactor.run_callbacks()
         self.assertEqual(self.gcode.scripts, [])
-        self.down(2)
-        self.press()
+        self.press()                        # Restart Printer, still selected
         self.up(1)
         self.press()                        # Confirm
         self.printer.reactor.run_callbacks()
@@ -4064,3 +4076,217 @@ class ControlDisplayTests(KnobCase):
         self.up(1)
         self.press()                        # Temperature row opens an edit, and beeps
         self.assertEqual(len(self.pins.pin.calls), calls + 2)
+
+
+def checkbox_frames(data):
+    """The rectangle frames at the checkbox's column (its frame and middle)."""
+    return [f for f in split_frames(data)
+            if f[:2] == b'\xaa\x05' and f[5:7] in (b'\x00\xec', b'\x00\xf0')]
+
+
+class ToggleRowTests(unittest.TestCase):
+    def test_the_advanced_menu_holds_the_four_settings(self):
+        model = control_ui()
+        go(model, idle_snapshot(), 3)
+        self.assertEqual(model.top.name, 'adv')
+        self.assertEqual(model.top.title, 'Advanced Settings')
+        self.assertEqual(
+            [(item.caption, item.kind, item.icon) for item in model.top.items[1:]],
+            [('Screen Timeout', menu.VALUE, 16), ('Brightness', menu.VALUE, 205),
+             ('Enable Sound', menu.TOGGLE, 33), ('Reverse Encoder', menu.TOGGLE, 41)])
+
+    def test_a_click_flips_and_returns_the_setting_to_save(self):
+        model = control_ui()
+        go(model, idle_snapshot(), 3)
+        go(model, idle_snapshot())
+        for _ in range(3):
+            model.turn(1, next_time(model))
+        self.assertEqual(
+            model.click(idle_snapshot()), menu.Effect('save_setting', ('sound', False)))
+        self.assertIs(model.settings['sound'], False)
+        self.assertIsNone(model.editing)
+        self.assertEqual(
+            model.click(idle_snapshot()), menu.Effect('save_setting', ('sound', True)))
+
+    def test_the_save_script(self):
+        for arg, expected in (
+            (('brightness', 200), 'SAVE_VARIABLE VARIABLE=dwin_brightness VALUE=200'),
+            (('sound', False), 'SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'),
+        ):
+            self.assertEqual(actions.script(menu.Effect('save_setting', arg)), expected)
+
+
+class ScreenSettingsTests(KnobCase):
+    """Advanced Settings: the knob, the screen and what gets saved."""
+
+    saved_variables = {}
+    TIMEOUT, BRIGHTNESS, SOUND, REVERSE = 1, 2, 3, 4
+
+    def down(self, n):
+        self.spin((3,) + CLOCKWISE * n)
+
+    def detent(self, states=CLOCKWISE):
+        """One detent, slow enough to earn no multiplier."""
+        self.now += 1.0
+        self.spin((3,) + states)
+
+    def to_row(self, row):
+        self.down(2)
+        self.press()                        # Control
+        self.down(3)
+        self.press()                        # Advanced Settings
+        self.assertEqual(self.display._page, 'adv')
+        self.down(row)
+
+    def scripts(self):
+        self.printer.reactor.run_callbacks()
+        return self.gcode.scripts
+
+    def values(self):
+        return [row[3] for row in self.display._view['rows'][1:]]
+
+    def test_the_rows_show_the_settings(self):
+        self.to_row(0)
+        self.assertEqual(self.values(), ['10', '127', True, False])
+
+    def test_the_checkboxes_are_drawn_filled_or_empty(self):
+        self.down(2)
+        self.press()
+        self.down(3)
+        mark = len(self.mcu.screen_bytes)
+        self.press()
+        self.assertEqual(checkbox_frames(self.sent_since(mark)), [
+            bytes.fromhex('aa0500ffff00ec00d000fb00df'),    # Sound: on
+            bytes.fromhex('aa0501ffff00f000d400f700db'),
+            bytes.fromhex('aa0500ffff00ec010500fb0114'),    # Reverse: off
+            bytes.fromhex('aa0501084100f0010900f70110'),
+        ])
+
+    def test_a_click_redraws_the_box_alone_and_saves(self):
+        self.to_row(self.SOUND)
+        mark = len(self.mcu.screen_bytes)
+        self.press()
+        sent = self.sent_since(mark)
+        self.assertIn(bytes.fromhex('aa0501084100f000d400f700db'), split_frames(sent))
+        self.assertEqual(strings(sent), [])
+        self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
+
+    def test_sound_off_stops_the_beep(self):
+        self.to_row(self.SOUND)
+        self.press()                        # off: this click still beeps
+        beeps = len(self.pins.pin.calls)
+        self.press()                        # on: clicked while it was off
+        self.assertEqual(len(self.pins.pin.calls), beeps)
+        self.press()                        # off again, and beeps
+        self.assertEqual(len(self.pins.pin.calls), beeps + 2)
+
+    def test_reverse_flips_a_turn(self):
+        self.to_row(self.REVERSE)
+        self.press()
+        self.detent()
+        self.assertEqual(self.display._ui.top.selected, self.REVERSE - 1)
+        self.detent(COUNTER_CLOCKWISE)
+        self.assertEqual(self.display._ui.top.selected, self.REVERSE)
+
+    def test_brightness_follows_each_detent_and_is_saved_on_the_click(self):
+        self.to_row(self.BRIGHTNESS)
+        self.press()
+        for level in (128, 129, 130):
+            mark = len(self.mcu.screen_bytes)
+            self.detent()
+            self.assertEqual(
+                brightness_frames(self.sent_since(mark)), [bytes([0xaa, 0x30, level])])
+        self.assertEqual(self.scripts(), [])
+        self.press()
+        self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_brightness VALUE=130'])
+
+    def test_the_timeout_applies_and_saves_on_the_click(self):
+        self.to_row(self.TIMEOUT)
+        self.press()
+        self.detent()
+        self.assertEqual(self.display._ui.settings['screen_timeout'], 10)
+        self.assertEqual(self.scripts(), [])
+        self.press()
+        self.assertEqual(self.display._ui.settings['screen_timeout'], 11)
+        self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_screen_timeout VALUE=11'])
+
+    def test_an_edit_closed_unchanged_saves_nothing(self):
+        self.to_row(self.BRIGHTNESS)
+        self.press()
+        self.detent()
+        self.detent(COUNTER_CLOCKWISE)
+        self.press()
+        self.assertEqual(self.scripts(), [])
+
+    def set_timeout(self, start, states):
+        self.options = dict(KNOB, screen_timeout=start)
+        KnobCase.setUp(self)
+        self.to_row(self.TIMEOUT)
+        self.press()
+        self.detent(states)
+        self.press()
+        return self.now
+
+    def dark_at(self, now):
+        self.now = now - dwin_display.TICK
+        self.tick()
+        return self.display._dark
+
+    def test_a_longer_timeout_counts_from_the_click_that_set_it(self):
+        clicked = self.set_timeout(1, CLOCKWISE)
+        self.assertFalse(self.dark_at(clicked + 119))
+        self.assertTrue(self.dark_at(clicked + 121))
+
+    def test_a_timeout_set_from_never_goes_dark(self):
+        clicked = self.set_timeout(0, CLOCKWISE)
+        self.assertTrue(self.dark_at(clicked + 61))
+
+    def test_a_timeout_set_to_never_stays_lit(self):
+        clicked = self.set_timeout(1, COUNTER_CLOCKWISE)
+        self.assertFalse(self.dark_at(clicked + 6000))
+
+
+class SavedSettingsTests(KnobCase):
+    options = dict(KNOB, screen_timeout=5, brightness=60, sound=False, reverse_encoder=True)
+
+    def test_the_options_are_the_defaults(self):
+        self.assertEqual(self.display._ui.settings, {
+            'screen_timeout': 5, 'brightness': 60, 'sound': False, 'reverse_encoder': True})
+
+    def test_saved_variables_replace_the_options(self):
+        self.saved_variables = {
+            'dwin_screen_timeout': 0, 'dwin_brightness': 200, 'dwin_sound': True,
+            'dwin_reverse_encoder': 0}
+        KnobCase.setUp(self)
+        self.assertEqual(self.display._ui.settings, {
+            'screen_timeout': 0, 'brightness': 200, 'sound': True, 'reverse_encoder': False})
+        self.assertIs(self.display._ui.settings['reverse_encoder'], False)
+        self.assertEqual(brightness_frames(self.mcu.screen_bytes), [bytes.fromhex('aa30c8')])
+
+    def test_out_of_range_variables_are_ignored_and_logged(self):
+        self.saved_variables = {
+            'dwin_screen_timeout': 100, 'dwin_brightness': 0, 'dwin_sound': 'yes',
+            'dwin_reverse_encoder': 2}
+        with self.assertLogs(level='WARNING') as logs:
+            KnobCase.setUp(self)
+        self.assertEqual(len(logs.records), 4)
+        self.assertEqual(self.display._ui.settings, {
+            'screen_timeout': 5, 'brightness': 60, 'sound': False, 'reverse_encoder': True})
+
+
+class UnsavedSettingsTests(KnobCase):
+    """No [save_variables]: the settings hold for the session, said once."""
+
+    def test_the_first_change_says_so_and_runs_nothing(self):
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                        # Control
+        self.spin((3,) + CLOCKWISE * 3)
+        self.press()                        # Advanced Settings
+        self.spin((3,) + CLOCKWISE * 3)
+        self.press()                        # Enable Sound off
+        self.assertEqual(self.display._view['message'], menu.NOT_SAVED)
+        self.assertIs(self.display._ui.settings['sound'], False)
+        self.press()                        # on again
+        self.assertEqual(self.display._view['message'], '')
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])

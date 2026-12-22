@@ -7,7 +7,7 @@ import collections
 import logging
 
 from . import tune
-from .menu import Effect
+from .menu import VARIABLE_PREFIX, Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
@@ -57,6 +57,9 @@ def script(effect, homed=True, z=0.0):
         return _FIXED[name]
     if name.startswith(TUNE_PREFIX):
         return tune.script(name[len(TUNE_PREFIX):], arg)
+    if name == "save_setting":
+        key, value = arg
+        return "SAVE_VARIABLE VARIABLE=%s%s VALUE=%s" % (VARIABLE_PREFIX, key, value)
     if name == "print":
         return 'SDCARD_PRINT_FILE FILENAME="%s"' % arg
     if name == "speed":

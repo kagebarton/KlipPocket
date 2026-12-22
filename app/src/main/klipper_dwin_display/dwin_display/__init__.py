@@ -38,17 +38,14 @@ class DwinDisplay:
         baud = config.getint("baud", 115200, minval=9600)
         self.mcu = mcu
         self.link = Link(self.printer, mcu, baud)
-        # ProUI's LCD_BACKLIGHT_TIMEOUT_MINS (10), LCD_BRIGHTNESS_DEFAULT and
-        # its _MIN/_MAX; 0 minutes never darkens the screen.
-        self._timeout = config.getint("screen_timeout", 10, minval=0, maxval=99) * 60
-        self._brightness = config.getint("brightness", 127, minval=1, maxval=250)
         # ProUI's BED_TRAMMING_PROBE_TOLERANCE: a screw this close to the
         # base (mm) needs no turn.
         self._tolerance = config.getfloat("tramming_tolerance", 0.05, above=0.0)
-        # Dark after the monotonic time _dark_at (None: never). _level_sent is
-        # the backlight level the screen was last given.
+        # Dark once the screen_timeout setting has passed since _awake_at, the
+        # monotonic time of the last wake. _level_sent is the backlight level the
+        # screen was last given.
         self._dark = False
-        self._dark_at = None
+        self._awake_at = None
         self._level_sent = None
         self._greeted = False
         self._stopped = False
@@ -64,6 +61,17 @@ class DwinDisplay:
         # Read at the first tick; the menus clamp to them.
         self._limits = None
         self._ui = menu.Ui(self._build_menu)
+        # The options are the screen settings' defaults; a value saved from
+        # the screen replaces one at klippy:ready.
+        for key, setting in menu.SETTINGS.items():
+            if setting.lo is None:
+                value = config.getboolean(key, setting.default)
+            else:
+                value = config.getint(
+                    key, setting.default, minval=setting.lo, maxval=setting.hi)
+            self._ui.settings[key] = value
+        # Whether the notice that settings are not saved has been shown.
+        self._told_unsaved = False
         # A failed script's notice. Jobs come only from input, which waits
         # for the first snapshot.
         self._actions = Actions(
@@ -111,9 +119,28 @@ class DwinDisplay:
         )
 
     def _on_ready(self):
+        self._load_settings()
         self.reactor.register_timer(
             self._tick, self.reactor.monotonic() + STARTUP_DELAY
         )
+
+    def _load_settings(self):
+        """Take the values saved from the screen, where they are in range."""
+        saved = self.printer.lookup_object("save_variables", None)
+        if saved is None:
+            return
+        for key, setting in menu.SETTINGS.items():
+            name = menu.VARIABLE_PREFIX + key
+            if name not in saved.allVariables:
+                continue
+            value = saved.allVariables[name]
+            # A checkbox set by hand may be 0 or 1.
+            low, high = (0, 1) if setting.lo is None else (setting.lo, setting.hi)
+            if isinstance(value, int) and low <= value <= high:
+                self._ui.settings[key] = type(setting.default)(value)
+            else:
+                logging.warning(
+                    "dwin_display: saved %s = %r is out of range, ignored", name, value)
 
     def _tick(self, eventtime):
         self._redraw(eventtime)
@@ -194,11 +221,21 @@ class DwinDisplay:
                 if not was_dark and screens.base_page(snap) == self._ui.base:
                     effect = act(snap)
                     if effect:
-                        self._actions.run(effect)
+                        self._run(effect, snap)
             except Exception:
                 self._failed()
                 return
             self._draw(now)
+
+    def _run(self, effect, snap):
+        if (effect.name == "save_setting"
+                and self.printer.lookup_object("save_variables", None) is None):
+            # The setting holds for this session. Said once.
+            if not self._told_unsaved:
+                self._told_unsaved = True
+                self._ui.notify(menu.NOT_SAVED, snap)
+            return
+        self._actions.run(effect)
 
     def _on_tram(self, results, message):
         """The wizard's probing ended: show Kalico's results, or the failure."""
@@ -236,7 +273,7 @@ class DwinDisplay:
             self._draw(now)
 
     def _beep(self):
-        if self._beeper is None:
+        if self._beeper is None or not self._ui.settings["sound"]:
             return
         # On the MCU's clock, not the toolhead's: during a print the
         # toolhead's lookahead can be seconds ahead.
@@ -253,7 +290,7 @@ class DwinDisplay:
         if self._dark:
             self._dark = False
             logging.info("dwin_display: screen awake")
-        self._dark_at = now + self._timeout if self._timeout else None
+        self._awake_at = now
 
     def _greet(self, eventtime):
         # The screen may still be booting: raised, so the next tick retries.
@@ -286,10 +323,13 @@ class DwinDisplay:
             self._actions.clear()
             # A print starting or ending lights the screen.
             self._wake(eventtime)
-        if not self._dark and self._dark_at is not None and eventtime >= self._dark_at:
+        # Worked out here, not at the wake: the click that sets the timeout
+        # wakes the screen before it changes the value.
+        minutes = self._ui.settings["screen_timeout"]
+        if not self._dark and minutes and eventtime >= self._awake_at + minutes * 60:
             self._dark = True
-            logging.info("dwin_display: screen dark after %d min idle", self._timeout // 60)
-        level = 0 if self._dark else self._brightness
+            logging.info("dwin_display: screen dark after %d min idle", minutes)
+        level = 0 if self._dark else self._ui.settings["brightness"]
         page = screens.page_for(self._ui)
         view = screens.view(page, snap, self._ui)
         whole = page != self._page
