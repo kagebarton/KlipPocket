@@ -108,7 +108,12 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/ci.init.gradle" <<'EOF'
           // CI only: the runner has 4 cores, Gradle defaults to one test JVM.
-          allprojects { tasks.withType(Test).configureEach { maxParallelForks = 4 } }
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  maxParallelForks = 4
+                  doFirst { logger.lifecycle("$name: up to $maxParallelForks test JVMs") }
+              }
+          }
           EOF
           ./gradlew :app:bundleKlipper
           {
