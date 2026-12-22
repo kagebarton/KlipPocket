@@ -440,3 +440,26 @@ cold releases of 50 s. Measured indoor A at 150 C: 53 x 0.107 / (150 - 20.3) = 0
 - The plant loss change modelled as a flat scale on A (or on ke); neither reproduces both the heat-up and the hold.
 - Room 20.3 C taken from the hotend's reading at the start (bed read 21.8 C).
 - The A check's 5% band (decision 16) is from the A 0.048 row (about 10% off fails the 1.0 K margin), not a finer sweep.
+
+## L4. Hotend thermistor on beta 3950 (2026-12-21)
+
+Commit: the one that adds this entry.
+
+Changed `firmware/printer-configs/voxelab-aquila-kalico.cfg`: new section `[thermistor Marlin beta 3950]`
+(`temperature1: 25`, `resistance1: 100000`, `beta: 3950`), `[extruder]` `sensor_type` set to it (was `Generic 3950`), and
+the comment that called `Generic 3950` Marlin's table replaced. Bed sensor and every MPC value unchanged.
+
+Test (raw): kit from `docs/dev/pc-harness/setup.sh` in a scratch directory, `printer.cfg` = the firmware config as it is.
+- klippy's config dump shows `[thermistor Marlin beta 3950]` with `beta = 3950`, `resistance1 = 100000`,
+  `temperature1 = 25`, and `sensor_type = Marlin beta 3950` in `[extruder]`; no `Config error`; it reached the MCU
+  connect step (`Unable to open serial port`).
+- Negative control, `sensor_type: Marlin beta 395O`: `Config error`, `Unknown temperature sensor 'Marlin beta 395O'`.
+- The app's `mcu.py` replaces any `/dev/` `serial:` with the one device in the TTY directory, which the kit's `setup.sh`
+  sets to `/dev/serial/by-id`; the printer's adapter was plugged in and another session's klippy had it open. The
+  scratch copy of `mcu.py` therefore listed a directory holding only a symlink to `/dev/null`. No real port was opened.
+- Not run: anything on the printer (the phone takes this with the GATE 1 build).
+
+**Guessed:**
+- The section name `Marlin beta 3950` (the plan gave none).
+- The "within 1 K from 20 to 300 C" and the 5.5 K / 24.5 K figures in the comment are copied from "CHECK-150 analysis",
+  not recomputed here.
