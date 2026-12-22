@@ -467,3 +467,5 @@ finding 2 (an `RTC_CHECK`). It also explains the 1072 height. The count's value 
 unchanged, so 8 rows come off the bottom. Test: `WebRTCManagerTest`. The eviction order is untouched.
 Not yet tried on the phone.
 
+
+CI: run 50961435991 on 14bb51b, green: 677 Kotlin tests run, 0 failed, 4 skipped; artifact `KlipPocket-apk`.
