@@ -47,6 +47,11 @@ class WebRTCManager(private val context: Context) {
         // phone's hardware encoder also sends only about half its target, and the estimate never rises
         // above 1.5x what was sent, so a session could stay at 0.2-0.35 Mbit/s for good.
         private const val START_BITRATE_BPS = 2_500_000
+
+        // The hardware H.264 encoder refuses a side that is not a multiple of 16 (1080 rows),
+        // and libwebrtc asks the source for aligned frames only after the first one. That failed
+        // first init can abort the process, so the source has to send aligned frames itself.
+        internal fun encodableSize(size: Int): Int = size - size % 16
     }
 
     private class Peer(val pc: PeerConnection) {
@@ -173,13 +178,14 @@ class WebRTCManager(private val context: Context) {
 
     // Sends a frame to the connected peers: [frame] is a direct buffer holding tight I420
     // (Y, U, V), which libwebrtc encodes as it is. release runs once libwebrtc is done with it,
-    // which can be after pushFrame returns, and runs even when the frame can't be wrapped.
+    // which can be after pushFrame returns, and runs even when the frame can't be wrapped. Rows and
+    // columns past encodableSize are left out of the picture.
     fun pushFrame(frame: ByteBuffer, width: Int, height: Int, rotation: Int, release: () -> Unit = {}) {
         val ySize = width * height
         val chromaSize = ySize / 4
         val buffer = try {
             JavaI420Buffer.wrap(
-                width, height,
+                encodableSize(width), encodableSize(height),
                 plane(frame, 0, ySize), width,
                 plane(frame, ySize, chromaSize), width / 2,
                 plane(frame, ySize + chromaSize, chromaSize), width / 2,
