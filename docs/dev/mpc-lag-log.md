@@ -463,3 +463,42 @@ Test (raw): kit from `docs/dev/pc-harness/setup.sh` in a scratch directory, `pri
 - The section name `Marlin beta 3950` (the plan gave none).
 - The "within 1 K from 20 to 300 C" and the 5.5 K / 24.5 K figures in the comment are copied from "CHECK-150 analysis",
   not recomputed here.
+
+## H1. Harness replay: start, room and Generic 3950 (2026-12-21)
+
+Commit: the one that adds this entry. No Kalico change.
+
+- `kalico_loop.simulate` takes `room` (default 23 C, so `rank.py` is unchanged), `start` (hotend at t=0, default the
+  room) and `read` (what the controller reads for a plant temperature). `kalico_loop.generic_3950()` builds the
+  `Generic 3950` reading of the beta 3950 plant from Kalico's `thermistor.py`.
+- `replay_check.py`: `--room`, `--start` (default: the first logged reading), `--generic-3950`; reads check150.py's csv
+  or the first run of the test-data log; prints the analysis entry's windows. The `T_AMBIENT` environment variable is gone.
+
+CHECK-150 command: `replay_check.py <run> 508 17 0.2673 0.0654 6 1 0.03 0:150 365.3:160 --room 20.3 [--generic-3950]`.
+
+Table reproduction on `.local/check150-kit/run1.csv` (0.5 s):
+- "as is" rows: all 20 rms/mean figures equal the analysis table, with `--start 20.3`.
+- "Marlin to Kalico" rows: all 20 equal, with `--start 20.049`.
+
+**Correction to "CHECK-150 analysis".** Its "Marlin to Kalico" rows started the plant at 20.3 C on the beta 3950 scale,
+which reads 20.05 on `Generic 3950`; the log starts at 20.27, which is 20.51 C on beta 3950. With the start taken from
+the log (the default), `--generic-3950 --room 20.3`:
+
+| plant | all 0-508 | 0-65 | 65-125 | 125-365 | 365-508 |
+|---|---|---|---|---|---|
+| L3.0 | 0.98 / -0.36 | 1.54 / -0.97 | 2.27 / -2.12 | 0.21 / +0.03 | 0.29 / -0.01 |
+| L2.0 | 0.98 / -0.41 | 1.63 / -1.15 | 2.18 / -2.01 | 0.25 / -0.06 | 0.27 / +0.01 |
+
+For comparison, one-off (not in the tool): the log's readings and targets rewritten to beta 3950 (targets 155.5, 167.0),
+controller reading beta, room 20.3, errors in beta-scale K: L3.0 all 0.87 / -0.27, L2.0 0.94 / -0.36.
+
+`pytest docs/dev/pc-harness/mpc`: 48 passed (the four table rows on the committed log within 0.03 K, plus the two curves).
+`rank.py --mode kalico --one 17 1 0.03 6`: PETG wait 26.0 s, peak +0.8 K, as in L3.
+
+**Guessed:**
+- `--generic-3950` reads the plant through the `Generic 3950` curve and leaves the log as recorded. The plan says
+  "convert a log ... to the beta 3950 scale"; rewriting the log neither reproduces the table nor gives the controller
+  the readings it saw.
+- With `--start` and `--room` apart, heater, block, side mass and sensor start at `--start`, the surroundings node at the
+  room. The plan does not say.
+- `--room` defaults to the start temperature (a cold hotend has sat in the room).

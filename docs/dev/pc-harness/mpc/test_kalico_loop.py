@@ -10,6 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kalico_loop as kl  # noqa: E402
+import mpc_stub  # noqa: E402
+import replay_check  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(kl.KIT), reason="run setup.sh to fetch the kit")
 
@@ -110,3 +112,35 @@ def test_no_lag_kalico_mode_is_stock_controller():
     a = kl.simulate(fit, base, [(1.0, 150.0)], 120.0, "kalico", noise=0.0)
     b = kl.simulate(fit, dict(base, D=0.0, M=0.0, K=0.0), [(1.0, 150.0)], 120.0, "kalico", noise=0.0)
     assert np.array_equal(a["sensor"], b["sensor"])
+
+
+CHECK150_LOG = os.path.join(mpc_stub.REPO, "docs", "dev", "test-data", "2026-12-21-mpc-150.log")
+# mpc-lag-log.md, "CHECK-150 analysis", replay by window: (rms, mean) for all, 0-65, 65-125, 125-365, 365-end.
+# `start` is what the analysis used, on the log's scale: its Generic 3950 rows began the plant at 20.3 C.
+CHECK150_TABLE = [
+    ("p6_L3.0.npy", False, 20.3, [(0.71, -0.21), (0.80, -0.45), (1.69, -1.51), (0.21, 0.02), (0.49, 0.08)]),
+    ("p6_L2.0.npy", False, 20.3, [(0.77, -0.25), (0.97, -0.64), (1.78, -1.60), (0.21, 0.00), (0.48, 0.08)]),
+    ("p6_L3.0.npy", True, 20.049, [(1.02, -0.42), (1.67, -1.19), (2.31, -2.06), (0.23, -0.04), (0.29, -0.02)]),
+    ("p6_L2.0.npy", True, 20.049, [(1.02, -0.43), (1.74, -1.34), (2.25, -2.13), (0.21, -0.01), (0.27, 0.00)]),
+]
+
+
+@pytest.mark.parametrize("plant, generic, start, expected", CHECK150_TABLE)
+def test_replay_reproduces_the_check150_analysis(plant, generic, start, expected):
+    """The committed log keeps every 4th sample of the run the table was made from, hence the tolerance."""
+    rows = replay_check.load_run(CHECK150_LOG)
+    assert rows[0, 0] == 0.0 and np.all(np.diff(rows[:, 0]) > 0)  # the first run only
+    setting = dict(C=17.0, R=0.2673, A=0.0654, D=6.0, M=1.0, K=0.03)
+    t, err = replay_check.replay(
+        rows, plant, setting, [(0.0, 150.0), (365.3, 160.0)], 508.0, room=20.3, start=start, generic_3950=generic
+    )
+    got = [(rms, mean) for _, rms, mean in replay_check.windows(t, err)]
+    assert np.array(got) == pytest.approx(np.array(expected), abs=0.03)
+
+
+def test_generic_3950_reading_of_the_beta_3950_plant():
+    read, unread = kl.generic_3950()
+    assert read(25.0) == pytest.approx(25.0, abs=0.01)  # both curves are 100k at 25 C
+    assert read(155.5) == pytest.approx(150.0, abs=0.1)
+    assert read(264.5) == pytest.approx(240.0, abs=0.1)
+    assert unread(read(200.0)) == pytest.approx(200.0, abs=1e-6)

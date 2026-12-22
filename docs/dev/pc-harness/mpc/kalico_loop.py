@@ -20,6 +20,7 @@ steady_state_rate 1.0, the kit's plant step), to check the harness against the k
 
 Usage: kalico_loop.py            a PETG start with a few settings, both modes
 """
+import importlib
 import os
 import sys
 
@@ -130,11 +131,27 @@ def schedule_value(schedule, t):
     return value
 
 
-def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2):
+def generic_3950():
+    """(read, unread) for a run recorded on `sensor_type: Generic 3950`, from Kalico's own thermistor code. The
+    plant fits are on the beta 3950 (Marlin) scale: read(plant temperature) is what that run's controller saw at
+    the same ADC value, unread is the way back."""
+    modules()
+    thermistor = importlib.import_module("kx.thermistor")
+    generic = thermistor.Thermistor(4700.0, 0.0)  # Kalico's default pull-up
+    generic.setup_coefficients(25, 100000, 150, 1770, 250, 230)  # extras/temperature_sensors.cfg
+    beta = thermistor.Thermistor(4700.0, 0.0)
+    beta.setup_coefficients_beta(25, 100000, 3950)  # the Aquila config's [thermistor]
+    return (lambda t: generic.calc_temp(beta.calc_adc(t))), (lambda t: beta.calc_temp(generic.calc_adc(t)))
+
+
+def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, room=T_AMBIENT, start=None, read=None):
     """Run the closed loop for tmax seconds.
 
     fit: from load_fit. setting: dict with C, R, A (block heat capacity, sensor responsiveness, ambient transfer)
     and D, M, K (dead time, side mass, side transfer; default 0). schedule: [(time, target)].
+    room: the room's temperature. start: the hotend's at t = 0 (default: the room's); heater, block, side mass and
+    sensor all start there. read: what the controller reads for a plant temperature (default: the same), as from
+    generic_3950(); targets and `smoothed` are then on the reading's scale, `sensor` stays on the plant's.
     Returns a dict of arrays: t_plant and sensor (the plant's sensor at every plant step, no noise), t_tick,
     smoothed (the heater's smoothed reading at each tick), duty (what the heater holds after each tick), target.
     """
@@ -143,7 +160,9 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2):
     tick = cfg["tick"]
     dt = KIT_DT
     delay, pp, _, _ = fit
-    heater = SimHeater(heaters, T_AMBIENT, cfg["pwm_delay"], cfg["min_pwm_change"])
+    start = room if start is None else start
+    read = read or (lambda t: t)
+    heater = SimHeater(heaters, read(start), cfg["pwm_delay"], cfg["min_pwm_change"])
     profile = mpc_stub.make_profile(
         block_heat_capacity=setting["C"],
         sensor_responsiveness=setting["R"],
@@ -158,7 +177,7 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2):
 
     n_steps = int(round(tmax / dt))
     n_ticks = int(tmax / tick + 1e-9) + 1
-    state = np.full(5, T_AMBIENT)  # heater, block, side mass, sensor, environment: all at room temperature
+    state = np.array([start, start, start, start, room], float)  # heater, block, side mass, sensor, environment
     ring = np.zeros(delay + 1)
     pos = 0
     rng = np.random.default_rng(seed)
@@ -179,7 +198,7 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2):
             target = schedule_value(schedule, t)
             heater.target_temp = heater.target = target
             read_time = T_BASE + t
-            reading = sensor_now + noise * rng.standard_normal()
+            reading = read(sensor_now) + noise * rng.standard_normal()
             n_before = len(heater.mcu_pwm.calls)
             control.temperature_update(read_time, reading, target)
             heater.update_smoothed(read_time, reading)
@@ -189,7 +208,7 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2):
         while pending and T_BASE + tau + 1e-9 >= pending[0][0]:
             applied = pending.pop(0)[1]
         prev_s = state[3]
-        pos = advance(state, pp, ring, pos, applied, 1, dt, delay, T_AMBIENT, out)
+        pos = advance(state, pp, ring, pos, applied, 1, dt, delay, room, out)
         sensor[i] = out[0]
     return dict(
         t_plant=np.arange(n_steps) * dt, sensor=sensor, t_tick=np.arange(n_ticks) * tick,
