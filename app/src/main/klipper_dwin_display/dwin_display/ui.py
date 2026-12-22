@@ -44,12 +44,19 @@ ICON_TEMPERATURE, ICON_REBOOT, ICON_CONTACT = 40, 44, 57
 # Standard-set icons only: the custom ones (Marlin's ICON_AxisBL and the like)
 # may not be on the screen's card.
 ICON_LEVELING, ICON_STEP = 8, 54
+# Advanced Settings and its rows (ProUI: ICON_AdvSet, ICON_RemainTime,
+# ICON_Sound, ICON_Motion). ICON_Brightness is a custom icon, the exception
+# to the above: ProUI has no standard one for it.
+ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 33, 41
+ICON_BRIGHTNESS = 205
 
 # Menu geometry (ProUI dwinui.h): row L's top is MYPOS(L).
 MLINE = 53
 ROW_ICON_X, ROW_CAPTION_X, ROW_MORE_X = 26, 55, 226
 # Values are right-aligned in this many cells, ending at VALUE_END_X.
 VALUE_CELLS, VALUE_END_X = 7, 250
+# ProUI's VALX + 3 cells.
+CHECKBOX_X = 234
 
 # Popup buttons (ProUI DWINUI::drawButton).
 BUTTON_W, BUTTON_H = 100, 38
@@ -122,6 +129,15 @@ def menu_value(screen, row, text, editing):
         MENU_FONT, TEXT, SELECTED if editing else BACKGROUND, x, row_y(row) + 17,
         text.rjust(VALUE_CELLS)[-VALUE_CELLS:], show_bg=True,
     )
+
+
+def menu_checkbox(screen, row, checked):
+    """ProUI's drawCheckbox: a frame, its middle filled when checked. The middle
+    is painted either way, so a click redraws over the old state."""
+    x, y = CHECKBOX_X, row_y(row) + 17
+    screen.rectangle(RECT_FRAME, TEXT, x + 2, y + 2, x + 17, y + 17)
+    screen.rectangle(
+        RECT_FILL, TEXT if checked else BACKGROUND, x + 6, y + 6, x + 13, y + 13)
 
 
 def popup_button(screen, x, y, caption):

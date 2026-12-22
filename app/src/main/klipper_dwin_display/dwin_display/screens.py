@@ -6,7 +6,7 @@ import textwrap
 
 from . import menu, tram, tune, ui
 from .menu import (
-    BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
+    ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
     CONFIRM_TRAM, CONTROL, FILES, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT, TEMP,
     TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED, TUNE_RESULT,
     TUNE_RUNNING,
@@ -140,6 +140,14 @@ def build_menu(name, limits, list_files):
     def confirmed(caption, icon, effect, popup, question):
         return menu.Item(menu.ACTION, caption, icon, effect=effect, confirm=popup, arg=question)
 
+    def setting(caption, icon, key, **fields):
+        spec = menu.SETTINGS[key]
+        return value(caption, icon, key, "save_setting", lo=spec.lo, hi=spec.hi,
+                     accel=True, **fields)
+
+    def toggle(caption, icon, key):
+        return menu.Item(menu.TOGGLE, caption, icon, key=key, effect="save_setting")
+
     def hotend_temp():
         return value("Hotend Temp", ui.ICON_HOTEND_TEMP, "hotend_target", "hotend",
                      lo=0, hi=limits["hotend"], accel=True)
@@ -218,6 +226,15 @@ def build_menu(name, limits, list_files):
             submenu("Temperature", ui.ICON_TEMPERATURE, TEMP),
             confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
                       "Restart printer?"),
+            submenu("Advanced Settings", ui.ICON_ADVANCED, ADV),
+        ])
+    if name == ADV:
+        return menu.Menu(name, "Advanced Settings", [
+            back(),
+            setting("Screen Timeout", ui.ICON_SCREEN_TIMEOUT, "screen_timeout"),
+            setting("Brightness", ui.ICON_BRIGHTNESS, "brightness", live=True),
+            toggle("Enable Sound", ui.ICON_SOUND, "sound"),
+            toggle("Reverse Encoder", ui.ICON_REVERSE, "reverse_encoder"),
         ])
     if name == TEMP:
         items = [back(), hotend_temp(), bed_temp(), fan_speed()]
@@ -256,9 +273,10 @@ def view(page, snap, model):
     """What the screen shows: the snapshot plus the UI's part of it.
 
     `button` is the selected button of a base page; `rows`, one tuple per
-    visible menu row (icon, caption, has submenu, value text, editing), and
-    `cursor`, the visible row selected; `popup_yes` and `popup_text`; the
-    tramming wizard's `corners` (its failure message is the `popup_text`); an
+    visible menu row (icon, caption, has submenu, value, editing; the value is
+    its text, a checkbox's bool or None), and `cursor`, the visible row
+    selected; `popup_yes` and `popup_text`; the tramming wizard's `corners`
+    (its failure message is the `popup_text`); an
     autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
     heater it runs, live; its failure message is the `popup_text`); and
     `message`, the status line, which may be a notice. Every key is always
@@ -276,7 +294,7 @@ def view(page, snap, model):
         shown["title"] = top.title
         shown["rows"] = tuple(
             (item.icon, item.caption, item.kind == menu.SUBMENU,
-             _value_text(item, snap, model), model.editing is not None
+             _row_value(item, snap, model), model.editing is not None
              and model.editing.item is item)
             for item in top.items[top.top:top.top + menu.ROWS]
         )
@@ -300,7 +318,9 @@ def view(page, snap, model):
     return shown
 
 
-def _value_text(item, snap, model):
+def _row_value(item, snap, model):
+    if item.kind == menu.TOGGLE:
+        return model.value_of(item.key, snap)
     if item.kind not in (menu.VALUE, menu.INFO):
         return None
     edit = model.editing
@@ -509,14 +529,20 @@ def _menu_changes(screen, view, prev):
                 ui.menu_row_erase(screen, row)
             icon, caption, more, value, editing = shown
             ui.menu_row(screen, row, icon, caption, more)
-            if value is not None:
-                ui.menu_value(screen, row, value, editing)
+            _draw_value(screen, row, value, editing)
         elif shown[3:] != old[3:]:
-            ui.menu_value(screen, row, shown[3], shown[4])
+            _draw_value(screen, row, shown[3], shown[4])
     if prev is None or view["cursor"] != prev["cursor"]:
         if prev is not None:
             ui.menu_cursor(screen, prev["cursor"], ui.BACKGROUND)
         ui.menu_cursor(screen, view["cursor"], ui.CURSOR)
+
+
+def _draw_value(screen, row, value, editing):
+    if isinstance(value, bool):
+        ui.menu_checkbox(screen, row, value)
+    elif value is not None:
+        ui.menu_value(screen, row, value, editing)
 
 
 def _window_popup_frame(screen, page, view):

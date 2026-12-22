@@ -13,7 +13,7 @@ MAIN, PRINT = "main", "print"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 TRAMMING = "tramming"
-CONTROL, TEMP, MPC, BEDPID = "control", "temp", "mpc", "bedpid"
+CONTROL, TEMP, MPC, BEDPID, ADV = "control", "temp", "mpc", "bedpid", "adv"
 CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM = "confirm_stop", "confirm_print", "confirm_tram"
 CONFIRM_RESTART, CONFIRM_MPC, CONFIRM_BEDPID = "confirm_restart", "confirm_mpc", "confirm_bedpid"
 # The tramming wizard's pages, in the order it passes through them.
@@ -29,12 +29,27 @@ TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 # Visible rows of a menu, Back included.
 ROWS = 6
 
-BACK, SUBMENU, ACTION, VALUE, INFO = "back", "submenu", "action", "value", "info"
+BACK, SUBMENU, ACTION, VALUE, INFO, TOGGLE = (
+    "back", "submenu", "action", "value", "info", "toggle")
 
 NOT_AVAILABLE = "Not available yet"
 NOT_HOMED = "Home axes first"
 TOO_COLD = "Hotend too cold"
 NOT_WHILE_PRINTING = "Not while printing"
+NOT_SAVED = "Not saved: add [save_variables]"
+
+# The screen settings, by their [dwin_display] option: default, lowest, highest
+# (no bounds: a checkbox). SAVE_VARIABLE keeps each as VARIABLE_PREFIX + name.
+Setting = collections.namedtuple("Setting", "default lo hi", defaults=(None, None))
+SETTINGS = {
+    # ProUI's LCD_BACKLIGHT_TIMEOUT_MINS; 0 minutes never darkens the screen.
+    "screen_timeout": Setting(10, 0, 99),
+    # ProUI's LCD_BRIGHTNESS_DEFAULT and its _MIN/_MAX.
+    "brightness": Setting(127, 1, 250),
+    "sound": Setting(True),
+    "reverse_encoder": Setting(False),
+}
+VARIABLE_PREFIX = "dwin_"
 
 # The bed PID autotune's target (ProUI's PREHEAT_1_TEMP_BED), kept by Ui and
 # edited as the Bed PID menu's Temperature row, whose snapshot key is this.
@@ -63,8 +78,11 @@ class Item:
     - `accel`: a fast spin multiplies the step (see Rate);
     - `guard`: "homed:<axis>" or "extrude", checked before the edit opens.
 
-    A VALUE with no `effect` only holds its number (the bed PID target). INFO
-    shows snapshot field `key` (to `decimals` places); a click does nothing.
+    A VALUE with no `effect` only holds its number (the bed PID target). A VALUE
+    whose key is a screen setting changes Ui.settings (`live`: at each detent),
+    and its click returns `effect` with (key, value) to save it. TOGGLE is a
+    setting's checkbox: a click flips it and returns the same. INFO shows
+    snapshot field `key` (to `decimals` places); a click does nothing.
     """
 
     def __init__(self, kind, caption, icon, *, target=None, effect=None, arg=None,
@@ -192,8 +210,9 @@ class Edit:
 
 class Ui:
     """All UI state: the base page and its selected button, the stack of open
-    menus and popups, the open edit, the status-line notice and the Move
-    menu's E counter. `build(name)` returns the Menu of that name."""
+    menus and popups, the open edit, the status-line notice, the Move menu's
+    E counter and the screen settings. `build(name)` returns the Menu of that
+    name."""
 
     def __init__(self, build):
         self._build = build
@@ -201,6 +220,8 @@ class Ui:
         # last E move was sent to. No G-code: Klipper moves E relative here.
         self.e = 0.0
         self.bed_pid_temp = BED_PID_TEMP
+        # DwinDisplay replaces these with the config's and the saved values.
+        self.settings = {key: setting.default for key, setting in SETTINGS.items()}
         self.reset(MAIN)
 
     def reset(self, base):
@@ -243,6 +264,8 @@ class Ui:
     def turn(self, direction, eventtime):
         """One detent, +1 clockwise or -1. Returns an Effect or None."""
         self._notice = None
+        if self.settings["reverse_encoder"]:
+            direction = -direction
         top = self.top
         if top is None:
             self.button = min(max(self.button + direction, 0), BUTTON_COUNT[self.base] - 1)
@@ -312,7 +335,9 @@ class Ui:
             page.name, page.message = TUNE_FAILED, message
 
     def value_of(self, key, snap):
-        """What a VALUE or INFO row shows: a number Ui holds, else the snapshot's."""
+        """What a row shows: a value Ui holds, else the snapshot's."""
+        if key in self.settings:
+            return self.settings[key]
         if key == "e":
             return self.e
         if key == BED_PID_KEY:
@@ -396,6 +421,9 @@ class Ui:
             self._push(self._build(item.target))
         elif item.kind == INFO:
             pass
+        elif item.kind == TOGGLE:
+            value = self.settings[item.key] = not self.settings[item.key]
+            return Effect(item.effect, (item.key, value))
         elif item.kind == ACTION:
             if item.confirm:
                 self._push(Popup(item.confirm, item.arg))
@@ -430,13 +458,19 @@ class Ui:
         before = edit.units
         edit.units = min(max(before + direction * step, edit.lo), edit.hi)
         if item.live and edit.units != before:
-            return Effect(item.effect, edit.change_from(before))
+            if item.key in self.settings:
+                # Drawn from here: nothing to run until the click saves it.
+                self.settings[item.key] = edit.value
+            else:
+                return Effect(item.effect, edit.change_from(before))
         return None
 
     def _close_edit(self, snap):
         edit, self._edit = self._edit, None
         item = edit.item
-        if item.live or edit.units == edit.opened:
+        setting = item.key in self.settings
+        # A live babystep has been sent; a live setting is still to be saved.
+        if (item.live and not setting) or edit.units == edit.opened:
             return None
         # Again: the hotend may have cooled, or the motors gone off, while the
         # edit was open, and E must not count a move that will be refused.
@@ -448,6 +482,9 @@ class Ui:
             self.e = edit.value
         elif item.key == BED_PID_KEY:
             self.bed_pid_temp = edit.value
+        elif setting:
+            self.settings[item.key] = edit.value
+            return Effect(item.effect, (item.key, edit.value))
         if item.effect is None:
             return None
         arg = edit.change_from(edit.opened) if item.relative else edit.value
