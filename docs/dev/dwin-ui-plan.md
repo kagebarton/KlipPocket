@@ -1708,7 +1708,7 @@ Kit `.local/step-g-kit` (Kalico, Aquila config, commit `2b04ab4`), the printer o
   `pid_kd` 729.763), klippy restarted, and the screen greeted again (`handshake ok`).
 - **Cancel on the results page: skipped** (Ken). Covered by `test_cancel_leaves_the_values_pending` and the
   Control display tests.
-- **Not reported yet:** the MPC menu (values, no autotune row) and Restart Printer, Cancel and Confirm.
+- **MPC menu (values, no autotune row) and Restart Printer (Cancel, then Confirm): good** (Ken, same session).
 - The klippy log has two `BlockingIOError` tracebacks from `gcode.py` `_respond_raw`: nothing reads the harness's
   console pipe, so the autotune's progress lines fill it. Seen in the PC harness only; not checked on the phone.
 
