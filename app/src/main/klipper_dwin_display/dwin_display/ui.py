@@ -49,6 +49,8 @@ ICON_LEVELING, ICON_STEP = 8, 54
 # to the above: ProUI has no standard one for it.
 ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 33, 41
 ICON_BRIGHTNESS = 205
+# Control > Info (ProUI: ICON_Info; ICON_INFO above is its ICON_Info_0).
+ICON_ABOUT = 45
 
 # Menu geometry (ProUI dwinui.h): row L's top is MYPOS(L).
 MLINE = 53
