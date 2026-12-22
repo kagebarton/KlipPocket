@@ -465,7 +465,17 @@ finding 2 (an `RTC_CHECK`). It also explains the 1072 height. The count's value 
 
 `WebRTCManager.pushFrame` now wraps at `encodableSize(width)` x `encodableSize(height)`, strides and plane offsets
 unchanged, so 8 rows come off the bottom. Test: `WebRTCManagerTest`. The eviction order is untouched.
-Not yet tried on the phone.
 
 
 CI: run 50961435991 on 14bb51b, green: 677 Kotlin tests run, 0 failed, 4 skipped; artifact `KlipPocket-apk`.
+
+Phone test, 2026-12-21: pass. The APK above (sha256 f8349586ff14caa88ab486e31ac372da5273d9392887e62c7f50cce290d70a9c,
+signer 43dca23b...ac9ae2 = Ken's debug key) installed with `adb install -r` over 500c72a; no print (klippy "MCU error
+during connect"). High and High 4:3, each three headless Chrome opens and one Firefox open of 20 s, every open after
+Android listed no camera client: first and every later frame 1920x1072 and 1440x1072 (shown turned, rotation 90),
+329-331 frames decoded, 16-17 fps, 0 freezes, picture clean in the two stills looked at. No new native crash (dropbox's
+last is still 2026-12-19 17:53) and `:camera` kept one pid. Camera settings restored (Medium 4:3, identical to before).
+The phone keeps this build. Evidence: `/home/ken/gate-evidence-2026-12-19/phase11-high-size/`.
+
+The failed encoder init itself writes nothing to logcat, and the crash was seen only once, so this shows that the new
+frames play; that the crash is gone rests on the trace and the code. Ken's own browsers were not used.
