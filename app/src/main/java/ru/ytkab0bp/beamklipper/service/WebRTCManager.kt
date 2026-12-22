@@ -378,10 +378,9 @@ class WebRTCManager(private val context: Context) {
             }, MediaConstraints())
         }
 
-    // What a browser's SDP becomes before libwebrtc sees it: H.264 first, and no RTX for Firefox,
-    // which ignores our RTX packets (see WebRtcSignal.withoutRtx)
-    private fun forPeer(sdp: String): String =
-        WebRtcSignal.preferH264(sdp).let { if (WebRtcSignal.isFirefox(it)) WebRtcSignal.withoutRtx(it) else it }
+    // What a browser's SDP becomes before libwebrtc sees it: H.264 first, and no MID header
+    // extension, which makes Firefox drop our resent packets (see WebRtcSignal.withoutMid)
+    private fun forPeer(sdp: String): String = WebRtcSignal.withoutMid(WebRtcSignal.preferH264(sdp))
 
     // Answers a client's offer (client is the offerer, as OctoPrint's webrtc:// webcam does).
     // Returns a pair of (id, answerSdp). Waits for ICE gathering to complete.

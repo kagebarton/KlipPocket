@@ -83,26 +83,12 @@ object WebRtcSignal {
         }
     }
 
-    // Firefox's SDP origin line
-    fun isFirefox(sdp: String): Boolean = sdp.split("\r\n").any { it.startsWith("o=mozilla") }
-
-    // The SDP without its RTX payload types. Firefox ignores the phone's RTX packets, so a lost
-    // packet freezes its picture until the next keyframe (3 s or more); without RTX the phone
-    // resends lost packets on the media SSRC, which Firefox takes.
-    fun withoutRtx(sdp: String): String {
-        val lines = sdp.split("\r\n")
-        val rtx = lines.mapNotNull { Regex("^a=rtpmap:(\\d+) rtx/").find(it)?.groupValues?.get(1) }.toSet()
-        if (rtx.isEmpty()) return sdp
-        return lines
-            .filterNot { Regex("^a=(?:rtpmap|fmtp|rtcp-fb):(\\d+)[ :]").find(it)?.groupValues?.get(1) in rtx }
-            .joinToString("\r\n") { line ->
-                if (!line.startsWith("m=")) {
-                    line
-                } else {
-                    // m=<media> <port> <proto> <payload types...>
-                    val fields = line.split(" ")
-                    (fields.take(3) + fields.drop(3).filterNot { it in rtx }).joinToString(" ")
-                }
-            }
-    }
+    // The SDP without the MID header extension. The phone puts MID on its first media packets but
+    // never on RTX, and once Firefox has tied a stream to its MID it drops every other SSRC, so no
+    // resent packet arrives and each loss freezes the picture until the next keyframe. Without
+    // MID, Firefox goes by the SSRCs the SDP lists, RTX's included.
+    fun withoutMid(sdp: String): String =
+        sdp.split("\r\n")
+            .filterNot { it.startsWith("a=extmap:") && it.endsWith(" urn:ietf:params:rtp-hdrext:sdes:mid") }
+            .joinToString("\r\n")
 }
