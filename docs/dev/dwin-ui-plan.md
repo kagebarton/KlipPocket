@@ -1763,3 +1763,15 @@ Guessed (none needs more than Self-Review):
 - **A checkbox variable** set by hand may be 0 or 1.
 - **Brightness's icon (205, as the spec names it)** is a ProUI custom icon, which `ui.py` otherwise avoids since
   the screen's card may lack them. Check it on the PC walk.
+
+### H. PC walk-through (2026-12-21, Ken; read by Claude Sonnet 5.6)
+
+Kit `.local/step-h-kit` (Kalico, Aquila config, commit `ce40c62`, `[save_variables]` pointed into the kit), the
+printer on the PC. Lines in `docs/dev/test-data/2026-12-21-step-h-walk.log`.
+
+- **The checks under "Steps, H": passed** (Ken). The four values persist across Restart Printer; the log has one
+  restart from the screen's popup, then a new handshake, and `variables.cfg` holds all four.
+- **Brightness's icon (205) shows** on this screen's card, which settles that Guessed line.
+- The klippy log has no tracebacks, errors or warnings.
+
+Guessed: none; no code changed.
