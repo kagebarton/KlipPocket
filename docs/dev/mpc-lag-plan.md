@@ -89,6 +89,20 @@ every MPC option.
 13. **Trust in the harness.** Its Marlin mode must reproduce the Marlin logs first. Before it
     ranks Phase 2 settings, it must replay the 150 C Kalico log within 0.6 K rms. Until then,
     rankings keep the Marlin margins (simulated overshoot at most 1.0 K per step, 1.5 K cold).
+14. **Hotend thermistor: beta 3950, as Marlin** (Ken, 2026-12-21). Kalico's `Generic 3950` is not
+    Marlin's table 11: it reads 5.5 K lower at 150 C and 24.5 K lower at 240 C (log, "CHECK-150
+    analysis"). A `[thermistor]` section with beta 3950 matches table 11 within 1 K, so the plant,
+    the Marlin logs, decision 1's goal and Ken's print temperatures share one scale.
+15. **T1 is judged on GATE 1's garage logs** (Ken, 2026-12-21). CHECK-150 is not a T1 pass: its
+    settled hold and 160 C step replay within 0.6 K, its cold-start knee does not, and indoors the
+    hotend lost about 35% less heat than the plant and the Marlin logs (Ken: those were probably
+    recorded in the garage). No refit on CHECK-150 alone; refit only if GATE 1's logs miss, on the
+    Marlin logs plus the garage logs.
+16. **GATE 1 starts with an A check** (Ken, 2026-12-21). Hold at 240 for 5 min; A = 53 x duty /
+    (reading - room). Within about 5% of 0.0654: run the seed. Otherwise set `ambient_transfer` and
+    the first `fan_ambient_transfer` breakpoint to the measured A and recheck the seed with
+    `rank.py --one` before the PETG start. The seed passes with A matched to the real loss and
+    fails with A 50% high (log, "CHECK-150 analysis").
 
 Assumed (Ken may overrule): hotend only, the bed stays on PID. D, M and K default to 0. D is
 0-8 s and out-of-range values are rejected, as in `9df7e90b3`. A confirmation trial aborts at
@@ -190,7 +204,16 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
   then 150 to 160 to 150. Heaters off at the end or on any fault. Pass: no error, peak within 2 K.
   Trimmed log to `docs/dev/test-data/<date>-mpc-150.log`. It is also the first Kalico replay: run
   it through `kalico_loop.py` and log the rms.
-- **GATE 1** (Ken, garage, phone APK from `feat/mpc-lag` with `aquila` merged in): the PETG start
+- **L4. `Read the Aquila hotend thermistor on Marlin's beta 3950 curve`** (decision 14): a
+  `[thermistor]` section with `beta: 3950` (100k at 25 C) in the Aquila config, `sensor_type` set to
+  it, and the comment that calls `Generic 3950` Marlin's table fixed. Test: the harness kit's klippy
+  loads the config. The phone takes it with the GATE 1 build.
+- **H1. Harness replay fix** (no Kalico change): `replay_check.py` and `kalico_loop.py` start at the
+  logged hotend temperature and the room (parameters, not the fixed 23 C), and can convert a log
+  recorded on `Generic 3950` (CHECK-150) to the beta 3950 scale. Test: the CHECK-150 replay
+  reproduces the "CHECK-150 analysis" numbers.
+- **GATE 1** (Ken, garage, phone APK from `feat/mpc-lag` with `aquila` merged in): first the A
+  check (decision 16), then the PETG start
   sequence (bed 75, soak at 120, `G28`, mesh, wiper at X177 Y245 Z3, `M109 S240`). Pass: decision
   1. Also a cold start to 240 for the log. If it fails: Marlin values, then a re-rank with the new
   logs.
@@ -199,8 +222,8 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
 
 - **T0. Kalico v2026.12** merged into `aquila` from upstream, then into `feat/mpc-lag`. Re-apply the
   hooks if they conflict. Test: `test_mpc_lag.py` and the full unit suite.
-- **T1. Replay gate.** CHECK-150 and GATE 1 logs through `kalico_loop.py`: at most 0.6 K rms. No
-  Phase 2 ranking is trusted before this passes.
+- **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
+  15; CHECK-150 is information only). No Phase 2 ranking is trusted before this passes.
 - **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a

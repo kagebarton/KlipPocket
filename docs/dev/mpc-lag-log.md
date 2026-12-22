@@ -349,3 +349,94 @@ off on any exit, abort at target + 5 K). Data: `docs/dev/test-data/2026-12-21-mp
 - Run 2 stood in for the missing down-step of run 1, from a hot start, so the down-step began at 160 C after a 124 C start,
   not after a continuous 150, 160, 150 sequence.
 - The replay uses the smoothed reading (what the status reports) against the loop's smoothed reading; the plan did not say.
+
+## CHECK-150 analysis: replay gap, plant versus loop (Opus, 2026-12-21)
+
+Analysis only, no Kalico or config change. Data: `docs/dev/test-data/2026-12-21-mpc-150.log` (run 1 at 0.5 s from the
+kit's `run1.csv`), the kit's Marlin logs and fits (`.local/mpc/mpc-tuning`, `0fa1a6e69`). Scripts (not committed, kept in
+`.local/mpc/analysis-2026-12-21/` on this computer; `sim2.py` is `kalico_loop.simulate` with a start state, a heater-power
+scale and a reading conversion): `openloop.py`, `hold.py`, `knee.py`, `heatup.py`, `steady.py`, `replay2.py`, `envtest.py`,
+`rankmod.py`. Seed setting throughout (C17 R0.2673 A0.0654 D6 M1 K0.03), Kalico mode, sensor noise 0.2 K seed 1.
+
+**Correction to "CHECK-150".** "The real reading reached 150 later than the simulation" holds only for the room-23 C replay,
+which starts the simulated hotend at 23 C against the logged 20.27 C, 2.7 K ahead for the whole heat-up. At room 20.3 C the
+real reading reaches 150 first; the simulation is behind by up to 2.7 K (at 73 s) and creeps up 147 to 150 C over 65 to 120 s.
+
+**Thermistor curves.** Kalico `Generic 3950` (3-point fit 25/100k, 150/1770, 250/230) against Kalico's own beta 3950
+(25 C, 100k), 4.7k pull-up, same ADC value; beta 3950 matches Marlin `thermistor_11.h` (Marlin `TEMP_SENSOR_0 11`) within
+0.95 K at every table point 20-300 C.
+
+| Kalico `Generic 3950` reads | Marlin table 11 reads | | Marlin reads | Kalico reads |
+|---|---|---|---|---|
+| 100 | 100.5 | | 100 | 99.5 |
+| 120 | 122.1 | | 120 | 118.1 |
+| 150 | 155.5 | | 150 | 145.1 |
+| 160 | 167.0 | | 160 | 153.9 |
+| 200 | 214.5 | | 200 | 188.0 |
+| 240 | 264.5 | | 240 | 220.7 |
+
+The config comment above `sensor_type: Generic 3950` says it is Marlin's sensor. Kalico has not heated this hotend above
+160 C (archive/aquila-plan: `MPC_CALIBRATE` and heated prints deferred to the garage).
+
+**Heater power and first tick.** Full power from cold, time from heater on to each reading (Kalico run 1 starts at 20.3 C;
+cold1 at 22.3, side_cold1 at 27.4):
+
+| reading | 40 | 60 | 80 | 100 | 120 |
+|---|---|---|---|---|---|
+| Kalico run 1 | 15.0 s | 22.0 | 28.5 | 36.0 | 43.1 |
+| Marlin cold1.log | 14.0 | 21.0 | 27.0 | 34.0 | 42.0 |
+| Marlin side_cold1.log | 13.0 | 20.0 | 27.0 | 33.0 | 40.0 |
+
+Closed-loop replay (room 20.3, L3.0) against the log: within 1.3 K up to 45 s; full power until 43 s in both.
+
+**Power at the knee and the hold** (log 0.5 s samples; simulation room 20.3, L3.0; mean duty):
+
+| t (s) | 44-65 | 65-95 | 95-125 | 125-155 | 185-215 | 245-275 | 335-365 | 390-508 (160 C) |
+|---|---|---|---|---|---|---|---|---|
+| log | 0.301 | 0.166 | 0.130 | 0.120 | 0.112 | 0.108 | 0.107 | 0.120 |
+| simulation | 0.308 | 0.238 | 0.187 | 0.178 | 0.171 | 0.166 | 0.167 | 0.179 |
+
+klippy Stats agree (extruder pwm 0.107-0.113 at 150 C). Run 2 holds: 160 C 0.115-0.116, 150 C 0.097-0.103.
+Plant steady-state duty (both fits, room 20.3/23): 150 C 0.161-0.166, 160 C 0.172-0.178, 220 C 0.236-0.239, 240 C
+0.255-0.259. Marlin logs, settled holds: 220 C 0.231-0.235, 240 C 0.256-0.262 (cold1, steps1, side_cold1); 120 C soak
+after cooling from 167-207 C (real_petg_k05, real_start), 20 s bins from settling: 0.094, 0.108, 0.110, 0.115, 0.114 and
+0.095, 0.108, 0.107 (still rising).
+
+Open loop (plant driven by the logged power, room 20.3/23, power x1/0.95/0.9): within 2.3 K over 0-65 s at 53 W, then
+20-37 K low over the hold. 53 W fits the heat-up best of the three.
+
+**Replay by window** (rms / mean of simulation minus log, K; run 1, room 20.3):
+
+| plant | reading | all 0-508 | 0-65 | 65-125 | 125-365 | 365-508 |
+|---|---|---|---|---|---|---|
+| L3.0 | as is | 0.71 / -0.21 | 0.80 / -0.45 | 1.69 / -1.51 | 0.21 / +0.02 | 0.49 / +0.08 |
+| L3.0 | Marlin to Kalico | 1.02 / -0.42 | 1.67 / -1.19 | 2.31 / -2.06 | 0.23 / -0.04 | 0.29 / -0.02 |
+| L2.0 | as is | 0.77 / -0.25 | 0.97 / -0.64 | 1.78 / -1.60 | 0.21 / -0.00 | 0.48 / +0.08 |
+| L2.0 | Marlin to Kalico | 1.02 / -0.43 | 1.74 / -1.34 | 2.25 / -2.13 | 0.21 / -0.01 | 0.27 / +0.00 |
+
+65-508 as one window: L3.0 0.70, L2.0 0.73. "Marlin to Kalico" passes the plant's sensor through the table above before
+the controller and the comparison.
+Plant loss A x0.65 (all temperatures): L3.0 all 0.95 (as is) / 0.58 (converted), L2.0 0.86 / 0.49; 0-65 s mean +1.46 /
++0.68 K (overshoots the real heat-up). Environment leak ke x0.4/0.3/0.24 instead: hold duty 0.134-0.150 (log 0.107), 65-125
+s still -1.4 to -2.1 K, all 0.74-1.04.
+
+**Ranking under a lower-loss plant** (`rankmod.py`, `rank.py` caps and key, near grid 780 settings, worst of both fits,
+seed 1; plant A x0.65 in both fits):
+
+| controller A | seed C17 M1 K0.03 D6 | Marlin C16 M2 K0.05 D5.5 | within caps | seed rank |
+|---|---|---|---|---|
+| 0.0654, current plants | wait 26.0 s, peak +0.8, cold max +0.5 | 24.0 s, +1.4, +1.0 | (L2 finish: 73) | 1st pick |
+| 0.0654, loss x0.65 | 20.0 s, +2.5, +2.8 | 18.0 s, +3.5, +4.5 | 0 | none |
+| 0.0425, loss x0.65 | 23.0 s, +0.7, +0.3 | 21.0 s, +1.5, +1.2 | 101 | 31 |
+| 0.0480, loss x0.65 | 21.0 s, +1.1, +0.7 | 20.0 s, +2.2, +2.0 | 33 | outside caps |
+
+Top under A 0.0425: C18 M1 K0.03 D5.5 (wait 20 s, peak +1.0), C18 M1 K0.1 D6 (20 s, +0.5); several M0 settings pass with
+cold releases of 50 s. Measured indoor A at 150 C: 53 x 0.107 / (150 - 20.3) = 0.044.
+
+- Not done: run 2 replay (side-mass and surroundings temperatures at its 124 C start unknown); a refit; anything on the
+  printer.
+
+**Guessed:**
+- The plant loss change modelled as a flat scale on A (or on ke); neither reproduces both the heat-up and the hold.
+- Room 20.3 C taken from the hotend's reading at the start (bed read 21.8 C).
+- The A check's 5% band (decision 16) is from the A 0.048 row (about 10% off fails the 1.0 K margin), not a finer sweep.
