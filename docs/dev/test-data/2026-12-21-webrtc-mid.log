@@ -10,3 +10,8 @@ ch-nomid: sent mid=False rtx=True; seconds under 5 frames 0; packetsReceived=920
 e3-ff1: packets by PT {101: 2, 100: 39842}; with MID {100: 98}; MID first {100: 0.0001480579376220703} s, last {100: 0.4288640022277832} s
 e4-ff: packets by PT {101: 1049, 100: 19443}; with MID {100: 165}; MID first {100: 0.0001628398895263672} s, last {100: 0.6134469509124756} s
 e4-ch: packets by PT {100: 18944, 101: 55}; with MID {100: 73}; MID first {100: 2.2846388816833496} s, last {100: 2.599458932876587} s
+
+## The built fix: 2d84f88 (CI run 50958571841 on 500c72a), browsers unmodified, 60 s each, 0.3 % of 1000-1500 B UDP dropped on the phone
+## (sent = the browser's answer; MID is taken out on the phone). The rule's counter: 57 packets dropped in Firefox's run, 37 more in Chrome's.
+ff-fix: sent mid=True rtx=True; seconds under 5 frames 0; packetsReceived=19152 packetsLost=56 packetsDiscarded=0 nackCount=56 retransmittedPacketsReceived=58 pliCount=0 freezeCount=0 framesDecoded=1015
+ch-fix: sent mid=True rtx=True; seconds under 5 frames 0; packetsReceived=19132 packetsLost=37 nackCount=37 retransmittedPacketsReceived=39 pliCount=0 freezeCount=0 framesDecoded=1018

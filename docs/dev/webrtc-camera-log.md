@@ -429,7 +429,13 @@ phase 8 captures, MID is on only 73-165 media packets, spanning under 0.62 s at 
 
 CI: run 50958571841 on 500c72a, green: 675 Kotlin tests run, 0 failed, 4 skipped; artifact `KlipPocket-apk`.
 
-Phone test of the built fix: not run yet. The GATE below ran with the workaround.
+Phone test of the built fix, 2026-12-21: pass. The APK above (sha256 212fbbe89784d69ef4b443944e89163c9cc6b93d4bef3e2c4c49b360d7e179c6,
+signer 43dca23b...ac9ae2 = Ken's debug key) installed with `adb install -r` over 10968f3; no print (klippy "MCU error
+during connect"). Headless Firefox and Chrome, unmodified, 60 s each with 0.3 % of 1000-1500 B UDP dropped on the phone:
+Firefox 56 lost, 56 NACKs, 58 resent packets taken, 0 s under 5 frames, 0 PLI, 0 freezes; Chrome 37, 37, 39, 0, 0, 0.
+2.96 Mbit/s in both. Only the flow where the phone offers was run; a browser's own offer is covered by the unit tests of
+the SDP edit alone. The drop rule was removed (0 left), camera settings were not changed, and the native-crash dropbox is
+unchanged. The phone keeps this build. The GATE below ran with the workaround.
 
 Guessed: nothing that changes behaviour. The line is matched on the exact `sdes:mid` URI, with or without a direction.
 
