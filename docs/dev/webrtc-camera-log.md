@@ -411,13 +411,19 @@ Two small changes from `/home/ken/gate-evidence-2026-12-19/phase8-investigation/
 
 **Accepted by Ken, 2026-12-20,** to finish the feature and move on (entries in `open-issues.md`): failed start-up probes (6 s to full rate), mid-session dips, the eviction order, Mainsail's behaviour with the laptop's Wi-Fi off.
 
-### GATE (date, app build hash)
+### GATE (2026-12-19 to 2026-12-21, app build 10968f3)
 
-Pending (2026-12-19). Build under test: `feat/webrtc-camera` at e6123c7 (C11, with C8b-C10 below it), as the arm64 debug APK of CI run 50544876802 on `ci/webrtc-c8b` (63d4e58), signed with Ken's debug key. Not installed yet.
+Run in phases on the phone, each on the build named in its section above: e6123c7's CI build (phases 1-2, 2026-12-19), then the CPU-fix, NEON, start-bitrate and phase 8-9 builds (2026-12-20). The final rows (G13, G17 repeat) ran on the branch tip, 10968f3 (CI run 50904116919, signer 43dca23b...ac9ae2 = Ken's debug key, sha256 of the APK 3b346d19b84ef440a1ef8afbfd45d19eb3c8d23ddfa62885f1f779d36ec25ce0), installed 2026-12-21 with `adb install -r` over 0.0.12. Evidence: `/home/ken/gate-evidence-2026-12-19/` (`RESULTS.md`, `phase2` to `phase10-g17`). No printer was reachable on 2026-12-21: klippy read "MCU error during connect".
 
 | # | Result | Notes |
 |---|---|---|
-| G1-G19 | | |
-| G20-G23 | | only if C12 is built |
-| G24 | | |
-| G25-G30 | | G8 removed 2026-12-19; G28 is recorded, not passed or failed |
+| G1, G3, G5-G7, G9-G11, G14-G16, G19, G24-G26 | pass | Phase 1 and 2 results in `RESULTS.md`; G14, G17 and G24 repeated after the CPU fixes. Not repeated on 10968f3 |
+| G4 | skipped | Ken doesn't use Fluidd |
+| G17 | pass | 2026-12-21, 10968f3, High, rotation 0, 120 s each, headless Chrome and Firefox (`phase10-g17/rtc/`). Light on: 1920x1072 throughout, 17 fps, 2.93 Mbit/s, 0 dropped; Chrome 33 lost, 0 freezes; Firefox 0 lost, 1 freeze tick. Light off: 1920x1072, 12 fps (longer exposure), 2.95 Mbit/s, 0 dropped, 0 freezes, 0-1 lost. Luma p1/p50/p99 8/88-96/232-238 on, 13-14/121-122/211-213 off: nothing clipped or stretched; the mean is about 102-110 in both. Ken's own browsers (`webrtc-internals`, `about:webrtc`) were not used. The 1072 height (not 1080) stands; Ken decides if it matters |
+| G13 | pass | Autostart on for the printer, `adb reboot` (Ken's OK), Ken launched the app by hand: 4400, 8889 and 7125 answer 200, `/snapshot` 162 KB, `:camera` up with libjingle mapped, no native crash since the boot (dropbox's last entry is 2026-12-19 17:53), no camera client afterwards. Ken: Mainsail and the dashboard both play. Autostart runs only when the app process starts (no boot receiver), so the launch was by hand |
+| G28 | recorded | (b) cannot happen as worded: a manual launch has the screen on. Not run, not failed |
+| G12, G27 | not run | Need a print; the printer was not available |
+| G29, G30 | not run | G29 (10 minutes dozing then viewers) not run as worded; G10 and G25 cover the nearest cases. G30: no USB webcam |
+| G20-G23 | n/a | Only if C12 is built |
+
+Camera settings were restored to Automatic, rotation 90, resolution 3 (Medium 4:3), zoom 1x after G17. Open: G12 and G27, and the decisions on 1920x1072 and C12.
