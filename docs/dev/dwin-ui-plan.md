@@ -1713,3 +1713,34 @@ Kit `.local/step-g-kit` (Kalico, Aquila config, commit `2b04ab4`), the printer o
   console pipe, so the autotune's progress lines fill it. Seen in the PC harness only; not checked on the phone.
 
 Guessed: none; no code changed.
+
+### H. Screen settings (2026-12-21, Claude Sonnet 5.6)
+
+Commit `73db4e7`, built on `feat/dwin-control-h` (cut from `feat/dwin-control` at `ed4ea56`, before G's review
+fixes). Not run on the PC or the printer: the walk under "Steps, H" is Ken's.
+
+- **Menu:** Control > Advanced Settings holds Screen Timeout, Brightness, Enable Sound and Reverse Encoder. The
+  last two are the new `TOGGLE` row kind.
+- **Values:** `Ui.settings` holds the four. The `[dwin_display]` options (`sound` and `reverse_encoder` are new)
+  set them at config time, and `klippy:ready` replaces each with its `dwin_*` variable when that is in range,
+  else logs a warning. `menu.SETTINGS` holds each default and range once.
+- **Save:** a click runs `SAVE_VARIABLE`. An edit closed at the value it opened with saves nothing.
+- **Config:** `voxelab-aquila-kalico.cfg` gets `[save_variables]` with `~/printer_data/config/variables.cfg`. On
+  the phone that folder doesn't exist, and the app's `patchSaveVariables` puts the file next to `printer.cfg`
+  (read from the code, not run on the phone). A PC kit is not patched: point `filename` into the kit folder, or
+  klippy stops at startup.
+- `addons_version` 22. Tests: `test_dwin_display` 401 run, OK; the full Python suite 619 run, OK, 8 skipped. Both
+  engines' `save_variables` read back the four values as written (run by hand, Klipper's file writer faked).
+
+Guessed (none needs more than Self-Review):
+- **Sound off:** the click that turns sound off still beeps, and the click that turns it on is silent: the beep
+  comes before the click acts, as in ProUI.
+- **Fast spins** multiply the step on Screen Timeout and Brightness, as on the temperature edits.
+- **A print starting during a Brightness edit** leaves the new level for the session, unsaved.
+- **The countdown** to dark now counts from the last wake with the current timeout, so a new timeout counts from
+  the click that set it.
+- **Reverse Encoder** is applied in `Ui.turn`, so step J's shutdown reader gets it without its own flip.
+- **The "Not saved" notice** shows once per klippy run.
+- **A checkbox variable** set by hand may be 0 or 1.
+- **Brightness's icon (205, as the spec names it)** is a ProUI custom icon, which `ui.py` otherwise avoids since
+  the screen's card may lack them. Check it on the PC walk.
