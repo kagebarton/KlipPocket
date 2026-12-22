@@ -46,7 +46,8 @@ def _tuning(printer):
     return {
         "bed_kp": _control_value(bed, "Kp", PID_PARAM_BASE, 3),
         "bed_ki": _control_value(bed, "Ki", PID_PARAM_BASE, 3),
-        "bed_kd": _control_value(bed, "Kd", PID_PARAM_BASE, 3),
+        # Kd gets one decimal: with three, a value from 1000 up overflows its cells.
+        "bed_kd": _control_value(bed, "Kd", PID_PARAM_BASE, 1),
         "mpc_power": _control_value(mpc, "const_heater_power"),
         "mpc_capacity": _control_value(mpc, "const_block_heat_capacity"),
         "mpc_response": _control_value(mpc, "const_sensor_responsiveness"),
