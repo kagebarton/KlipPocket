@@ -264,7 +264,7 @@ def build_menu(name, limits, list_files):
                   lo=40, hi=limits["bed"], accel=True),
             info("Kp", "bed_kp", 3),
             info("Ki", "bed_ki", 3),
-            info("Kd", "bed_kd", 3),
+            info("Kd", "bed_kd", 1),
         ])
     raise KeyError(name)
 

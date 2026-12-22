@@ -48,7 +48,8 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   `SDCARD_PRINT_FILE` waits on the mutex first, so it runs as soon as G28 ends. M84 is popped in that same moment
   and runs right after it, at the start of the print. The tick's `Actions.clear()` drops only jobs not yet popped,
   and the check on input (468e73c) runs only when the click arrives. Found while fixing finding 1 of the
-  `8ab0f61~1..7b0e38d` review.
+  `8ab0f61~1..7b0e38d` review. Since the Control menu (step G of `dwin-ui-plan.md`), the queued job can also be
+  `FIRMWARE_RESTART` or a bed autotune; still not fixed.
 - **Why not fixed:** it needs a print started from the web UI while a screen action is still running with another
   queued behind it. With one user, that means using the screen and Mainsail at once.
 - **If it matters later:** stamp each job with the base page when it is queued. In `_run_one`, take

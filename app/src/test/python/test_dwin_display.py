@@ -3498,6 +3498,10 @@ class TuningValuesTests(unittest.TestCase):
         snap = self.read()
         self.assertEqual((snap['bed_kp'], snap['bed_ki'], snap['bed_kd']), (22.865, 1.0, 0.5))
 
+    def test_a_four_digit_kd_keeps_one_decimal(self):
+        control = types.SimpleNamespace(Kp=0.1, Ki=0.01, Kd=1234.5678 / 255)
+        self.assertEqual(self.read(heater_bed=control)['bed_kd'], 1234.6)
+
     def test_the_mpc_constants_with_the_fans_full_speed_value(self):
         snap = self.read()
         self.assertEqual(
@@ -3624,7 +3628,12 @@ class InfoRowTests(unittest.TestCase):
     def test_the_row_shows_its_snapshot_value(self):
         view = screens.view('bedpid', self.snap, self.model)
         self.assertEqual(
-            [row[3] for row in view['rows'][3:]], ['22.865', '1.000', '0.500'])
+            [row[3] for row in view['rows'][3:]], ['22.865', '1.000', '0.5'])
+
+    def test_a_four_digit_kd_is_drawn_whole(self):
+        view = screens.view('bedpid', dict(self.snap, bed_kd=1234.6), self.model)
+        texts = [f[2].strip() for f in string_frames(draw_view('bedpid', view))]
+        self.assertIn('1234.6', texts)
 
     def test_a_value_the_control_lacks_shows_dashes(self):
         snap = dict(self.snap, bed_kp=None)
@@ -3659,21 +3668,17 @@ class TuneToolTests(unittest.TestCase):
     def test_the_mpc_results(self):
         pending = {'extruder': {
             'control': 'mpc', 'block_heat_capacity': '12.3456', 'sensor_responsiveness': '0.18',
-            'ambient_transfer': '0.1', 'fan_ambient_transfer': '0.1, 0.2'}}
+            'ambient_transfer': '0.1', 'fan_ambient_transfer': '0.1, 0.15, 0.2'}}
         self.assertEqual(
-            [caption for caption, _ in tune.results(tune.MPC, pending)],
-            ['Heat Capacity', 'Sensor Resp.', 'Ambient Coeff.', 'Fan coeff.'])
+            tune.results(tune.MPC, pending),
+            (('Heat Capacity', '12.3456'), ('Sensor Resp.', '0.18'),
+             ('Ambient Coeff.', '0.1'), ('Fan coeff.', '0.2')))
 
     def test_nothing_pending_for_the_heater_is_a_failure(self):
         for pending in ({}, {'extruder': {'pid_kp': '1'}}, {'heater_bed': None},
                         {'heater_bed': {'control': 'pid'}}):
             with self.assertRaises(ValueError):
                 tune.results(tune.BED, pending)
-
-    def test_a_long_value_is_cut(self):
-        pending = {'extruder': {'fan_ambient_transfer': '0.1018, ' * 10}}
-        text = tune.results(tune.MPC, pending)[0][1]
-        self.assertEqual(len(text), tune.VALUE_CHARS)
 
 
 def tune_ui(snap=None, mpc=False, **limit_changes):
@@ -3944,6 +3949,19 @@ class ControlPageTests(unittest.TestCase):
         frames = string_frames(draw_view(*self.page(model)))
         ends = [f[0] + 8 * len(f[2]) for f in frames if f[2] in ('22.865', '1.2')]
         self.assertEqual(ends, [252, 252])
+
+    def test_the_mpc_values_start_after_their_captions(self):
+        pending = {'extruder': {
+            'block_heat_capacity': '12.3456', 'sensor_responsiveness': '0.182740',
+            'ambient_transfer': '1.23456e-05',
+            'fan_ambient_transfer': '0.101830, 0.150000, 0.200000'}}
+        model = self.tuning()
+        model.tune_done(tune.results(tune.MPC, pending))
+        frames = string_frames(draw_view(*self.page(model)))
+        for caption, text in model.top.rows:
+            left = next(f for f in frames if f[2] == caption)
+            right = next(f for f in frames if f[2] == text and f[1] == left[1])
+            self.assertGreaterEqual(right[0], left[0] + 8 * len(caption))
 
     def test_the_selected_button_follows_the_knob(self):
         model = self.tuning()
