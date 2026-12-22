@@ -1,0 +1,46 @@
+# Step G PC walk (2026-12-21): bed PID autotune at 60 from the knob, saved from the results page.
+# Kit .local/step-g-kit (Kalico, Aquila config), commit 2b04ab4. Lines trimmed from klippy.log.
+# Heater power per cycle (the converge check) and the saved gains:
+sample:1 pwm:1.0000 asymmetry:0.3873 tolerance:n/a
+sample:2 pwm:0.8684 asymmetry:0.2132 tolerance:n/a
+sample:3 pwm:0.8074 asymmetry:0.2281 tolerance:n/a
+sample:4 pwm:0.7446 asymmetry:0.2294 tolerance:0.2554
+sample:5 pwm:0.6848 asymmetry:0.1022 tolerance:0.1837
+sample:6 pwm:0.6612 asymmetry:0.1750 tolerance:0.1462
+sample:7 pwm:0.6214 asymmetry:0.0215 tolerance:0.1231
+sample:8 pwm:0.6167 asymmetry:0.0753 tolerance:0.0680
+sample:9 pwm:0.6013 asymmetry:0.0378 tolerance:0.0599
+sample:10 pwm:0.5938 asymmetry:0.0765 tolerance:0.0276
+sample:11 pwm:0.5778 asymmetry:0.0859 tolerance:0.0390
+sample:12 pwm:0.5605 asymmetry:0.1437 tolerance:0.0408
+sample:13 pwm:0.5320 asymmetry:0.1547 tolerance:0.0618
+sample:14 pwm:0.5018 asymmetry:-0.0072 tolerance:0.0759
+sample:15 pwm:0.5031 asymmetry:-0.0075 tolerance:0.0587
+sample:16 pwm:0.5045 asymmetry:-0.0939 tolerance:0.0301
+sample:17 pwm:0.5211 asymmetry:-0.0911 tolerance:0.0193
+dwin_display: handshake ok
+PID parameters for 60.00°C: pid_Kp=34.813 pid_Ki=0.415 pid_Kd=729.763
+save_config: set [heater_bed] pid_version = 1
+save_config: set [heater_bed] pid_target = 60.00
+save_config: set [heater_bed] pid_tolerance = 0.0200
+save_config: set [heater_bed] control = pid
+save_config: set [heater_bed] pid_kp = 34.813
+save_config: set [heater_bed] pid_ki = 0.415
+save_config: set [heater_bed] pid_kd = 729.763
+dwin_display: tune_result: 822 bytes, built in 0 ms, sent in 67 ms
+SAVE_CONFIG to 'printer.cfg' (backup in 'config_backups/printer-20261221_211618.cfg')
+Restarting printer
+restart_method = command
+dwin_display: handshake ok
+# Autosave block written to the kit's printer.cfg:
+#*# <---------------------- SAVE_CONFIG ---------------------->
+#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.
+#*#
+#*# [heater_bed]
+#*# pid_version = 1
+#*# pid_target = 60.00
+#*# pid_tolerance = 0.0200
+#*# control = pid
+#*# pid_kp = 34.813
+#*# pid_ki = 0.415
+#*# pid_kd = 729.763

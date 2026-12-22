@@ -1695,3 +1695,21 @@ Guessed:
   Kalico config.
 - **The running page** shows "Tuning..." and "actual / target" in the head font, redrawn each tick; nothing in
   the plan fixed its layout.
+
+### G. PC walk-through, first part (2026-12-21, Ken; read by Claude Sonnet 5.5)
+
+Kit `.local/step-g-kit` (Kalico, Aquila config, commit `2b04ab4`), the printer on the PC. Lines in
+`docs/dev/test-data/2026-12-21-step-g-bed-pid.log`.
+
+- **Hotend and bed targets set from Control > Temperature: work** (Ken).
+- **Bed PID autotune at 60 from the knob: passed.** It ran 17 samples in about 45 minutes and converged at a
+  power tolerance of 0.0193 (limit 0.02), with the power settling near 0.50. The screen followed it to the results
+  page. Confirm ran `SAVE_CONFIG`: the kit's `printer.cfg` got the autosave block (`pid_kp` 34.813, `pid_ki` 0.415,
+  `pid_kd` 729.763), klippy restarted, and the screen greeted again (`handshake ok`).
+- **Cancel on the results page: skipped** (Ken). Covered by `test_cancel_leaves_the_values_pending` and the
+  Control display tests.
+- **Not reported yet:** the MPC menu (values, no autotune row) and Restart Printer, Cancel and Confirm.
+- The klippy log has two `BlockingIOError` tracebacks from `gcode.py` `_respond_raw`: nothing reads the harness's
+  console pipe, so the autotune's progress lines fill it. Harness only; the app's pipe is read.
+
+Guessed: none; no code changed.
