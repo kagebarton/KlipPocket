@@ -2,7 +2,6 @@ package ru.ytkab0bp.beamklipper.utils
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,9 +162,9 @@ class WebRtcSignalPreferH264Test {
     }
 }
 
-// The answers Firefox and Chrome sent for the phone's offer (phase 8, e4), without their header
-// extensions, fingerprints, ICE passwords and ssrc lines
-class WebRtcSignalRtxTest {
+// The answers Firefox and Chrome sent for the phone's offer (phase 8, e4), without their
+// fingerprints, ICE passwords and ssrc lines; the header extension lines are from a 2026-12-21 run
+class WebRtcSignalMidTest {
     private fun sdp(vararg lines: String) = lines.joinToString("\r\n", postfix = "\r\n")
 
     private val firefoxAnswer = sdp(
@@ -174,12 +173,20 @@ class WebRtcSignalRtxTest {
         "s=-",
         "t=0 0",
         "a=sendrecv",
+        "a=extmap-allow-mixed",
         "a=group:BUNDLE 0",
         "a=ice-options:trickle",
         "a=msid-semantic:WMS *",
         "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 35 36 100 101 124 123 127",
         "c=IN IP4 0.0.0.0",
         "a=recvonly",
+        "a=extmap:1 urn:ietf:params:rtp-hdrext:toffset",
+        "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+        "a=extmap:3 urn:3gpp:video-orientation",
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+        "a=extmap:5/recvonly http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+        "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid",
+        "a=extmap-allow-mixed",
         "a=fmtp:35 profile=0;level-idx=9;tier=0",
         "a=fmtp:100 profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1",
         "a=fmtp:96 max-fs=12288;max-fr=60",
@@ -233,6 +240,7 @@ class WebRtcSignalRtxTest {
         "s=-",
         "t=0 0",
         "a=group:BUNDLE 0",
+        "a=extmap-allow-mixed",
         "a=msid-semantic: WMS",
         "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 35 36 100 101 124 123 127",
         "c=IN IP4 0.0.0.0",
@@ -241,6 +249,17 @@ class WebRtcSignalRtxTest {
         "a=ice-options:trickle",
         "a=setup:active",
         "a=mid:0",
+        "a=extmap:1 urn:ietf:params:rtp-hdrext:toffset",
+        "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+        "a=extmap:3 urn:3gpp:video-orientation",
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+        "a=extmap:5 http://www.webrtc.org/experiments/rtp-hdrext/playout-delay",
+        "a=extmap:6 http://www.webrtc.org/experiments/rtp-hdrext/video-content-type",
+        "a=extmap:7 http://www.webrtc.org/experiments/rtp-hdrext/video-timing",
+        "a=extmap:8 http://www.webrtc.org/experiments/rtp-hdrext/color-space",
+        "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid",
+        "a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id",
+        "a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id",
         "a=recvonly",
         "a=rtcp-mux",
         "a=rtcp-rsize",
@@ -285,70 +304,40 @@ class WebRtcSignalRtxTest {
         "a=rtpmap:127 ulpfec/90000"
     )
 
-    private val rtxTypes = listOf("97", "99", "36", "101", "123")
+    private val midLine = "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"
 
     @Test
-    fun `firefox is told by its origin line`() {
-        assertTrue(WebRtcSignal.isFirefox(firefoxAnswer))
-        assertFalse(WebRtcSignal.isFirefox(chromeAnswer))
-    }
-
-    @Test
-    fun `removing rtx leaves no rtx line for firefox`() {
-        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
-        assertFalse(after.contains("rtx/"))
-        for (pt in rtxTypes) {
-            assertFalse(after.contains("a=rtpmap:$pt "))
-            assertFalse(after.contains("a=fmtp:$pt "))
-            assertFalse(after.contains("a=rtcp-fb:$pt "))
+    fun `only the mid line leaves either browser's answer`() {
+        for (answer in listOf(firefoxAnswer, chromeAnswer)) {
+            assertTrue(answer.contains(midLine))
+            assertEquals(answer.replace(midLine, ""), WebRtcSignal.withoutMid(answer))
         }
-        assertFalse(after.contains("apt="))
     }
 
     @Test
-    fun `removing rtx takes its payload types off the video line`() {
-        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
-        assertTrue(after.contains("\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 98 35 100 124 127\r\n"))
+    fun `removing mid keeps rtx`() {
+        for (answer in listOf(firefoxAnswer, chromeAnswer)) {
+            val after = WebRtcSignal.withoutMid(answer)
+            assertTrue(after.contains("\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 35 36 100 101 124 123 127\r\n"))
+            assertTrue(after.contains("a=rtpmap:101 rtx/90000\r\n"))
+            assertTrue(after.contains("a=fmtp:101 apt=100\r\n"))
+        }
     }
 
     @Test
-    fun `removing rtx keeps h264 and its nack feedback`() {
-        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
-        assertTrue(after.contains("a=rtpmap:100 H264/90000\r\n"))
-        assertTrue(after.contains("a=fmtp:100 profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1\r\n"))
-        assertTrue(after.contains("a=rtcp-fb:100 nack\r\n"))
-        assertTrue(after.contains("a=rtcp-fb:100 nack pli\r\n"))
-        // Only the rtx payload types go: red and ulpfec stay
-        assertTrue(after.contains("a=rtpmap:124 red/90000\r\n"))
-        assertTrue(after.contains("a=rtpmap:127 ulpfec/90000\r\n"))
-    }
-
-    @Test
-    fun `removing rtx keeps the lines and their crlf otherwise`() {
-        val after = WebRtcSignal.withoutRtx(firefoxAnswer)
-        val removed = firefoxAnswer.split("\r\n").size - after.split("\r\n").size
-        // 5 rtpmap, 5 fmtp apt lines; the rtx types have no rtcp-fb lines in this answer
-        assertEquals(10, removed)
-        assertTrue(after.endsWith("\r\n"))
-        assertFalse(after.replace("\r\n", "").contains("\n"))
-    }
-
-    @Test
-    fun `removing rtx drops the rtcp-fb lines of an rtx type`() {
+    fun `a mid line with a direction is removed`() {
         val before = sdp(
-            "m=video 9 UDP/TLS/RTP/SAVPF 100 101", "a=rtpmap:100 H264/90000", "a=rtcp-fb:100 nack",
-            "a=rtpmap:101 rtx/90000", "a=rtcp-fb:101 nack", "a=fmtp:101 apt=100"
+            "m=video 9 UDP/TLS/RTP/SAVPF 100",
+            "a=extmap:9/sendonly urn:ietf:params:rtp-hdrext:sdes:mid",
+            "a=mid:0"
         )
-        assertEquals(
-            sdp("m=video 9 UDP/TLS/RTP/SAVPF 100", "a=rtpmap:100 H264/90000", "a=rtcp-fb:100 nack"),
-            WebRtcSignal.withoutRtx(before)
-        )
+        assertEquals(sdp("m=video 9 UDP/TLS/RTP/SAVPF 100", "a=mid:0"), WebRtcSignal.withoutMid(before))
     }
 
     @Test
-    fun `an sdp without rtx is unchanged`() {
-        val before = sdp("v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96 100", "a=rtpmap:96 VP8/90000", "a=rtpmap:100 H264/90000")
-        assertEquals(before, WebRtcSignal.withoutRtx(before))
-        assertEquals(before.trimEnd(), WebRtcSignal.withoutRtx(before.trimEnd()))
+    fun `an sdp without the mid extension is unchanged`() {
+        val before = sdp("v=0", "a=group:BUNDLE 0", "m=video 9 UDP/TLS/RTP/SAVPF 100", "a=mid:0")
+        assertEquals(before, WebRtcSignal.withoutMid(before))
+        assertEquals(before.trimEnd(), WebRtcSignal.withoutMid(before.trimEnd()))
     }
 }
