@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>DWIN virtual screen</title>
+<style>
+  body { background: #2b2b2b; color: #ddd; font: 14px sans-serif; text-align: center; }
+  button { font: inherit; padding: 4px 12px; }
+  #panel { display: block; margin: 8px auto; width: 544px; height: 960px;
+           image-rendering: pixelated; user-select: none; cursor: pointer; }
+  #error { color: #f66; }
+</style>
+<div>
+  <button data-scene="idle">Idle</button>
+  <button data-scene="printing">Printing</button>
+  <button data-scene="paused">Paused</button>
+  <button data-scene="halted">Halted</button>
+  <button data-scene="probe-fails">Next probe fails</button>
+</div>
+<p>Knob: wheel over the screen or arrow keys to turn; mouse, Enter or Space to press and release.</p>
+<p id="error"></p>
+<img id="panel" alt="The screen" draggable="false">
+<script>
+const panel = document.getElementById('panel');
+const error = document.getElementById('error');
+
+// One at a time, so a release cannot overtake its press.
+let sent = Promise.resolve();
+function send(name) {
+  sent = sent.then(() => fetch('/input/' + name, {method: 'POST'})).catch(() => {});
+}
+
+let down = false;
+function press() { if (!down) { down = true; send('press'); } }
+function release() { if (down) { down = false; send('release'); } }
+
+panel.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.deltaY) send(e.deltaY > 0 ? 'cw' : 'ccw');
+}, {passive: false});
+panel.addEventListener('mousedown', e => {
+  if (e.button === 0) { e.preventDefault(); press(); }
+});
+window.addEventListener('mouseup', e => { if (e.button === 0) release(); });
+window.addEventListener('blur', release);
+const turns = {ArrowDown: 'cw', ArrowRight: 'cw', ArrowUp: 'ccw', ArrowLeft: 'ccw'};
+window.addEventListener('keydown', e => {
+  if (e.key in turns) send(turns[e.key]);
+  else if (e.key === 'Enter' || e.key === ' ') { if (!e.repeat) press(); }
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); release(); }
+});
+for (const button of document.querySelectorAll('[data-scene]')) {
+  button.addEventListener('click', () => { send(button.dataset.scene); button.blur(); });
+}
+
+let shown = null;
+async function refresh() {
+  try {
+    const reply = await fetch('/screen.png', {cache: 'no-store'});
+    const version = reply.headers.get('ETag');
+    if (version !== shown) {
+      shown = version;
+      URL.revokeObjectURL(panel.src);
+      panel.src = URL.createObjectURL(await reply.blob());
+    }
+    error.textContent = reply.headers.get('X-Panel-Error');
+  } catch {
+    error.textContent = 'The server is not running.';
+    shown = null;
+  }
+  setTimeout(refresh, 100);
+}
+refresh();
+</script>
+</html>
