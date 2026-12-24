@@ -57,7 +57,36 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # The Python requirements Chaquopy installs into the APK.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/chaquopy/pip
+          key: chaquopy-pip-${{ hashFiles('app/build.gradle', 'app/python_wheels/**') }}
+          restore-keys: chaquopy-pip-
+
+      # The Android jars Robolectric downloads while the tests run.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle') }}
+          restore-keys: robolectric-
+
+      # actions/cache cannot expand $ANDROID_HOME, only the env context.
+      - name: Locate the SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        id: sdk
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk/23.2.8568313
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+          key: android-ndk-23.2.8568313-cmake-3.22.1
+
+      # The runner image already has the platform and build tools; if it ever
+      # drops them, the Gradle plugin downloads them itself.
       - name: Install SDK packages
+        if: steps.sdk.outputs.cache-hit != 'true'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -71,11 +100,35 @@ jobs:
             echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
           } > local.properties
 
+      # The Python tests share no tools with Gradle, so they run alongside the
+      # Kotlin tests. bundleKlipper goes first because test_beam_ext checks the
+      # files it generates and skips them silently when they are missing. No
+      # bytecode: Gradle is reading the same source tree.
       - name: Kotlin unit tests
-        run: ./gradlew :app:testArm64DebugUnitTest
+        run: |
+          cat > "$RUNNER_TEMP/ci.init.gradle" <<'EOF'
+          // CI only: the runner has 4 cores, Gradle defaults to one test JVM.
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  maxParallelForks = 4
+                  doFirst { logger.lifecycle("$name: up to $maxParallelForks test JVMs") }
+              }
+          }
+          EOF
+          ./gradlew :app:bundleKlipper
+          {
+            rc=0
+            PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s app/src/test/python -v || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/python-tests.rc"
+          } > "$RUNNER_TEMP/python-tests.log" 2>&1 &
+          ./gradlew --init-script "$RUNNER_TEMP/ci.init.gradle" :app:testArm64DebugUnitTest
 
       - name: Python tests
-        run: python3 -m unittest discover -s app/src/test/python -v
+        timeout-minutes: 5
+        run: |
+          until [ -f "$RUNNER_TEMP/python-tests.rc" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/python-tests.log"
+          exit "$(cat "$RUNNER_TEMP/python-tests.rc")"
 
       - name: Build
         run: ./gradlew :app:assembleArm64Debug

@@ -7,9 +7,9 @@ import textwrap
 from . import menu, tram, tune, ui
 from .menu import (
     ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
-    CONFIRM_TRAM, CONTROL, FILES, INFO_PAGE, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT,
-    TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED,
-    TUNE_RESULT, TUNE_RUNNING,
+    CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE,
+    PRINT, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
+    TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
 )
 from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
 
@@ -99,7 +99,12 @@ TRAM_BLOCK_Y = (44, 128)
 TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 222, 20
 # A single centered button, as ProUI's Continue.
 TRAM_BACK_X, TRAM_BACK_Y = 86, 300
-TRAM_MESSAGE_Y, TRAM_MESSAGE_CHARS, TRAM_MESSAGE_LINES = 130, 32, 6
+# A wrapped message from Klipper or Kalico: the line's width and step, and, on a
+# failure page, its top and how many lines fit.
+MESSAGE_CHARS, MESSAGE_STEP = 32, 20
+FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES = 130, 6
+# The halted page: the reason, then what to do.
+HALT_REASON_Y, HALT_REASON_LINES, HALT_HINT_Y = 80, 5, 220
 
 # An autotune's pages. The running page's temperature line; the result's value
 # rows (caption at the left, text ending at the right) and its question.
@@ -113,6 +118,8 @@ INFO_X, INFO_Y, INFO_STEP = 16, 92, 20
 
 
 def base_page(snap):
+    if snap["halted"]:
+        return HALTED
     return PRINT if snap["printing"] else MAIN
 
 
@@ -228,7 +235,7 @@ def build_menu(name, limits, list_files):
             back(),
             submenu("Temperature", ui.ICON_TEMPERATURE, TEMP),
             confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
-                      "Restart printer?"),
+                      RESTART_QUESTION),
             submenu("Advanced Settings", ui.ICON_ADVANCED, ADV),
             submenu("Info", ui.ICON_ABOUT, INFO_PAGE),
         ])
@@ -276,7 +283,7 @@ def build_menu(name, limits, list_files):
     raise KeyError(name)
 
 
-def view(page, snap, model, info_lines=()):
+def view(page, snap, model, info_lines=(), can_restart=False):
     """What the screen shows: the snapshot plus the UI's part of it.
 
     `button` is the selected button of a base page; `rows`, one tuple per
@@ -286,7 +293,8 @@ def view(page, snap, model, info_lines=()):
     (its failure message is the `popup_text`); an
     autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
     heater it runs, live; its failure message is the `popup_text`); the Info
-    page's `info_lines`; and `message`, the status line, which may be a notice.
+    page's `info_lines`; `can_restart`, whether the knob works after a shutdown;
+    and `message`, the status line, which may be a notice.
     Every key is always present, so two views of any pages compare key by key.
     """
     shown = dict(snap)
@@ -296,6 +304,7 @@ def view(page, snap, model, info_lines=()):
         button=model.button if page in (MAIN, PRINT) else None,
         title=None, rows=(), cursor=None, popup_yes=None, popup_text=None, corners=(),
         tune_rows=(), tune_temp=None, tune_target=None, info_lines=info_lines,
+        can_restart=can_restart,
     )
     if isinstance(top, menu.Menu):
         shown["title"] = top.title
@@ -345,6 +354,8 @@ def draw_page(screen, page, view):
         _main_frame(screen, view)
     elif page == PRINT:
         _print_frame(screen, view)
+    elif page == HALTED:
+        _halted_frame(screen, view)
     elif page in WINDOW_POPUPS:
         _window_popup_frame(screen, page, view)
     elif page == CONFIRM_PRINT:
@@ -387,7 +398,7 @@ def changes(screen, page, view, prev):
         _popup_changes(screen, page, view, prev)
     elif page == TUNE_RUNNING:
         _tune_running_changes(screen, view, prev)
-    elif page not in (TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
+    elif page not in (HALTED, TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
         # Those are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
         _info_changes(screen, view, prev)
@@ -614,16 +625,28 @@ def _tram_block(screen, corner, x, y):
         _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
 
 
+def _wrapped(screen, message, y, max_lines):
+    """`message` in centered lines from y down, cut to max_lines."""
+    lines = textwrap.wrap(message, MESSAGE_CHARS)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1][:MESSAGE_CHARS - 3] + "..."
+    for i, text in enumerate(lines):
+        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, y + MESSAGE_STEP * i, text)
+
+
+def _halted_frame(screen, view):
+    ui.title_bar(screen, "Printer halted")
+    _wrapped(screen, view["halt_reason"], HALT_REASON_Y, HALT_REASON_LINES)
+    hint = "Click to restart" if view["can_restart"] else "FIRMWARE_RESTART from Mainsail"
+    _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HALT_HINT_Y, hint)
+
+
 def _failed_frame(screen, title, heading, message):
     """A wizard's failure: the Kalico or Klipper message, cut to fit, and Back."""
     ui.title_bar(screen, title)
     _centered(screen, ui.HEAD_FONT, ui.RED, 0, WIDTH, 90, heading)
-    lines = textwrap.wrap(message, TRAM_MESSAGE_CHARS)
-    if len(lines) > TRAM_MESSAGE_LINES:
-        lines = lines[:TRAM_MESSAGE_LINES]
-        lines[-1] = lines[-1][:TRAM_MESSAGE_CHARS - 3] + "..."
-    for i, text in enumerate(lines):
-        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_MESSAGE_Y + 20 * i, text)
+    _wrapped(screen, message, FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES)
     ui.popup_button(screen, TRAM_BACK_X, TRAM_BACK_Y, "Back")
     ui.select_highlight(screen, TRAM_BACK_X, TRAM_BACK_Y, True, ui.BACKGROUND)
 

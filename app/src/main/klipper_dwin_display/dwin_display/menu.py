@@ -10,6 +10,8 @@ from . import tram, tune
 
 # The base pages, under any open menu or popup.
 MAIN, PRINT = "main", "print"
+# The base page after a shutdown.
+HALTED = "halted"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 TRAMMING = "tramming"
@@ -23,8 +25,9 @@ TRAM_PROBING, TRAM_RESULT, TRAM_FAILED = "tram_probing", "tram_result", "tram_fa
 # An autotune's pages: running, then its result or its failure.
 TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED = "tune_running", "tune_result", "tune_failed"
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
-# Tune, Pause/Resume, Stop.
-BUTTON_COUNT = {MAIN: 4, PRINT: 3}
+# Tune, Pause/Resume, Stop. The halted page is one button: a click offers the
+# restart.
+BUTTON_COUNT = {MAIN: 4, PRINT: 3, HALTED: 1}
 PRINT_BUTTON, PREPARE_BUTTON, CONTROL_BUTTON = 0, 1, 2
 TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 
@@ -33,6 +36,8 @@ ROWS = 6
 
 BACK, SUBMENU, ACTION, VALUE, INFO, TOGGLE = (
     "back", "submenu", "action", "value", "info", "toggle")
+
+RESTART_QUESTION = "Restart printer?"
 
 NOT_AVAILABLE = "Not available yet"
 NOT_HOMED = "Home axes first"
@@ -218,9 +223,11 @@ class Ui:
 
     def __init__(self, build):
         self._build = build
-        # The Move menu's E value: 0 each time Move opens, then what the
-        # last E move was sent to. No G-code: Klipper moves E relative here.
+        # The Move menu's E value: 0 each time Move opens, then the sum of the
+        # E moves sent since, less those refused. No G-code: Klipper moves E
+        # relative here.
         self.e = 0.0
+        self._e_moves = []
         self.bed_pid_temp = BED_PID_TEMP
         # DwinDisplay replaces these with the config's and the saved values.
         self.settings = {key: setting.default for key, setting in SETTINGS.items()}
@@ -336,6 +343,16 @@ class Ui:
         if isinstance(page, Autotune) and page.name == TUNE_RUNNING:
             page.name, page.message = TUNE_FAILED, message
 
+    def refused(self, effect):
+        """`effect` could not be run: E must not count it. Ignored for a move
+        from before Move was last opened, which E no longer holds."""
+        if any(effect is move for move in self._e_moves):
+            self.e = self._e_sum(-effect.arg)
+
+    def _e_sum(self, change):
+        # Rounded so E never shows "-0.0" from a float's leftover.
+        return round(self.e + change, 1) + 0.0
+
     def value_of(self, key, snap):
         """What a row shows: a value Ui holds, else the snapshot's."""
         if key in self.settings:
@@ -349,10 +366,13 @@ class Ui:
     def _push(self, page):
         if isinstance(page, Menu) and page.name == MOVE:
             self.e = 0.0
+            self._e_moves = []
         self._stack.append(page)
 
     def _click_base(self, snap):
-        if self.base == MAIN:
+        if self.base == HALTED:
+            self._push(Popup(CONFIRM_RESTART, RESTART_QUESTION))
+        elif self.base == MAIN:
             if self.button == PRINT_BUTTON:
                 self._push(self._build(FILES))
             elif self.button == PREPARE_BUTTON:
@@ -481,7 +501,9 @@ class Ui:
             self.notify(refusal, snap)
             return None
         if item.key == "e":
-            self.e = edit.value
+            # By the change, not edit.value: an earlier move may have been
+            # refused while this edit was open.
+            self.e = self._e_sum(edit.change_from(edit.opened))
         elif item.key == BED_PID_KEY:
             self.bed_pid_temp = edit.value
         elif setting:
@@ -490,4 +512,7 @@ class Ui:
         if item.effect is None:
             return None
         arg = edit.change_from(edit.opened) if item.relative else edit.value
-        return Effect(item.effect, arg)
+        effect = Effect(item.effect, arg)
+        if item.key == "e":
+            self._e_moves.append(effect)
+        return effect

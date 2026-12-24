@@ -6,8 +6,8 @@
 import collections
 import logging
 
-from . import tune
-from .menu import VARIABLE_PREFIX, Effect
+from . import state, tune
+from .menu import HALTED, MAIN, PRINT, VARIABLE_PREFIX, Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
@@ -21,6 +21,10 @@ TUNE_PREFIX = "autotune_"
 
 NAME_REFUSED = "File name not supported"
 SCRIPT_FAILED = "Error, see klippy.log"
+# A wizard's job, dropped because a print was on by its turn.
+DROPPED = "Not run: a print started"
+# Puts back the modes a move_* script saved.
+RESTORE_MOVE = "RESTORE_GCODE_STATE NAME=dwin_move"
 
 # Klipper strips ";" comments and parses parameters with shlex, so quotes,
 # backslashes and "#" would change what a file name means, and a newline would
@@ -92,7 +96,7 @@ def script(effect, homed=True, z=0.0):
         ] + rise + [
             "G1 X%.1f Y%.1f F%d" % (arg[0], arg[1], TRAM_XY_FEED),
             "G1 Z0 F%d" % TRAM_Z_FEED,
-            "RESTORE_GCODE_STATE NAME=dwin_move",
+            RESTORE_MOVE,
         ])
     if name == "babystep":
         return "SET_GCODE_OFFSET Z_ADJUST=%.2f MOVE=1" % arg
@@ -106,7 +110,7 @@ def script(effect, homed=True, z=0.0):
             "SAVE_GCODE_STATE NAME=dwin_move",
             "G91" if axis == "e" else "G90",
             "G1 %s%.1f F%d" % (axis.upper(), arg, FEEDS[axis]),
-            "RESTORE_GCODE_STATE NAME=dwin_move",
+            RESTORE_MOVE,
         ))
     raise ValueError("unknown effect %r" % (name,))
 
@@ -114,10 +118,10 @@ def script(effect, homed=True, z=0.0):
 class Actions:
     """A queue of effects run in order, one at a time, from a reactor callback.
 
-    `notify(text)` shows a failure on the status line. The tramming wizard's
+    `notify(text, effect)` shows that `effect` failed. The tramming wizard's
     run reports to `on_tram(results, message)` instead: Kalico's results, or
     None and the failure; an autotune's to `on_tune(rows, message)` likewise.
-    run_script takes the gcode mutex, so a Tune change during a print slots in
+    Each job takes the gcode mutex, so a Tune change during a print slots in
     between file lines.
     """
 
@@ -130,28 +134,34 @@ class Actions:
         self._jobs = collections.deque()
         self._dispatching = False
 
-    def run(self, effect):
+    def run(self, effect, base=MAIN):
+        """Queue an effect asked for on base page `base`; it is dropped if the
+        printer is no longer on that page when its turn comes. A setting's save
+        is not tied to a page: only a shutdown drops it."""
         if effect.name == "print" and not printable(effect.arg):
-            self._notify(NAME_REFUSED)
+            self._notify(NAME_REFUSED, effect)
             return
         last = self._jobs[-1] if self._jobs else None
-        if effect.name == "babystep" and last and last.name == "babystep":
+        if effect.name == "babystep" and last and last[0].name == "babystep":
             # Three fast detents become one move.
-            self._jobs[-1] = Effect("babystep", last.arg + effect.arg)
+            self._jobs[-1] = Effect("babystep", last[0].arg + effect.arg), base
         else:
-            self._jobs.append(effect)
+            self._jobs.append((effect, base))
         if not self._dispatching:
             self._dispatching = True
             self.reactor.register_callback(self._dispatch)
 
     def clear(self):
-        """Drop the jobs that have not started; the running one finishes."""
-        self._jobs.clear()
+        """Drop the jobs that have not started, but for a setting's save, which
+        a print starting or ending does not make wrong; the running one
+        finishes."""
+        self._jobs = collections.deque(
+            job for job in self._jobs if job[0].name == "save_setting")
 
     def _dispatch(self, eventtime):
         try:
             while self._jobs:
-                self._run_one(self._jobs.popleft())
+                self._run_one(*self._jobs.popleft())
         finally:
             self._dispatching = False
 
@@ -160,16 +170,64 @@ class Actions:
         status = self.printer.lookup_object("toolhead").get_status(self.reactor.monotonic())
         return all(axis in status["homed_axes"] for axis in "xyz"), status["position"][2]
 
-    def _run_one(self, effect):
+    def _base(self):
+        """The base page the printer is on now. An active virtual_sdcard counts
+        as a print: print_stats only says so a moment after SDCARD_PRINT_FILE
+        ends, and a job that waited for the gcode mutex runs in that moment."""
+        if self.printer.is_shutdown():
+            return HALTED
+        now = self.reactor.monotonic()
+        stats = self.printer.lookup_object("print_stats").get_status(now)
+        printing = (stats["state"] in state.PRINTING_STATES
+                    or self.printer.lookup_object("virtual_sdcard").is_active())
+        return PRINT if printing else MAIN
+
+    def _dropped(self, effect, base):
+        """Whether the page `effect` was asked on has gone."""
+        now_on = self._base()
+        # A setting is as right to save on the print page as on the main one;
+        # a shutdown refuses SAVE_VARIABLE.
+        if effect.name == "save_setting":
+            return now_on == HALTED
+        return now_on != base
+
+    def _run_script(self, gcode, effect, text):
+        try:
+            gcode.run_script_from_command(text)
+        except self.printer.command_error:
+            if effect.name.startswith("move_"):
+                # The script ended at the refused move, short of its restore.
+                # Still under the mutex: no G-code runs in the mode it left.
+                gcode.run_script_from_command(RESTORE_MOVE)
+            raise
+
+    def _run_one(self, effect, base):
         # Inside the try: this runs from a reactor callback, where any
         # exception would shut klippy down.
         text = effect
         results = failure = None
+        dropped = False
         tuning = effect.name.startswith(TUNE_PREFIX)
         try:
-            text = script(effect, *self._toolhead()) if effect.name in NEEDS_HOME else script(effect)
-            self.printer.lookup_object("gcode").run_script(text)
-            if effect.name == "tram":
+            gcode = self.printer.lookup_object("gcode")
+            # Looked at with the mutex held: a print started from the web UI
+            # while this job waited for it must not get the job (a G28 or a
+            # restart mid-print). The toolhead is read here for the same reason.
+            with gcode.get_mutex():
+                dropped = self._dropped(effect, base)
+                if not dropped:
+                    if effect.name in NEEDS_HOME:
+                        text = script(effect, *self._toolhead())
+                    else:
+                        text = script(effect)
+                    self._run_script(gcode, effect, text)
+            if dropped:
+                logging.info("dwin_display: %r dropped: not on the %s page any more",
+                             effect, base)
+                # A wizard's page waits for a report, and stays up if the print
+                # ends before a tick sees it.
+                failure = DROPPED
+            elif effect.name == "tram":
                 results = self.printer.lookup_object("screws_tilt_adjust").get_status(
                     self.reactor.monotonic())["results"]
             elif tuning:
@@ -191,5 +249,6 @@ class Actions:
             self._on_tram(results, failure)
         elif tuning:
             self._on_tune(results, failure)
-        elif failure:
-            self._notify(failure)
+        elif failure and not dropped:
+            # A dropped job says nothing: the page it was asked on has gone.
+            self._notify(failure, effect)

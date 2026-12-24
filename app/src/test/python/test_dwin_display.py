@@ -69,6 +69,7 @@ class FakeMutex:
 
 
 class FakeReactor:
+    NOW = 0.0
     NEVER = float('inf')
 
     def __init__(self):
@@ -99,6 +100,10 @@ class FakeReactor:
 
     def register_timer(self, callback, waketime):
         self.timers.append((callback, waketime))
+        return len(self.timers) - 1
+
+    def update_timer(self, handle, waketime):
+        self.timers[handle] = self.timers[handle][0], waketime
 
 
 class FakePrinter:
@@ -109,6 +114,7 @@ class FakePrinter:
         self.handlers = {}
         self.objects = {}
         self.shutdown = False
+        self.state_message = 'Shutdown due to M112 command'
 
     def load_object(self, config, name):
         return self.objects[name]
@@ -126,6 +132,9 @@ class FakePrinter:
 
     def is_shutdown(self):
         return self.shutdown
+
+    def get_state_message(self):
+        return self.state_message, 'shutdown'
 
     def get_start_args(self):
         return {'software_version': 'v2026.01.00-12-g1a2b3c4d'}
@@ -189,6 +198,10 @@ class FakeHeaters:
 class FakeSdcard:
     def __init__(self, paths=('benchy.gcode', 'dir/cube.gcode')):
         self.paths = paths
+        self.active = False
+
+    def is_active(self):
+        return self.active
 
     def get_file_list(self, check_subdirs=False):
         assert check_subdirs
@@ -284,6 +297,8 @@ class FakeMcu:
         self.queries = 0
         self.screen_bytes = b''
         self.held_at_write = []     # whether the draw mutex was held, per write
+        self.knob_firmware = True   # whether it has dwin_knob_query
+        self.knob_counts = [0, 0]   # steps and clicks since it booted
         self.status = {
             'mcu_version': 'v2026.01.00-12-g1a2b3c4d',
             'last_stats': {'srtt': 0.002, 'bytes_retransmit': 9, 'bytes_invalid': 0},
@@ -311,7 +326,15 @@ class FakeMcu:
         return FakeCommand(self._write)
 
     def lookup_query_command(self, fmt, resp_fmt, oid, cq):
-        return FakeCommand(self._query)
+        return FakeCommand(self._knob_query if fmt.startswith('dwin_knob') else self._query)
+
+    def try_lookup_command(self, fmt):
+        return FakeCommand(None) if self.knob_firmware else None
+
+    def _knob_query(self, params):
+        # As the wire has them: a signed 16-bit count and an 8-bit one.
+        steps, clicks = self.knob_counts
+        return {'steps': (steps + 0x8000 & 0xFFFF) - 0x8000, 'clicks': clicks & 0xFF}
 
     def estimated_print_time(self, eventtime):
         return eventtime
@@ -1136,6 +1159,7 @@ class DisplayTests(unittest.TestCase):
         self.assertIn(bytes.fromhex('aa010841'), self.tick())
 
 
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -1493,6 +1517,51 @@ class MoveAndETests(UiTestCase):
         self.assertEqual(self.ui.editing.value, 2.5)
         self.turn(-1, 5)
         self.assertEqual(self.click(), menu.Effect('move_e', -0.5))
+        self.assertEqual(self.ui.e, 2.0)
+
+    def move_e(self, detents):
+        if self.ui.editing is None:
+            self.click()
+        self.turn(1 if detents > 0 else -1, abs(detents))
+        return self.click()
+
+    def test_a_refused_e_move_is_not_counted(self):
+        self.open_move(4)
+        self.move_e(25)
+        refused = self.move_e(10)
+        self.ui.refused(refused)
+        self.assertEqual(self.ui.e, 2.5)
+
+    def test_taking_back_the_only_e_move_shows_zero_not_minus_zero(self):
+        self.open_move(4)
+        first, second, third = self.move_e(1), self.move_e(1), self.move_e(1)
+        for move in (first, second, third):
+            self.ui.refused(move)
+        self.assertEqual("%.1f" % self.ui.e, "0.0")
+
+    def test_an_e_move_refused_during_the_next_edit_stays_out(self):
+        self.open_move(4)
+        first = self.move_e(20)
+        self.click()                        # a second edit, opened at 2.0
+        self.ui.refused(first)
+        self.turn(1, 10)
+        self.assertEqual(self.click(), menu.Effect('move_e', 1.0))
+        self.assertEqual(self.ui.e, 1.0)
+
+    def test_a_refusal_from_before_move_was_reopened_is_ignored(self):
+        self.open_move(4)
+        old = self.move_e(20)
+        self.turn(-1, 4)
+        self.click()                        # Back to Prepare
+        self.click()                        # Move again
+        self.ui.refused(old)
+        self.assertEqual(self.ui.e, 0.0)
+
+    def test_refusing_an_effect_that_is_not_an_e_move_changes_nothing(self):
+        self.open_move(4)
+        self.move_e(20)
+        self.ui.refused(menu.Effect('move_e', 2.0))
+        self.ui.refused(menu.Effect('home'))
         self.assertEqual(self.ui.e, 2.0)
 
     def test_opening_move_again_resets_the_counter(self):
@@ -1853,7 +1922,8 @@ class BuildMenuTests(unittest.TestCase):
 
     def test_button_counts_match_the_drawn_buttons(self):
         self.assertEqual(menu.BUTTON_COUNT,
-                         {menu.MAIN: len(screens.BUTTONS), menu.PRINT: len(screens.PRINT_BUTTONS)})
+                         {menu.MAIN: len(screens.BUTTONS), menu.PRINT: len(screens.PRINT_BUTTONS),
+                          menu.HALTED: 1})
 
     def test_files_are_shown_without_extension_cut_at_24(self):
         build = real_build(('benchy.gcode', 'dir/cube.gcode', 'x' * 40 + '.gcode'))
@@ -2128,15 +2198,12 @@ class PopupTests(unittest.TestCase):
         self.assertIn('M117 text', [s[2] for s in string_frames(data)])
 
 
-BUTTONS_PY = {
-    engine: os.path.join(os.path.dirname(__file__), '..', '..', 'main', engine,
-                         'klippy', 'extras', 'buttons.py')
-    for engine in ('kalico', 'klipper')}
-
-
-def load_buttons(engine):
-    """klippy/extras/buttons.py of an engine, for its real encoder state machine."""
-    spec = importlib.util.spec_from_file_location('buttons_' + engine, BUTTONS_PY[engine])
+def load_klippy(engine, *path):
+    """A module of an engine's klippy folder: buttons.py for its real encoder
+    state machine, pins.py for its real pin parser."""
+    spec = importlib.util.spec_from_file_location(
+        os.path.splitext(path[-1])[0] + '_' + engine,
+        os.path.join(os.path.dirname(__file__), '..', '..', 'main', engine, 'klippy', *path))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -2146,7 +2213,7 @@ class FakeButtons:
     """klippy's `buttons` object, with its real FullStepRotaryEncoder."""
 
     def __init__(self, engine='kalico'):
-        self.module = load_buttons(engine)
+        self.module = load_klippy(engine, 'extras', 'buttons.py')
         self.encoders = []      # (pin1, pin2, steps, encoder_callback)
         self.pushes = []        # (pin, callback)
 
@@ -2167,9 +2234,12 @@ class FakePin:
 
 
 class FakePins:
-    def __init__(self):
+    def __init__(self, mcu=None):
         self.pin = FakePin()
         self.requested = []
+        parser = load_klippy('kalico', 'pins.py').PrinterPins()
+        parser.register_chip('mcu', mcu)
+        self.parse_pin = parser.parse_pin
 
     def setup_pin(self, kind, name):
         self.requested.append((kind, name))
@@ -2183,8 +2253,17 @@ class FakeGcode:
         self.scripts = []
         self.on_run = None
         self.fail = {}
+        self.mutex = FakeMutex()
+        # Run while a job waits for the mutex: what other G-code did meanwhile.
+        self.on_wait = None
 
-    def run_script(self, text):
+    def get_mutex(self):
+        if self.on_wait:
+            self.on_wait()
+        return self.mutex
+
+    def run_script_from_command(self, text):
+        assert self.mutex.held, 'a script without the gcode mutex'
         self.scripts.append(text)
         if self.on_run:
             self.on_run(text)
@@ -2210,14 +2289,16 @@ class KnobCase(unittest.TestCase):
     started = True
     # [save_variables]' allVariables; None: the config has no such section.
     saved_variables = None
+    knob_firmware = True
 
     def setUp(self):
         self.printer = FakePrinter()
         self.mcu = FakeMcu(self.printer.reactor)
+        self.mcu.knob_firmware = self.knob_firmware
         self.printer.objects['mcu'] = self.mcu
         self.printer.objects.update(idle_objects())
         self.printer.objects['buttons'] = self.buttons = FakeButtons()
-        self.printer.objects['pins'] = self.pins = FakePins()
+        self.printer.objects['pins'] = self.pins = FakePins(self.mcu)
         self.printer.objects['gcode'] = self.gcode = FakeGcode()
         if self.saved_variables is not None:
             self.printer.objects['save_variables'] = types.SimpleNamespace(
@@ -2361,12 +2442,13 @@ class ScriptTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     def setUp(self):
         self.printer = FakePrinter()
+        self.printer.objects.update(idle_objects())
         self.gcode = FakeGcode()
         self.printer.objects['gcode'] = self.gcode
         self.notices = []
         self.trams = []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.trams.append(report),
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.trams.append(report),
             lambda *report: None)
 
     def dispatch(self):
@@ -2454,6 +2536,80 @@ class RunnerTests(unittest.TestCase):
         self.runner.run(menu.Effect('motors_off'))
         self.dispatch()
         self.assertEqual(self.gcode.scripts, ['G28'])
+
+    def set_print(self, state_):
+        self.printer.objects['print_stats'].status['state'] = state_
+
+    def test_a_print_started_while_a_job_waits_drops_it(self):
+        # G28 running, M84 queued behind it, then a print from the web UI: its
+        # SDCARD_PRINT_FILE gets the mutex before M84 does.
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('motors_off'))
+        self.gcode.on_run = lambda text: setattr(
+            self.gcode, 'on_wait', lambda: self.set_print('printing'))
+        with self.assertLogs(level='INFO') as logs:
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['G28'])
+        self.assertIn('motors_off', logs.output[0])
+        self.assertEqual(self.notices, [])
+
+    def test_an_active_sdcard_is_a_print_before_print_stats_says_so(self):
+        self.printer.objects['virtual_sdcard'].active = True
+        self.runner.run(menu.Effect('restart'))
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_job_from_the_print_page_runs_during_the_print_and_not_after(self):
+        for state_ in ('printing', 'paused'):
+            self.set_print(state_)
+            self.runner.run(menu.Effect('speed', 120), menu.PRINT)
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['M220 S120'] * 2)
+        self.set_print('complete')
+        self.runner.run(menu.Effect('speed', 130), menu.PRINT)
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual(len(self.gcode.scripts), 2)
+
+    def test_a_settings_save_runs_though_a_print_started_or_ended(self):
+        save = menu.Effect('save_setting', ('sound', False))
+        self.set_print('printing')
+        self.runner.run(save, menu.MAIN)
+        self.dispatch()
+        self.set_print('complete')
+        self.runner.run(save, menu.PRINT)
+        self.dispatch()
+        self.assertEqual(
+            self.gcode.scripts, ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'] * 2)
+
+    def test_a_settings_save_is_dropped_after_a_shutdown(self):
+        self.printer.shutdown = True
+        self.runner.run(menu.Effect('save_setting', ('sound', False)))
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual((self.gcode.scripts, self.notices), ([], []))
+
+    def test_clear_keeps_a_settings_save(self):
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('save_setting', ('brightness', 60)))
+        self.runner.clear()
+        self.dispatch()
+        self.assertEqual(
+            self.gcode.scripts, ['SAVE_VARIABLE VARIABLE=dwin_brightness VALUE=60'])
+
+    def test_a_refused_move_gets_its_gcode_state_back(self):
+        for axis in 'xyze':
+            move = menu.Effect('move_' + axis, 1.5)
+            self.gcode.scripts.clear()
+            self.gcode.fail[actions.script(move)] = CommandError('Move out of range')
+            with self.assertLogs(level='INFO'):
+                self.runner.run(move)
+                self.dispatch()
+            # The fake asserts that the restore too runs under the mutex.
+            self.assertEqual(self.gcode.scripts, [
+                actions.script(move), 'RESTORE_GCODE_STATE NAME=dwin_move'])
+        self.assertEqual(self.notices, ['Move out of range'] * 4)
 
     def test_a_refused_file_name_queues_nothing(self):
         self.runner.run(menu.Effect('print', 'a;b.gcode'))
@@ -2700,6 +2856,28 @@ class PrintStartEndTests(KnobCase):
         self.printer.reactor.run_callbacks()
         self.assertEqual(self.gcode.scripts, [])
 
+    def test_a_print_starting_before_a_queued_job_runs_drops_it(self):
+        # No tick in between, so it is the runner that has to see the print.
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 3)               # Disable Steppers
+        self.press()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_job_from_the_print_page_runs(self):
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.press()                                  # Tune
+        self.spin((3,) + CLOCKWISE)                   # Speed
+        self.press()
+        self.spin((3,) + CLOCKWISE)
+        self.press()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['M220 S101'])
+
     def test_a_print_ending_closes_tune_and_the_stop_popup(self):
         self.set_status('print_stats', state='printing')
         self.tick()
@@ -2751,6 +2929,26 @@ class PrintStartEndTests(KnobCase):
 
 
 class RunnerNoticeTests(KnobCase):
+    def test_a_refused_extrusion_leaves_the_e_row_where_it_was(self):
+        self.set_status('extruder', can_extrude=True)
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                                  # Move Axis
+        self.spin((3,) + CLOCKWISE * 4)
+        self.press()                                  # Move Extruder
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # 0.1 mm
+        self.assertEqual(self.display._ui.e, 0.1)
+        self.gcode.on_run = mock.Mock(side_effect=CommandError('Extrude below minimum temp'))
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        self.assertEqual(self.display._ui.e, 0.0)
+        self.assertIn('    0.0', [s[2] for s in string_frames(self.sent_since(mark))])
+
     def test_a_failed_scripts_message_is_on_the_status_line_after_the_next_tick(self):
         self.gcode.fail['G28'] = CommandError('Must home axis first')
         self.spin((3,) + CLOCKWISE)
@@ -3024,7 +3222,7 @@ class TramRunnerTests(unittest.TestCase):
         self.set_homed('xyz')
         self.notices, self.reports, self.tunes = [], [], []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.reports.append(report),
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.reports.append(report),
             lambda *report: self.tunes.append(report))
 
     def set_homed(self, axes):
@@ -3066,6 +3264,15 @@ class TramRunnerTests(unittest.TestCase):
         with self.assertLogs(level='INFO'):
             self.run_effect('tram_move', (34.5, 32.0))
         self.assertEqual((self.notices, self.reports), (['Move out of range'], []))
+        self.assertEqual(len(self.gcode.scripts), 1)
+
+    def test_a_dropped_probing_reports_a_failure(self):
+        self.printer.objects['print_stats'].status['state'] = 'printing'
+        with self.assertLogs(level='INFO'):
+            self.run_effect('tram')
+        self.assertEqual(self.gcode.scripts, [])
+        self.assertEqual(self.reports, [(None, actions.DROPPED)])
+        self.assertEqual(self.notices, [])
 
     def test_a_move_starts_from_the_toolheads_height(self):
         self.printer.objects['toolhead'].status['position'] = (50.0, 60.0, 12.5, 0.0)
@@ -3456,13 +3663,14 @@ class TramDisplayTests(KnobCase):
         self.assertEqual(self.display._page, 'tram_failed')
         self.assertEqual(self.display._ui.top.message, 'No results from Kalico')
 
-    def test_a_klippy_shutdown_still_ends_the_probing(self):
+    def test_a_klippy_shutdown_during_the_probing_ends_on_the_halted_page(self):
         self.start()
         self.printer.shutdown = True
         self.gcode.fail['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'] = CommandError('Shutdown')
-        with self.assertLogs(level='INFO'):
-            self.printer.reactor.run_callbacks()
-        self.assertEqual(self.display._ui.top.name, 'tram_failed')
+        self.printer.reactor.run_callbacks()
+        self.tick()
+        self.assertEqual(self.display._page, screens.HALTED)
+        self.assertIsNone(self.display._ui.top)
 
     def test_a_print_starting_during_the_probing_drops_the_wizard_and_its_late_report(self):
         self.start()
@@ -3472,6 +3680,25 @@ class TramDisplayTests(KnobCase):
         self.finish((1.0, 1.2, 0.8, 1.0))
         self.assertEqual(self.display._page, screens.PRINT)
         self.assertIsNone(self.display._ui.top)
+
+    def test_a_print_over_before_the_next_tick_leaves_no_probing_page(self):
+        self.start()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.set_status('print_stats', state='complete')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_a_dropped_probing_shows_that_it_did_not_run(self):
+        self.start()
+        # Active before print_stats says so: the screen is still on main.
+        self.printer.objects['virtual_sdcard'].active = True
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tram_failed')
+        self.assertEqual(self.display._ui.top.message, actions.DROPPED)
 
     def test_the_result_lights_a_dark_screen(self):
         self.options = dict(KNOB, screen_timeout=1)
@@ -3849,7 +4076,7 @@ class TuneRunnerTests(unittest.TestCase):
         self.printer.objects['configfile'] = FakeObject(save_config_pending_items=self.pending)
         self.notices, self.tunes = [], []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: None,
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: None,
             lambda *report: self.tunes.append(report))
 
     def run_effect(self, *effect):
@@ -3880,6 +4107,14 @@ class TuneRunnerTests(unittest.TestCase):
         with self.assertLogs(level='ERROR'):
             self.run_effect('autotune_bed', 60)
         self.assertEqual(self.tunes, [(None, actions.SCRIPT_FAILED)])
+
+    def test_a_dropped_run_reports_a_failure(self):
+        self.printer.objects['print_stats'].status['state'] = 'printing'
+        with self.assertLogs(level='INFO'):
+            self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.gcode.scripts, [])
+        self.assertEqual(self.tunes, [(None, actions.DROPPED)])
+        self.assertEqual(self.notices, [])
 
     def test_restart_and_save_report_nothing(self):
         self.run_effect('restart')
@@ -4067,6 +4302,16 @@ class ControlDisplayTests(KnobCase):
         self.assertEqual(self.display._page, screens.PRINT)
         self.assertIsNone(self.display._ui.top)
 
+    def test_a_print_over_before_the_next_tick_leaves_no_running_page(self):
+        self.start_autotune()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.set_status('print_stats', state='complete')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+
     def test_the_result_lights_a_dark_screen(self):
         self.options = dict(KNOB, screen_timeout=1)
         KnobCase.setUp(self)
@@ -4200,6 +4445,14 @@ class ScreenSettingsTests(KnobCase):
         sent = self.sent_since(mark)
         self.assertIn(bytes.fromhex('aa0501084100f000d400f700db'), split_frames(sent))
         self.assertEqual(strings(sent), [])
+        self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
+
+    def test_a_print_starting_before_the_save_runs_does_not_lose_it(self):
+        self.to_row(self.SOUND)
+        self.press()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
         self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
 
     def test_sound_off_stops_the_beep(self):
@@ -4488,3 +4741,206 @@ class InfoDisplayTests(InfoCase, KnobCase):
         del self.socket.connected[:]
         self.tick()
         self.assertEqual(self.socket.connected, [])
+
+
+class ShutdownCase(KnobCase):
+    """A shutdown, then the knob as the firmware counts it."""
+
+    def shut_down(self):
+        self.printer.shutdown = True
+        self.printer.handlers['klippy:shutdown']()
+        self.tick()
+
+    def poll(self, steps=0, clicks=0):
+        """The knob turned by `steps` quadrature steps and `clicks` presses,
+        then the next reading; returns when the reader wants to run again."""
+        self.mcu.knob_counts[0] += steps
+        self.mcu.knob_counts[1] += clicks
+        self.now += 0.05
+        self.printer.reactor.now = self.now
+        return self.printer.reactor.timers[1][0](self.now)
+
+    def halted(self):
+        """Shut down, with the reader's first reading taken."""
+        self.shut_down()
+        self.poll()
+
+    def texts(self, mark):
+        return [s[2] for s in string_frames(self.sent_since(mark))]
+
+
+class HaltedPageTests(ShutdownCase):
+    def test_a_shutdown_brings_up_the_page_with_the_reason_and_the_way_out(self):
+        self.printer.state_message = 'Shutdown due to M112 command\nOnce the fault is fixed'
+        mark = len(self.mcu.screen_bytes)
+        self.shut_down()
+        self.assertEqual(self.display._page, screens.HALTED)
+        for text in ('Printer halted', 'Shutdown due to M112 command', 'Click to restart',
+                     state.SHUTDOWN_MESSAGE):
+            self.assertIn(text, self.texts(mark))
+        self.assertNotIn('Once the fault is fixed', self.texts(mark))
+
+    def test_a_long_reason_is_wrapped_and_cut_to_five_lines(self):
+        self.printer.state_message = ' '.join(['word%02d' % n for n in range(60)])
+        mark = len(self.mcu.screen_bytes)
+        self.shut_down()
+        lines = [text for text in self.texts(mark) if text.startswith('word')]
+        self.assertEqual(len(lines), screens.HALT_REASON_LINES)
+        self.assertTrue(all(len(line) <= screens.MESSAGE_CHARS for line in lines))
+        self.assertTrue(lines[-1].endswith('...'))
+
+    def test_it_closes_what_was_open(self):
+        self.press()                                  # Print
+        self.shut_down()
+        self.assertEqual(self.display._page, screens.HALTED)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_it_wakes_a_dark_screen(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.display._dark = True
+        self.shut_down()
+        self.assertFalse(self.display._dark)
+
+    def test_the_reason_is_read_only_in_shutdown(self):
+        self.assertEqual(idle_snapshot()['halt_reason'], '')
+        self.assertFalse(idle_snapshot()['halted'])
+
+
+class ShutdownKnobTests(ShutdownCase):
+    def test_the_firmware_is_told_the_pins(self):
+        self.assertIn(
+            'config_dwin_knob oid=0 a_pin=PB12 b_pin=PB15 click_pin=PB14 pull_up=7 invert=4',
+            self.mcu.config_cmds)
+
+    def test_the_reader_stops_at_once_while_the_printer_runs(self):
+        callback, waketime = self.printer.reactor.timers[1]
+        self.assertEqual(waketime, self.printer.reactor.NOW)
+        self.assertEqual(callback(self.now), self.printer.reactor.NEVER)
+
+    def test_a_shutdown_starts_it_and_it_runs_again_in_50_ms(self):
+        handle = 1
+        self.printer.reactor.update_timer(handle, self.printer.reactor.NEVER)
+        self.shut_down()
+        self.assertEqual(self.printer.reactor.timers[handle][1], self.printer.reactor.NOW)
+        self.assertEqual(self.poll(), self.now + dwin_display.KNOB_POLL)
+
+    def test_a_click_offers_the_restart_and_confirm_runs_it_with_no_beep(self):
+        self.halted()
+        calls = len(self.pins.pin.calls)
+        self.poll(clicks=1)
+        self.assertEqual(self.display._page, 'confirm_restart')
+        self.poll(steps=-4)                           # to Confirm
+        self.poll(clicks=1)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['FIRMWARE_RESTART'])
+        self.assertEqual(len(self.pins.pin.calls), calls)
+
+    def test_cancel_returns_to_the_halted_page(self):
+        self.halted()
+        self.poll(clicks=1)
+        self.poll(clicks=1)                           # Cancel is selected
+        self.assertEqual(self.display._page, screens.HALTED)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_steps_short_of_a_detent_are_kept(self):
+        self.halted()
+        self.poll(clicks=1)
+        self.poll(steps=-2)
+        self.assertFalse(self.display._ui.top.yes)
+        self.poll(steps=-2)
+        self.assertTrue(self.display._ui.top.yes)
+        self.poll(steps=3)
+        self.assertTrue(self.display._ui.top.yes)
+        self.poll(steps=1)
+        self.assertFalse(self.display._ui.top.yes)
+
+    def test_two_steps_to_a_detent_where_the_config_says_so(self):
+        self.options = dict(KNOB, encoder_steps_per_detent=2)
+        with mock.patch.object(FakeButtons, 'register_rotary_encoder'):
+            KnobCase.setUp(self)
+        self.halted()
+        self.poll(clicks=1)
+        self.poll(steps=-2)
+        self.assertTrue(self.display._ui.top.yes)
+
+    def test_reverse_encoder_applies(self):
+        self.display._ui.settings['reverse_encoder'] = True
+        self.halted()
+        self.poll(clicks=1)
+        self.poll(steps=4)
+        self.assertTrue(self.display._ui.top.yes)
+
+    def test_the_first_reading_is_only_where_the_counts_stand(self):
+        self.mcu.knob_counts = [40, 3]
+        self.shut_down()
+        self.poll()
+        self.assertEqual(self.display._page, screens.HALTED)
+
+    def test_the_counts_wrap(self):
+        self.mcu.knob_counts = [-0x7FFE, 255]
+        self.halted()
+        self.poll(clicks=1)                           # 255 -> 0
+        self.assertEqual(self.display._page, 'confirm_restart')
+        self.poll(steps=-4)                           # -32766 -> 32766
+        self.assertTrue(self.display._ui.top.yes)
+
+    def test_a_dark_screen_only_wakes(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.halted()
+        self.display._dark = True
+        self.poll(clicks=1)
+        self.assertFalse(self.display._dark)
+        self.assertEqual(self.display._page, screens.HALTED)
+
+    def test_the_buttons_module_is_still_ignored(self):
+        self.halted()
+        self.press()
+        self.assertEqual(self.display._page, screens.HALTED)
+
+    def test_a_read_that_fails_ends_the_polling(self):
+        self.halted()
+        with mock.patch.object(self.display.link, 'read_knob', side_effect=CommandError), \
+                self.assertLogs(level='ERROR'):
+            self.assertEqual(self.poll(), self.printer.reactor.NEVER)
+
+    def test_a_job_queued_before_the_shutdown_is_dropped(self):
+        self.display._actions.run(menu.Effect('home'))
+        self.shut_down()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+
+class OldFirmwareTests(ShutdownCase):
+    knob_firmware = False
+
+    def test_no_config_command_and_no_reader(self):
+        self.assertFalse([c for c in self.mcu.config_cmds if c.startswith('config_dwin_knob')])
+        self.assertEqual(len(self.printer.reactor.timers), 1)
+
+    def test_the_page_points_to_mainsail(self):
+        mark = len(self.mcu.screen_bytes)
+        self.shut_down()
+        self.assertIn('FIRMWARE_RESTART from Mainsail', self.texts(mark))
+        self.assertNotIn('Click to restart', self.texts(mark))
+
+
+class NoClickPinShutdownTests(ShutdownCase):
+    options = dict(encoder_pins='^PB12, ^PB15')
+
+    def test_the_knob_reader_needs_both_the_encoder_and_the_click(self):
+        self.assertFalse([c for c in self.mcu.config_cmds if c.startswith('config_dwin_knob')])
+        self.assertEqual(len(self.printer.reactor.timers), 1)
+
+
+class KnobChipTests(KnobCase):
+    def test_a_knob_on_another_mcu_is_a_config_error(self):
+        parser = load_klippy('kalico', 'pins.py').PrinterPins()
+        parser.register_chip('mcu', self.mcu)
+        parser.register_chip('other', object())
+        self.pins.parse_pin = parser.parse_pin
+        with self.assertRaises(ConfigError):
+            self.display._setup_shutdown_knob(
+                types.SimpleNamespace(error=ConfigError), ['^PB12', '^PB15', '^!other:PB14'])
