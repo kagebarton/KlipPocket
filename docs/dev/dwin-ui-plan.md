@@ -610,7 +610,8 @@ A page with only Back. Its rows are `INFO` rows that update each tick:
     time, from the same `encoder_pins` and `click_pin` as `[dwin_display]` (read with `parse_pin`, since the
     buttons already hold them). It sets up three `gpio_in`s. Klipper takes a pin name only in a parameter ending
     in `_pin`; `pull_up` and `invert` have one bit per pin, because the click is inverted and the encoder is not.
-  - Only while `sched_is_shutdown()`, `dwin_task` wakes itself on every pass and samples the pins without a timer.
+  - Only while `sched_is_shutdown()`, `dwin_knob_task` wakes itself on every pass and samples the pins without a
+    timer. It has its own wake flag, apart from `dwin_task`'s, so the screen's bytes still go in batches.
     It decodes the quadrature into a signed step count (the same state table as `buttons.c`'s host side) and
     debounces the click (stable for 10 ms by `timer_read_time`), counting presses. While the MCU is running, nothing
     changes: the `buttons` module owns the knob.
@@ -1846,3 +1847,28 @@ Guessed:
 - **Layout:** title, the reason from y 80 in the menu font, the hint at y 220.
 - **The wizard pages** no longer show a failure after a shutdown: the halted page replaces them. The step G test of
   that was changed to match.
+
+### J. Review fixes (2026-12-24, Claude Sonnet 5.6)
+
+`/code-review high` of `afb46fd..51d1bf2`: the two open-issues fixes and step J. All four findings are fixed, with
+tests. **Not run on the printer**, and the new firmware is not flashed.
+
+- **The handshake's reply lost bytes in a shutdown.** The knob reader re-woke `dwin_task` on every pass, so each
+  byte from the screen went as a message of its own. It now has its own task and wake flag. `dwin-knob.sh` now
+  compiles all of `dwin_uart.c` against stubs and fails on a wrong value: the 8-byte reply goes as 1 message, where
+  the driver before sent 8.
+- **A dropped tramming or autotune job left its page waiting** if the print ended before a tick. It now reports
+  "Not run: a print started" through `on_tram` or `on_tune`.
+- **A setting saved just before a print was lost.** The runner now runs `save_setting` across a change between the
+  main and print pages; `Actions.clear()`, which the tick calls on that change, keeps it too. A shutdown still
+  drops it.
+- **A refused screen move left its G-code mode behind.** After a failed `move_*` script the runner sends
+  `RESTORE_GCODE_STATE NAME=dwin_move`, under the same mutex. Both engines' `RESTORE_GCODE_STATE` puts the modes
+  back without moving (read from `gcode_move.py`). `tram_move` is unchanged. The open-issues entry is removed.
+- Firmware: built, 18196 B of 36864. `dwin-knob.sh` passes. `addons_version` 27. Tests: `test_dwin_display` 459
+  run, OK; the full Python suite 677 run, OK, 8 skipped.
+
+Guessed:
+- **The dropped text** also goes out for a job a shutdown dropped; the halted page replaces the wizard's.
+- **A restore that itself fails** (a shutdown during the move) reports its own error in place of the move's;
+  `klippy.log` has both.
