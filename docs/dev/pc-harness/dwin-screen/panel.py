@@ -50,18 +50,27 @@ def read_font(path):
     return fonts
 
 
-def read_icons(path):
-    """{icon number: RGB image} for the numbers the library fills."""
+def read_library(path):
+    """{icon number: ((width, height), JPEG bytes)} for the numbers the library
+    fills. The size is the directory's."""
     with open(path, "rb") as f:
         data = f.read()
-    icons = {}
+    entries = {}
     for number in range(ENTRIES):
         entry = data[number * ENTRY_SIZE:(number + 1) * ENTRY_SIZE]
         offset, length = int.from_bytes(entry[4:8], "big"), int.from_bytes(entry[8:11], "big")
         if length:
-            icon = Image.open(io.BytesIO(data[offset:offset + length]))
-            icons[number] = icon.convert("RGB")
-    return icons
+            size = _word(entry, 0), _word(entry, 2)
+            entries[number] = size, data[offset:offset + length]
+    return entries
+
+
+def read_icons(path):
+    """{icon number: RGB image} for the numbers the library fills."""
+    return {
+        number: Image.open(io.BytesIO(jpeg)).convert("RGB")
+        for number, (_, jpeg) in read_library(path).items()
+    }
 
 
 class Panel:
