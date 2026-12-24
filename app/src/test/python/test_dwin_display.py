@@ -189,6 +189,10 @@ class FakeHeaters:
 class FakeSdcard:
     def __init__(self, paths=('benchy.gcode', 'dir/cube.gcode')):
         self.paths = paths
+        self.active = False
+
+    def is_active(self):
+        return self.active
 
     def get_file_list(self, check_subdirs=False):
         assert check_subdirs
@@ -2183,8 +2187,17 @@ class FakeGcode:
         self.scripts = []
         self.on_run = None
         self.fail = {}
+        self.mutex = FakeMutex()
+        # Run while a job waits for the mutex: what other G-code did meanwhile.
+        self.on_wait = None
 
-    def run_script(self, text):
+    def get_mutex(self):
+        if self.on_wait:
+            self.on_wait()
+        return self.mutex
+
+    def run_script_from_command(self, text):
+        assert self.mutex.held, 'a script without the gcode mutex'
         self.scripts.append(text)
         if self.on_run:
             self.on_run(text)
@@ -2361,6 +2374,7 @@ class ScriptTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     def setUp(self):
         self.printer = FakePrinter()
+        self.printer.objects.update(idle_objects())
         self.gcode = FakeGcode()
         self.printer.objects['gcode'] = self.gcode
         self.notices = []
@@ -2454,6 +2468,41 @@ class RunnerTests(unittest.TestCase):
         self.runner.run(menu.Effect('motors_off'))
         self.dispatch()
         self.assertEqual(self.gcode.scripts, ['G28'])
+
+    def set_print(self, state_):
+        self.printer.objects['print_stats'].status['state'] = state_
+
+    def test_a_print_started_while_a_job_waits_drops_it(self):
+        # G28 running, M84 queued behind it, then a print from the web UI: its
+        # SDCARD_PRINT_FILE gets the mutex before M84 does.
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('motors_off'))
+        self.gcode.on_run = lambda text: setattr(
+            self.gcode, 'on_wait', lambda: self.set_print('printing'))
+        with self.assertLogs(level='INFO') as logs:
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['G28'])
+        self.assertIn('motors_off', logs.output[0])
+        self.assertEqual(self.notices, [])
+
+    def test_an_active_sdcard_is_a_print_before_print_stats_says_so(self):
+        self.printer.objects['virtual_sdcard'].active = True
+        self.runner.run(menu.Effect('restart'))
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_job_from_the_print_page_runs_during_the_print_and_not_after(self):
+        for state_ in ('printing', 'paused'):
+            self.set_print(state_)
+            self.runner.run(menu.Effect('speed', 120), menu.PRINT)
+            self.dispatch()
+        self.assertEqual(self.gcode.scripts, ['M220 S120'] * 2)
+        self.set_print('complete')
+        self.runner.run(menu.Effect('speed', 130), menu.PRINT)
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual(len(self.gcode.scripts), 2)
 
     def test_a_refused_file_name_queues_nothing(self):
         self.runner.run(menu.Effect('print', 'a;b.gcode'))
@@ -2699,6 +2748,28 @@ class PrintStartEndTests(KnobCase):
         self.assertIsNone(self.display._ui.editing)
         self.printer.reactor.run_callbacks()
         self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_print_starting_before_a_queued_job_runs_drops_it(self):
+        # No tick in between, so it is the runner that has to see the print.
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 3)               # Disable Steppers
+        self.press()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_job_from_the_print_page_runs(self):
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.press()                                  # Tune
+        self.spin((3,) + CLOCKWISE)                   # Speed
+        self.press()
+        self.spin((3,) + CLOCKWISE)
+        self.press()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['M220 S101'])
 
     def test_a_print_ending_closes_tune_and_the_stop_popup(self):
         self.set_status('print_stats', state='printing')
