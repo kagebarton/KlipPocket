@@ -6,8 +6,8 @@
 import collections
 import logging
 
-from . import tune
-from .menu import VARIABLE_PREFIX, Effect
+from . import state, tune
+from .menu import MAIN, PRINT, VARIABLE_PREFIX, Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
@@ -117,7 +117,7 @@ class Actions:
     `notify(text)` shows a failure on the status line. The tramming wizard's
     run reports to `on_tram(results, message)` instead: Kalico's results, or
     None and the failure; an autotune's to `on_tune(rows, message)` likewise.
-    run_script takes the gcode mutex, so a Tune change during a print slots in
+    Each job takes the gcode mutex, so a Tune change during a print slots in
     between file lines.
     """
 
@@ -130,16 +130,18 @@ class Actions:
         self._jobs = collections.deque()
         self._dispatching = False
 
-    def run(self, effect):
+    def run(self, effect, base=MAIN):
+        """Queue an effect asked for on base page `base`; it is dropped if the
+        printer is no longer on that page when its turn comes."""
         if effect.name == "print" and not printable(effect.arg):
             self._notify(NAME_REFUSED)
             return
         last = self._jobs[-1] if self._jobs else None
-        if effect.name == "babystep" and last and last.name == "babystep":
+        if effect.name == "babystep" and last and last[0].name == "babystep":
             # Three fast detents become one move.
-            self._jobs[-1] = Effect("babystep", last.arg + effect.arg)
+            self._jobs[-1] = Effect("babystep", last[0].arg + effect.arg), base
         else:
-            self._jobs.append(effect)
+            self._jobs.append((effect, base))
         if not self._dispatching:
             self._dispatching = True
             self.reactor.register_callback(self._dispatch)
@@ -151,7 +153,7 @@ class Actions:
     def _dispatch(self, eventtime):
         try:
             while self._jobs:
-                self._run_one(self._jobs.popleft())
+                self._run_one(*self._jobs.popleft())
         finally:
             self._dispatching = False
 
@@ -160,15 +162,37 @@ class Actions:
         status = self.printer.lookup_object("toolhead").get_status(self.reactor.monotonic())
         return all(axis in status["homed_axes"] for axis in "xyz"), status["position"][2]
 
-    def _run_one(self, effect):
+    def _base(self):
+        """The base page the printer is on now. An active virtual_sdcard counts
+        as a print: print_stats only says so a moment after SDCARD_PRINT_FILE
+        ends, and a job that waited for the gcode mutex runs in that moment."""
+        now = self.reactor.monotonic()
+        stats = self.printer.lookup_object("print_stats").get_status(now)
+        printing = (stats["state"] in state.PRINTING_STATES
+                    or self.printer.lookup_object("virtual_sdcard").is_active())
+        return PRINT if printing else MAIN
+
+    def _run_one(self, effect, base):
         # Inside the try: this runs from a reactor callback, where any
         # exception would shut klippy down.
         text = effect
         results = failure = None
         tuning = effect.name.startswith(TUNE_PREFIX)
         try:
-            text = script(effect, *self._toolhead()) if effect.name in NEEDS_HOME else script(effect)
-            self.printer.lookup_object("gcode").run_script(text)
+            gcode = self.printer.lookup_object("gcode")
+            # Looked at with the mutex held: a print started from the web UI
+            # while this job waited for it must not get the job (a G28 or a
+            # restart mid-print). The toolhead is read here for the same reason.
+            with gcode.get_mutex():
+                if self._base() != base:
+                    logging.info("dwin_display: %r dropped: not on the %s page any more",
+                                 effect, base)
+                    return
+                if effect.name in NEEDS_HOME:
+                    text = script(effect, *self._toolhead())
+                else:
+                    text = script(effect)
+                gcode.run_script_from_command(text)
             if effect.name == "tram":
                 results = self.printer.lookup_object("screws_tilt_adjust").get_status(
                     self.reactor.monotonic())["results"]

@@ -235,7 +235,7 @@ class DwinDisplay:
                 self._told_unsaved = True
                 self._ui.notify(menu.NOT_SAVED, snap)
             return
-        self._actions.run(effect)
+        self._actions.run(effect, self._ui.base)
 
     def _on_tram(self, results, message):
         """The wizard's probing ended: show Kalico's results, or the failure."""
