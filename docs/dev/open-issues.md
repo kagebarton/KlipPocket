@@ -27,18 +27,18 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **If it matters later:** use `toolhead.position` only while no print is active, or hold the previous Z for one
   tick after the origin changes.
 
-## DWIN screen: the Move menu's E counts an extrusion Klipper refused
+## DWIN screen: a refused screen move leaves its G-code mode behind
 
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/menu.py`, `Ui._close_edit` (sets `Ui.e`), and
-  `actions.py`, `Actions._run_one` (where the refusal arrives).
-- **What:** the E value is set when the edit closes, before its script runs. Closing re-checks the extrude guard
-  on a fresh snapshot, which catches a hotend that cooled during the edit. A script that fails later (a cold
-  extrude still slipping past, or any other `command_error`) leaves E at the value sent. Found by the
-  `8ab0f61~1..7b0e38d` review, finding 6.
-- **Why not fixed:** E moves nothing by itself: the next E edit sends only its own change, so the cost is a wrong
-  number until Move is opened again, which resets E to 0. Fixing it properly means Actions reporting each
-  job's outcome back to the menu model, a new path for one display counter.
-- **If it matters later:** give `Effect` an `on_done` the runner calls on success, and set `Ui.e` there.
+- **Where:** `app/src/main/klipper_dwin_display/dwin_display/actions.py`, `script`, the `move_*` and `tram_move` scripts.
+- **What:** each runs between `SAVE_GCODE_STATE` and `RESTORE_GCODE_STATE`, but a move Klipper refuses ends the
+  script there, so the restore never runs. A refused E move leaves G-code in relative mode (`G91`): the next `G1`
+  typed in Mainsail without a `G90` would move by that distance instead of to it. The other moves leave only `G90`
+  and their feed rate. Found while fixing the Move menu's E count, 2026-12-24; read from the code, not run on the
+  printer.
+- **Why not fixed:** it needs a refusal the edit's guards do not catch. Print files start with their own `G90`, and
+  every screen move sets its own mode.
+- **If it matters later:** after a failed `move_*` or `tram_move` script, run
+  `RESTORE_GCODE_STATE NAME=dwin_move` on its own.
 
 ## Printer: the X scale fix (rotation_distance 40.34) is not yet proven
 
