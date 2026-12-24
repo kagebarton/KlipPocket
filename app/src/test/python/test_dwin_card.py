@@ -84,6 +84,12 @@ class IconTests(unittest.TestCase):
             with self.subTest(number), Image.open(io.BytesIO(jpeg)) as image:
                 self.assertEqual((image.format, image.size), ("JPEG", size))
 
+    def test_a_heater_on_looks_unlike_a_heater_off(self):
+        """Marlin's status line shows the state by swapping these."""
+        for on, off in ((46, 9), (10, 47)):
+            with self.subTest(on):
+                self.assertNotEqual(self.icons[on], self.icons[off])
+
     def test_the_library_fits_the_screen(self):
         self.assertLessEqual(len(_read("9.ICO")), ICONS_MAX_LENGTH)
 

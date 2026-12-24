@@ -44,6 +44,9 @@ MARKS = {
     "steps": "M14.500 19v-4h3.500v-4h3.500V7",
 }
 
+HEAT = (
+    "M7 4c-2 2.500 2 4.500 0 7.500M12 4c-2 2.500 2 4.500 0 7.500M17 4c-2 2.500 2 4.500 0 7.500")
+
 GEAR = (
     '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 '
     '2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 '
@@ -70,8 +73,8 @@ def _corner(x, y):
 GLYPHS = {
     "nozzle": _path("M7 3h10v7l-3.500 5h-3L7 10z") + _path("M5 21h14"),
     "nozzle_hot": '<path d="M7 3h10v7l-3.500 5h-3L7 10z" fill="currentColor"/>' + _path("M5 21h14"),
-    "bed": _path("M3 20h18") + _path("M3 16h18")
-    + _path("M7 4c-2 2.500 2 4.500 0 7.500M12 4c-2 2.500 2 4.500 0 7.500M17 4c-2 2.500 2 4.500 0 7.500"),
+    "bed": _path("M3 20h18") + _path("M3 16h18") + _path(HEAT),
+    "bed_hot": '<rect x="3" y="15" width="18" height="6" fill="currentColor"/>' + _path(HEAT),
     "speed": _path("M4.500 18a9 9 0 1 1 15 0") + _path("M12 14l4.500-5"),
     "max_speed": _path("M4.500 18a9 9 0 1 1 15 0") + _path("M12 14h6"),
     "acceleration": _path("M5 5l7 7-7 7M13 5l7 7-7 7"),
@@ -142,10 +145,12 @@ for letter, stroke in LETTERS.items():
     for mark, d in MARKS.items():
         GLYPHS["%s_%s" % (mark, letter)] = _path(stroke) + _path(d)
 
-# Menu row icons, by number. 74 is Marlin's StepE, which the screen shows for
-# Flow; 54 (Step) is its tramming icon, 59-61 (MaxSpeed X-Z) its axis letters.
+# Menu row icons, by number, as ProUI and the screen use them: proui/dwinui.h
+# renames several of dwin_set.h's (74 is Flow, 54 tramming, 57 the PID and MPC
+# values). ProUI swaps 46 for 9 and 10 for 47 to show a heater on, so the two of
+# a pair must not look alike.
 ROW = {
-    9: "nozzle", 10: "bed", 11: "speed", 12: "zoff", 13: "back", 14: "file", 26: "more",
+    9: "nozzle", 10: "bed_hot", 11: "speed", 12: "zoff", 13: "back", 14: "file", 26: "more",
     27: "axis", 28: "motor", 29: "home", 30: "set_home", 33: "cool", 34: "sliders", 35: "mx",
     36: "my", 37: "mz", 38: "extrude", 40: "thermo", 41: "swap", 42: "save", 43: "load",
     44: "restart", 45: "info", 46: "nozzle_hot", 47: "bed", 48: "fan", 51: "max_speed",
