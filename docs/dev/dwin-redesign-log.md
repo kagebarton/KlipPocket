@@ -87,3 +87,42 @@ Guessed:
   list, and screws that are half as far off after each wizard run.
 - **Scene buttons:** "Next probe fails" lasts one probe; Idle, Printing and Paused restart a halted printer first.
 - **The server** listens on 127.0.0.1 only, port 8272 (`--port`); `--card` picks other card files.
+
+## Phase 2: font and icons (2026-12-24, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `881b848` | `dwin-screen/assets/font.py`; `firmware/dwin-set/DWIN_SET/0T5UIC1.HZK`; `test_dwin_card.py` |
+| `54e4a16` | `assets/icons.py`; `DWIN_SET/9.ICO` (107 icons, 142,927 bytes); `panel.read_library`, which the generator and test share with the painter |
+
+**Sheet for Ken:** https://claude.ai/artifact/BNneAYwJTJwNzXVXP78WfT (private): a list of icons to check first, every
+icon old beside new, the font in ten sizes, and the 30 pages drawn with the new card. Its script is
+`.local/dwin-redesign/sheet.py <worktree> <out.html>` (this PC, not committed); after redraws, rebuild and republish
+to the same link.
+
+**Checked:**
+
+- CI run 51664785881 green: Kotlin 588 tests, 0 failed, 4 skipped; Python 684 run, OK, 43 skipped.
+- The font file is 392,769 bytes and differs from the original only in the cells of characters 32 to 126.
+- Every number has the pack's size; 94 and 95 are the only additions; icon 0 is the original's bytes.
+- The 57 icons drawn for the mockup come out of the new generator pixel for pixel the same.
+- All 30 pages draw with the new card on the virtual screen, so none asks for a missing icon.
+
+**Not checked:** nothing was on the real panel or a real Marlin. The picture tests still draw with Voxelab Red; phase 3
+moves them.
+
+Review: Self-Review.
+
+Guessed:
+- **Glyphs moved left one pixel** where the right edge cut them (R at widths 6, 8 and 12; `&` and `@` at 14; X at 16
+  and 20). The plan's `fonts.glyphs` cuts them, as the mockup did.
+- **The 50 new drawings.** Per-axis acceleration, jerk and steps are a letter and a mark; 62 is a bare E like 59 to 61;
+  249 (Marlin: move nozzle to bed) an arrow to a line; 250 to 254 a square with a dot; 93 a line drawing of the
+  printer; PLA and ABS in 5x7 pixel letters.
+- **Text buttons:** 82 and 86 sit on the idle colour 29C8, 84 and 88 on the accent. The English ones are DejaVu Sans,
+  not the panel's font; "No longer prompt" is at 11 px to fit.
+- **Marlin's names.** Where the 57 follow the screen's use instead (34, 41, 54, 57, 59 to 61, 74, 78, 79, 81), they
+  are left so; the sheet lists them.
+- **The tests pin sizes and hashes** and do not read `voxelab-red/`. Both generators still take its files as input
+  (`--pack`, `--original`): when phase 3 removes it, point them at MriscocProUI's copies.
+- **The generators** need this PC's DejaVu fonts and Playwright; CI does not run them.
