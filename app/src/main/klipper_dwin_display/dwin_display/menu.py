@@ -10,6 +10,8 @@ from . import tram, tune
 
 # The base pages, under any open menu or popup.
 MAIN, PRINT = "main", "print"
+# The base page after a shutdown.
+HALTED = "halted"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 TRAMMING = "tramming"
@@ -23,8 +25,9 @@ TRAM_PROBING, TRAM_RESULT, TRAM_FAILED = "tram_probing", "tram_result", "tram_fa
 # An autotune's pages: running, then its result or its failure.
 TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED = "tune_running", "tune_result", "tune_failed"
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
-# Tune, Pause/Resume, Stop.
-BUTTON_COUNT = {MAIN: 4, PRINT: 3}
+# Tune, Pause/Resume, Stop. The halted page is one button: a click offers the
+# restart.
+BUTTON_COUNT = {MAIN: 4, PRINT: 3, HALTED: 1}
 PRINT_BUTTON, PREPARE_BUTTON, CONTROL_BUTTON = 0, 1, 2
 TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 
@@ -33,6 +36,8 @@ ROWS = 6
 
 BACK, SUBMENU, ACTION, VALUE, INFO, TOGGLE = (
     "back", "submenu", "action", "value", "info", "toggle")
+
+RESTART_QUESTION = "Restart printer?"
 
 NOT_AVAILABLE = "Not available yet"
 NOT_HOMED = "Home axes first"
@@ -365,7 +370,9 @@ class Ui:
         self._stack.append(page)
 
     def _click_base(self, snap):
-        if self.base == MAIN:
+        if self.base == HALTED:
+            self._push(Popup(CONFIRM_RESTART, RESTART_QUESTION))
+        elif self.base == MAIN:
             if self.button == PRINT_BUTTON:
                 self._push(self._build(FILES))
             elif self.button == PREPARE_BUTTON:

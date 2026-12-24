@@ -92,6 +92,10 @@ def read(printer, eventtime):
     snap = {
         # A shutdown leaves print_stats paused: no print screen with a Resume.
         "printing": stats["state"] in PRINTING_STATES and not shutdown,
+        "halted": shutdown,
+        # Klipper's reason, for the halted page: its first line.
+        "halt_reason": (printer.get_state_message()[0].strip().split("\n")[0]
+                        if shutdown else ""),
         "paused": stats["state"] == "paused",
         "filename": stats["filename"] or "",
         "percent": int(progress * 100),
