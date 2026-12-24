@@ -72,12 +72,8 @@ class DwinDisplay:
             self._ui.settings[key] = value
         # Whether the notice that settings are not saved has been shown.
         self._told_unsaved = False
-        # A failed script's notice. Jobs come only from input, which waits
-        # for the first snapshot.
         self._actions = Actions(
-            self.printer, lambda text: self._ui.notify(text, self._snap),
-            self._on_tram, self._on_tune,
-        )
+            self.printer, self._on_failed, self._on_tram, self._on_tune)
         self._beeper = None
         self._beep_end = 0.0
         self._setup_knob(config)
@@ -236,6 +232,13 @@ class DwinDisplay:
                 self._ui.notify(menu.NOT_SAVED, snap)
             return
         self._actions.run(effect, self._ui.base)
+
+    def _on_failed(self, message, effect):
+        """A script failed: take back what the menu counted, and say why on the
+        status line. Jobs come only from input, which waits for the first
+        snapshot, so there is one."""
+        self._ui.refused(effect)
+        self._ui.notify(message, self._snap)
 
     def _on_tram(self, results, message):
         """The wizard's probing ended: show Kalico's results, or the failure."""

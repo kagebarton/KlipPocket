@@ -1499,6 +1499,51 @@ class MoveAndETests(UiTestCase):
         self.assertEqual(self.click(), menu.Effect('move_e', -0.5))
         self.assertEqual(self.ui.e, 2.0)
 
+    def move_e(self, detents):
+        if self.ui.editing is None:
+            self.click()
+        self.turn(1 if detents > 0 else -1, abs(detents))
+        return self.click()
+
+    def test_a_refused_e_move_is_not_counted(self):
+        self.open_move(4)
+        self.move_e(25)
+        refused = self.move_e(10)
+        self.ui.refused(refused)
+        self.assertEqual(self.ui.e, 2.5)
+
+    def test_taking_back_the_only_e_move_shows_zero_not_minus_zero(self):
+        self.open_move(4)
+        first, second, third = self.move_e(1), self.move_e(1), self.move_e(1)
+        for move in (first, second, third):
+            self.ui.refused(move)
+        self.assertEqual("%.1f" % self.ui.e, "0.0")
+
+    def test_an_e_move_refused_during_the_next_edit_stays_out(self):
+        self.open_move(4)
+        first = self.move_e(20)
+        self.click()                        # a second edit, opened at 2.0
+        self.ui.refused(first)
+        self.turn(1, 10)
+        self.assertEqual(self.click(), menu.Effect('move_e', 1.0))
+        self.assertEqual(self.ui.e, 1.0)
+
+    def test_a_refusal_from_before_move_was_reopened_is_ignored(self):
+        self.open_move(4)
+        old = self.move_e(20)
+        self.turn(-1, 4)
+        self.click()                        # Back to Prepare
+        self.click()                        # Move again
+        self.ui.refused(old)
+        self.assertEqual(self.ui.e, 0.0)
+
+    def test_refusing_an_effect_that_is_not_an_e_move_changes_nothing(self):
+        self.open_move(4)
+        self.move_e(20)
+        self.ui.refused(menu.Effect('move_e', 2.0))
+        self.ui.refused(menu.Effect('home'))
+        self.assertEqual(self.ui.e, 2.0)
+
     def test_opening_move_again_resets_the_counter(self):
         self.open_move(4)
         self.turn(1, 5)
@@ -2380,7 +2425,7 @@ class RunnerTests(unittest.TestCase):
         self.notices = []
         self.trams = []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.trams.append(report),
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.trams.append(report),
             lambda *report: None)
 
     def dispatch(self):
@@ -2822,6 +2867,26 @@ class PrintStartEndTests(KnobCase):
 
 
 class RunnerNoticeTests(KnobCase):
+    def test_a_refused_extrusion_leaves_the_e_row_where_it_was(self):
+        self.set_status('extruder', can_extrude=True)
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                                  # Move Axis
+        self.spin((3,) + CLOCKWISE * 4)
+        self.press()                                  # Move Extruder
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # 0.1 mm
+        self.assertEqual(self.display._ui.e, 0.1)
+        self.gcode.on_run = mock.Mock(side_effect=CommandError('Extrude below minimum temp'))
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        self.assertEqual(self.display._ui.e, 0.0)
+        self.assertIn('    0.0', [s[2] for s in string_frames(self.sent_since(mark))])
+
     def test_a_failed_scripts_message_is_on_the_status_line_after_the_next_tick(self):
         self.gcode.fail['G28'] = CommandError('Must home axis first')
         self.spin((3,) + CLOCKWISE)
@@ -3095,7 +3160,7 @@ class TramRunnerTests(unittest.TestCase):
         self.set_homed('xyz')
         self.notices, self.reports, self.tunes = [], [], []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: self.reports.append(report),
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.reports.append(report),
             lambda *report: self.tunes.append(report))
 
     def set_homed(self, axes):
@@ -3920,7 +3985,7 @@ class TuneRunnerTests(unittest.TestCase):
         self.printer.objects['configfile'] = FakeObject(save_config_pending_items=self.pending)
         self.notices, self.tunes = [], []
         self.runner = actions.Actions(
-            self.printer, self.notices.append, lambda *report: None,
+            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: None,
             lambda *report: self.tunes.append(report))
 
     def run_effect(self, *effect):

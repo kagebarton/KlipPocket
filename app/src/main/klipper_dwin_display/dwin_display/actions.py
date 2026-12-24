@@ -114,7 +114,7 @@ def script(effect, homed=True, z=0.0):
 class Actions:
     """A queue of effects run in order, one at a time, from a reactor callback.
 
-    `notify(text)` shows a failure on the status line. The tramming wizard's
+    `notify(text, effect)` shows that `effect` failed. The tramming wizard's
     run reports to `on_tram(results, message)` instead: Kalico's results, or
     None and the failure; an autotune's to `on_tune(rows, message)` likewise.
     Each job takes the gcode mutex, so a Tune change during a print slots in
@@ -134,7 +134,7 @@ class Actions:
         """Queue an effect asked for on base page `base`; it is dropped if the
         printer is no longer on that page when its turn comes."""
         if effect.name == "print" and not printable(effect.arg):
-            self._notify(NAME_REFUSED)
+            self._notify(NAME_REFUSED, effect)
             return
         last = self._jobs[-1] if self._jobs else None
         if effect.name == "babystep" and last and last[0].name == "babystep":
@@ -216,4 +216,4 @@ class Actions:
         elif tuning:
             self._on_tune(results, failure)
         elif failure:
-            self._notify(failure)
+            self._notify(failure, effect)
