@@ -17,9 +17,11 @@
 // so the screen shows that the host is gone instead of a stale status.
 //
 // Knob: a shutdown clears every timer, and buttons.c reads the knob from one.
-// So that the screen can still restart the printer, dwin_task reads it, only
-// while shut down, and the host polls the counts with dwin_knob_query. While
-// the MCU runs, buttons.c owns the knob.
+// So that the screen can still restart the printer, dwin_knob_task reads it,
+// only while shut down, and the host polls the counts with dwin_knob_query.
+// While the MCU runs, buttons.c owns the knob. The reader wakes itself on every
+// pass of the tasks, so it has a wake flag of its own: sharing dwin_task's
+// would send each byte from the screen as a message of its own.
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
@@ -82,7 +84,7 @@ static uint8_t tx_buf[TX_SIZE], rx_buf[RX_SIZE];
 // the IRQ handler.
 static volatile uint16_t tx_head, tx_tail;
 static volatile uint8_t rx_head, rx_tail;
-static struct task_wake dwin_wake;
+static struct task_wake dwin_wake, dwin_knob_wake;
 static struct dwin_uart *dwin; // the single instance, once configured
 static uint8_t dwin_oid;
 
@@ -297,12 +299,6 @@ dwin_task(void)
         return;
     struct dwin_uart *d = dwin;
 
-    // No timers in shutdown, so the knob is read on every pass of the tasks
-    if (sched_is_shutdown() && d->flags & DF_KNOB) {
-        knob_sample(d);
-        sched_wake_task(&dwin_wake);
-    }
-
     if (d->flags & DF_TIMED_OUT && !(d->flags & DF_FALLBACK_SENT)) {
         // Drop whatever is half sent and start the fallback on a clean frame
         irq_disable();
@@ -325,6 +321,18 @@ dwin_task(void)
 }
 DECL_TASK(dwin_task);
 
+// Woken only by a shutdown and then by itself: no timers are left to pace the
+// reads, so the knob is read on every pass of the tasks
+void
+dwin_knob_task(void)
+{
+    if (!sched_check_wake(&dwin_knob_wake) || !sched_is_shutdown())
+        return;
+    knob_sample(dwin);
+    sched_wake_task(&dwin_knob_wake);
+}
+DECL_TASK(dwin_knob_task);
+
 void
 dwin_shutdown(void)
 {
@@ -338,7 +346,7 @@ dwin_shutdown(void)
         uint_fast8_t status = knob_read(dwin);
         dwin->knob_last = status;
         dwin->click_raw = dwin->click_state = status >> 2;
-        sched_wake_task(&dwin_wake);
+        sched_wake_task(&dwin_knob_wake);
     }
 }
 DECL_SHUTDOWN(dwin_shutdown);
