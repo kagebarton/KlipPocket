@@ -27,19 +27,6 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **If it matters later:** use `toolhead.position` only while no print is active, or hold the previous Z for one
   tick after the origin changes.
 
-## DWIN screen: a refused screen move leaves its G-code mode behind
-
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/actions.py`, `script`, the `move_*` and `tram_move` scripts.
-- **What:** each runs between `SAVE_GCODE_STATE` and `RESTORE_GCODE_STATE`, but a move Klipper refuses ends the
-  script there, so the restore never runs. A refused E move leaves G-code in relative mode (`G91`): the next `G1`
-  typed in Mainsail without a `G90` would move by that distance instead of to it. The other moves leave only `G90`
-  and their feed rate. Found while fixing the Move menu's E count, 2026-12-24; read from the code, not run on the
-  printer.
-- **Why not fixed:** it needs a refusal the edit's guards do not catch. Print files start with their own `G90`, and
-  every screen move sets its own mode.
-- **If it matters later:** after a failed `move_*` or `tram_move` script, run
-  `RESTORE_GCODE_STATE NAME=dwin_move` on its own.
-
 ## Printer: the X scale fix (rotation_distance 40.34) is not yet proven
 
 - **Where:** `firmware/printer-configs/voxelab-aquila-kalico.cfg`, `[stepper_x]` `rotation_distance`, and the
