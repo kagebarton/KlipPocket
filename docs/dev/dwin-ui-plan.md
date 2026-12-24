@@ -606,9 +606,10 @@ A page with only Back. Its rows are `INFO` rows that update each tick:
 - **Restart Printer** (G): its popup "Restart printer?" defaults to Cancel, as every popup does. Confirm runs
   `FIRMWARE_RESTART`.
 - **Firmware** (J, `firmware/kalico-dwin/src/stm32/dwin_uart.c`, fork-only):
-  - `config_dwin_knob oid=%c pin_a=%u pin_b=%u pin_click=%u pull_up=%c invert=%c`. The host sends it at config
-    time, from the same `encoder_pins` and `click_pin` as `[dwin_display]` (the pins are already in use by the
-    buttons, so it uses `allow_multi_use_pin`). It sets up three `gpio_in`s.
+  - `config_dwin_knob oid=%c a_pin=%u b_pin=%u click_pin=%u pull_up=%c invert=%c`. The host sends it at config
+    time, from the same `encoder_pins` and `click_pin` as `[dwin_display]` (read with `parse_pin`, since the
+    buttons already hold them). It sets up three `gpio_in`s. Klipper takes a pin name only in a parameter ending
+    in `_pin`; `pull_up` and `invert` have one bit per pin, because the click is inverted and the encoder is not.
   - Only while `sched_is_shutdown()`, `dwin_task` wakes itself on every pass and samples the pins without a timer.
     It decodes the quadrature into a signed step count (the same state table as `buttons.c`'s host side) and
     debounces the click (stable for 10 ms by `timer_read_time`), counting presses. While the MCU is running, nothing
@@ -1796,3 +1797,52 @@ Guessed (Self-Review covers them):
 - **Captions:** "Link srtt", "Bytes retransmit", "Bytes invalid", "Address", "Dashboard", "Mainsail"; srtt in whole
   ms, which is the resolution Klipper reports.
 - Ports 4400 and 4409 are constants, as the spec gives them.
+
+### Two open issues (2026-12-24, Claude Sonnet 5.6)
+
+The printer was not available, so none of this has run on it. `aquila` had only the CI speed-up to merge in
+(`afb46fd`).
+
+- **A queued job and a print** (`299734d`): the runner takes the gcode mutex itself and drops a job if the printer
+  has left the base page it was asked on. The open-issues entry's proposal, a fresh snapshot alone, would have missed
+  its own case: `print_stats` says "printing" only once `virtual_sdcard`'s work timer has run, after
+  `SDCARD_PRINT_FILE` has released the mutex, and a waiting job can run first. So an active `virtual_sdcard` counts
+  as a print too (read from Kalico v2026.11.00's `virtual_sdcard.py` and `reactor.py`). The toolhead, which the
+  tramming scripts read, is now read under the mutex as well. `addons_version` 25.
+- **E after a refused move** (`b8c7ba5`): `Actions` reports the failed effect, and the menu takes its change back
+  out of E. A move from before Move was last opened is ignored.
+- Found while reading that path, not fixed: a refused screen move skips its `RESTORE_GCODE_STATE`, so a refused E
+  move leaves `G91`. In `open-issues.md`.
+
+Guessed:
+- A dropped job says nothing on the screen (one INFO line): the page it was asked on has gone.
+- `Actions.clear()` on a page change stays, beside the new check.
+- E is now the sum of the edits' changes, not the last edit's value, so a refusal during an open edit stays out.
+
+### J. Restart after a shutdown (2026-12-24, Claude Sonnet 5.6)
+
+Commits `f961f9e` (firmware) and `51d1bf2` (host). **Not run on the printer**: the checks under "Steps, J" are all
+still to do, and the new firmware is not flashed.
+
+- **Firmware:** as designed. Built with `scripts/build_aquila_dwin_firmware.sh`: 18196 B of 36864, and the dictionary
+  lists `config_dwin_knob`, `dwin_knob_query` and `dwin_knob`.
+- **Checked on the PC instead:** `docs/dev/pc-harness/dwin-knob.sh` compiles the decode and debounce code with stub
+  pins: one detent reads +4, two back -4, bounces and a jump of both pins count nothing, a 3 ms glitch is no click,
+  and a button held at the shutdown is none. Kalico's parser encodes the config command with `PB12`, `PB15`, `PB14`
+  against the built dictionary. The pins, the 10 ms debounce and the task's wake-ups in shutdown are untested.
+- **Host:** the `HALTED` page, the 50 ms poll and its input, and the old-firmware text. A queued job is dropped by a
+  shutdown (the check from `299734d`); the restart itself is asked on the halted page and runs.
+- `addons_version` 26. Tests: `test_dwin_display` 449 run, OK; the full Python suite 667 run, OK, 8 skipped.
+
+Guessed:
+- **Command names** `a_pin`, `b_pin`, `click_pin` and the bit masks (see the design above). A pull-down (`~`) pin
+  gets no pull.
+- **The knob reader needs both `encoder_pins` and `click_pin`**; with either alone the page shows the Mainsail text.
+  A knob on another MCU than the screen is now a config error.
+- **First reading:** it only sets the baseline, so a turn or click in the first 50 ms is lost.
+- **A read that fails** ends the polling with one logged error: the screen is behind the same link.
+- **The reader stops** once the screen is given up on.
+- **The status line** keeps "Shut down - FIRMWARE_RESTART" under the halted page.
+- **Layout:** title, the reason from y 80 in the menu font, the hint at y 220.
+- **The wizard pages** no longer show a failure after a shutdown: the halted page replaces them. The step G test of
+  that was changed to match.
