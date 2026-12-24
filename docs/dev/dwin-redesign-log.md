@@ -141,3 +141,8 @@ Reverse Encoder and 34 for Advanced Settings: the new pictures match those.
   only 47.
 - **Numbers ProUI shares between rows,** where one picture cannot fit both: 54 (also Steps/mm), 74 (also E steps and
   firmware retract), 41 (also Motion, lights, power-loss), 34 (also Language), 33 (also Sound).
+
+**Fixed (Ken approved):** `969aa4b` redraws icon 10 with a solid bed, as 46 is a solid nozzle; a test keeps each heater's
+two icons apart. CI run 51666393161 green: Kotlin 588 tests, 0 failed, 4 skipped; Python 685 run, OK, 43 skipped. The
+sheet is republished at the same link with its notes corrected. The shared numbers are left as they are. Not run on
+a Marlin build.
