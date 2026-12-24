@@ -126,3 +126,18 @@ Guessed:
 - **The tests pin sizes and hashes** and do not read `voxelab-red/`. Both generators still take its files as input
   (`--pack`, `--original`): when phase 3 removes it, point them at MriscocProUI's copies.
 - **The generators** need this PC's DejaVu fonts and Playwright; CI does not run them.
+
+## GATE sheet (2026-12-24)
+
+Ken: the icons and font look right. He then asked whether the card could stay fully compatible with Marlin.
+
+**Read in Ken's Marlin build (`KT-Oct-2026`), not run.** `proui/dwinui.h` renames several of `dwin_set.h`'s numbers, so
+the phase 2 entry's "Marlin's names" line and the sheet's "Check these first" notes overstate the mismatch. ProUI
+itself uses 74 for Flow, 54 for tramming, 57 for PID and MPC values, 59 to 61 for the dashboard's axis letters, 41 for
+Reverse Encoder and 34 for Advanced Settings: the new pictures match those.
+
+- **One real gap:** the dashboard shows the heat state by swapping icons, 46 for 9 (hotend) and 10 for 47 (bed)
+  (`dwin.cpp`, `updateVariable`). 10 and 47 are drawn alike, so Marlin would lose the bed's. The screen module draws
+  only 47.
+- **Numbers ProUI shares between rows,** where one picture cannot fit both: 54 (also Steps/mm), 74 (also E steps and
+  firmware retract), 41 (also Motion, lights, power-loss), 34 (also Language), 33 (also Sound).
