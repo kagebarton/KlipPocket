@@ -23,6 +23,8 @@ MAX_FAILURES = 5
 # the PC.
 BEEP_TIME = 0.02
 BEEP_LEAD = 0.1
+# In shutdown the knob's counts are read this often (seconds).
+KNOB_POLL = 0.05
 
 
 class DwinDisplay:
@@ -76,9 +78,16 @@ class DwinDisplay:
             self.printer, self._on_failed, self._on_tram, self._on_tune)
         self._beeper = None
         self._beep_end = 0.0
+        # The knob after a shutdown: the timer that polls the firmware's
+        # counts, the counts it last read, and the steps short of a detent.
+        self._knob_timer = None
+        self._knob_counts = None
+        self._knob_steps = 0
+        self._detent_steps = 4
         self._setup_knob(config)
         self._failures = 0
         self.printer.register_event_handler("klippy:ready", self._on_ready)
+        self.printer.register_event_handler("klippy:shutdown", self._on_shutdown)
 
     def _setup_knob(self, config):
         """Register the knob and the beeper. All optional: without the knob
@@ -92,14 +101,17 @@ class DwinDisplay:
             if len(pins) != 2:
                 raise config.error("dwin_display: encoder_pins needs two pins")
             # EN2 first: see docs/dev/dwin-ui-plan.md, "Knob and beeper wiring".
+            self._detent_steps = config.getint("encoder_steps_per_detent", 4)
             buttons.register_rotary_encoder(
                 pins[0], pins[1],
                 lambda eventtime: self._on_turn(eventtime, 1),
                 lambda eventtime: self._on_turn(eventtime, -1),
-                config.getint("encoder_steps_per_detent", 4),
+                self._detent_steps,
             )
         if click_pin:
             buttons.register_button_push(click_pin, self._on_click)
+        if encoder_pins and click_pin:
+            self._setup_shutdown_knob(config, pins + [click_pin])
         beeper_pin = config.get("beeper_pin", None)
         if beeper_pin:
             # The default max_duration stays: a stuck buzzer shuts down
@@ -107,6 +119,14 @@ class DwinDisplay:
             self._beeper = self.printer.lookup_object("pins").setup_pin(
                 "digital_out", beeper_pin
             )
+
+    def _setup_shutdown_knob(self, config, descriptions):
+        ppins = self.printer.lookup_object("pins")
+        # parse_pin, not lookup_pin: the buttons module has claimed them.
+        pins = [ppins.parse_pin(d, can_invert=True, can_pullup=True) for d in descriptions]
+        if any(pin["chip"] is not self.mcu for pin in pins):
+            raise config.error("dwin_display: the knob must be on the screen's mcu")
+        self.link.add_knob(pins)
 
     def _build_menu(self, name):
         sdcard = self.printer.lookup_object("virtual_sdcard")
@@ -119,6 +139,41 @@ class DwinDisplay:
         self.reactor.register_timer(
             self._tick, self.reactor.monotonic() + STARTUP_DELAY
         )
+        if self.link.reads_knob:
+            # Stops at once unless the printer is shut down.
+            self._knob_timer = self.reactor.register_timer(
+                self._poll_knob, self.reactor.NOW)
+
+    def _on_shutdown(self):
+        if self._knob_timer is not None:
+            self.reactor.update_timer(self._knob_timer, self.reactor.NOW)
+
+    def _poll_knob(self, eventtime):
+        """After a shutdown, hand the knob's turns and clicks to the menu. The
+        buttons module cannot: its timer went with all the others."""
+        if not self.printer.is_shutdown() or self._stopped:
+            return self.reactor.NEVER
+        try:
+            counts = self.link.read_knob()
+        except Exception:
+            # The MCU is out of reach, and the screen is behind the same link.
+            logging.exception("dwin_display: the knob cannot be read any more")
+            return self.reactor.NEVER
+        last, self._knob_counts = self._knob_counts, counts
+        # The first reading only says where the counts stand.
+        if last is not None:
+            self._knob_moved(eventtime, counts[0] - last[0], counts[1] - last[1])
+        return self.reactor.monotonic() + KNOB_POLL
+
+    def _knob_moved(self, eventtime, steps, clicks):
+        # The counts wrap: a signed 16-bit one and an 8-bit one.
+        self._knob_steps += (steps + 0x8000 & 0xFFFF) - 0x8000
+        detents = int(self._knob_steps / self._detent_steps)
+        self._knob_steps -= detents * self._detent_steps
+        for _ in range(abs(detents)):
+            self._on_turn(eventtime, 1 if detents > 0 else -1, from_reader=True)
+        for _ in range(clicks & 0xFF):
+            self._on_click(eventtime, from_reader=True)
 
     def _load_settings(self):
         """Take the values saved from the screen, where they are in range."""
@@ -176,30 +231,33 @@ class DwinDisplay:
         else:
             logging.exception("dwin_display: failed, will try again")
 
-    def _accepts_input(self):
-        # Nothing to act on before a page is up; no action can work in
-        # shutdown, and the status line must keep its FIRMWARE_RESTART text.
+    def _accepts_input(self, from_reader):
+        # Nothing to act on before a page is up. In shutdown only the knob
+        # reader's input: what the buttons module still delivers is from before.
         return (
             self._greeted and not self._stopped and self._snap is not None
-            and not self.printer.is_shutdown()
+            and self.printer.is_shutdown() == from_reader
         )
 
-    def _on_turn(self, eventtime, direction):
+    def _on_turn(self, eventtime, direction, from_reader=False):
         # The receive time, not now: the encoder rate counts detents by it.
-        self._on_input(lambda snap: self._ui.turn(direction, eventtime))
+        self._on_input(lambda snap: self._ui.turn(direction, eventtime), from_reader=from_reader)
 
-    def _on_click(self, _eventtime):
-        self._on_input(self._ui.click, lambda: not self._ui.on_info)
+    def _on_click(self, _eventtime, from_reader=False):
+        # No beep after a shutdown: the beeper is a timed pin.
+        self._on_input(
+            self._ui.click, None if from_reader else lambda: not self._ui.on_info, from_reader)
 
-    def _on_input(self, act, beeps=None):
+    def _on_input(self, act, beeps=None, from_reader=False):
         """Apply `act(snap)` to the UI, run its effect, and draw the result.
         `beeps()` says whether the input beeps; it is asked under the mutex.
+        `from_reader`: the input is the shutdown knob reader's.
 
         Under the mutex, so the UI does not change under a draw, and on a
         snapshot read now: the drawn one can be a tick old.
         """
         with self._mutex:
-            if not self._accepts_input():
+            if not self._accepts_input(from_reader):
                 return
             now = self.reactor.monotonic()
             was_dark = self._dark
@@ -262,8 +320,8 @@ class DwinDisplay:
     def _on_report(self, show):
         """Run `show()` on the UI for a wizard's report, and draw the result."""
         with self._mutex:
-            # Not _accepts_input: after a shutdown this is how a wizard
-            # learns it failed.
+            # Not _accepts_input: a report is taken in shutdown too, where its
+            # draw brings up the halted page.
             if not self._greeted or self._stopped:
                 return
             now = self.reactor.monotonic()
@@ -336,7 +394,7 @@ class DwinDisplay:
         page = screens.page_for(self._ui)
         lines = (info.lines(self.printer, self.mcu, eventtime)
                  if page == menu.INFO_PAGE else ())
-        view = screens.view(page, snap, self._ui, lines)
+        view = screens.view(page, snap, self._ui, lines, self.link.reads_knob)
         whole = page != self._page
         if whole:
             self._draw_whole(screen, page, view, level)

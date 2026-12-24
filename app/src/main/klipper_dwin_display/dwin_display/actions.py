@@ -7,7 +7,7 @@ import collections
 import logging
 
 from . import state, tune
-from .menu import MAIN, PRINT, VARIABLE_PREFIX, Effect
+from .menu import HALTED, MAIN, PRINT, VARIABLE_PREFIX, Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
@@ -166,6 +166,8 @@ class Actions:
         """The base page the printer is on now. An active virtual_sdcard counts
         as a print: print_stats only says so a moment after SDCARD_PRINT_FILE
         ends, and a job that waited for the gcode mutex runs in that moment."""
+        if self.printer.is_shutdown():
+            return HALTED
         now = self.reactor.monotonic()
         stats = self.printer.lookup_object("print_stats").get_status(now)
         printing = (stats["state"] in state.PRINTING_STATES
