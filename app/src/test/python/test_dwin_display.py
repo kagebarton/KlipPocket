@@ -2572,6 +2572,45 @@ class RunnerTests(unittest.TestCase):
             self.dispatch()
         self.assertEqual(len(self.gcode.scripts), 2)
 
+    def test_a_settings_save_runs_though_a_print_started_or_ended(self):
+        save = menu.Effect('save_setting', ('sound', False))
+        self.set_print('printing')
+        self.runner.run(save, menu.MAIN)
+        self.dispatch()
+        self.set_print('complete')
+        self.runner.run(save, menu.PRINT)
+        self.dispatch()
+        self.assertEqual(
+            self.gcode.scripts, ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'] * 2)
+
+    def test_a_settings_save_is_dropped_after_a_shutdown(self):
+        self.printer.shutdown = True
+        self.runner.run(menu.Effect('save_setting', ('sound', False)))
+        with self.assertLogs(level='INFO'):
+            self.dispatch()
+        self.assertEqual((self.gcode.scripts, self.notices), ([], []))
+
+    def test_clear_keeps_a_settings_save(self):
+        self.runner.run(menu.Effect('home'))
+        self.runner.run(menu.Effect('save_setting', ('brightness', 60)))
+        self.runner.clear()
+        self.dispatch()
+        self.assertEqual(
+            self.gcode.scripts, ['SAVE_VARIABLE VARIABLE=dwin_brightness VALUE=60'])
+
+    def test_a_refused_move_gets_its_gcode_state_back(self):
+        for axis in 'xyze':
+            move = menu.Effect('move_' + axis, 1.5)
+            self.gcode.scripts.clear()
+            self.gcode.fail[actions.script(move)] = CommandError('Move out of range')
+            with self.assertLogs(level='INFO'):
+                self.runner.run(move)
+                self.dispatch()
+            # The fake asserts that the restore too runs under the mutex.
+            self.assertEqual(self.gcode.scripts, [
+                actions.script(move), 'RESTORE_GCODE_STATE NAME=dwin_move'])
+        self.assertEqual(self.notices, ['Move out of range'] * 4)
+
     def test_a_refused_file_name_queues_nothing(self):
         self.runner.run(menu.Effect('print', 'a;b.gcode'))
         self.assertEqual(self.notices, [actions.NAME_REFUSED])
@@ -3225,6 +3264,15 @@ class TramRunnerTests(unittest.TestCase):
         with self.assertLogs(level='INFO'):
             self.run_effect('tram_move', (34.5, 32.0))
         self.assertEqual((self.notices, self.reports), (['Move out of range'], []))
+        self.assertEqual(len(self.gcode.scripts), 1)
+
+    def test_a_dropped_probing_reports_a_failure(self):
+        self.printer.objects['print_stats'].status['state'] = 'printing'
+        with self.assertLogs(level='INFO'):
+            self.run_effect('tram')
+        self.assertEqual(self.gcode.scripts, [])
+        self.assertEqual(self.reports, [(None, actions.DROPPED)])
+        self.assertEqual(self.notices, [])
 
     def test_a_move_starts_from_the_toolheads_height(self):
         self.printer.objects['toolhead'].status['position'] = (50.0, 60.0, 12.5, 0.0)
@@ -3632,6 +3680,25 @@ class TramDisplayTests(KnobCase):
         self.finish((1.0, 1.2, 0.8, 1.0))
         self.assertEqual(self.display._page, screens.PRINT)
         self.assertIsNone(self.display._ui.top)
+
+    def test_a_print_over_before_the_next_tick_leaves_no_probing_page(self):
+        self.start()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.set_status('print_stats', state='complete')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+
+    def test_a_dropped_probing_shows_that_it_did_not_run(self):
+        self.start()
+        # Active before print_stats says so: the screen is still on main.
+        self.printer.objects['virtual_sdcard'].active = True
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tram_failed')
+        self.assertEqual(self.display._ui.top.message, actions.DROPPED)
 
     def test_the_result_lights_a_dark_screen(self):
         self.options = dict(KNOB, screen_timeout=1)
@@ -4041,6 +4108,14 @@ class TuneRunnerTests(unittest.TestCase):
             self.run_effect('autotune_bed', 60)
         self.assertEqual(self.tunes, [(None, actions.SCRIPT_FAILED)])
 
+    def test_a_dropped_run_reports_a_failure(self):
+        self.printer.objects['print_stats'].status['state'] = 'printing'
+        with self.assertLogs(level='INFO'):
+            self.run_effect('autotune_bed', 60)
+        self.assertEqual(self.gcode.scripts, [])
+        self.assertEqual(self.tunes, [(None, actions.DROPPED)])
+        self.assertEqual(self.notices, [])
+
     def test_restart_and_save_report_nothing(self):
         self.run_effect('restart')
         self.run_effect('save_config')
@@ -4227,6 +4302,16 @@ class ControlDisplayTests(KnobCase):
         self.assertEqual(self.display._page, screens.PRINT)
         self.assertIsNone(self.display._ui.top)
 
+    def test_a_print_over_before_the_next_tick_leaves_no_running_page(self):
+        self.start_autotune()
+        self.set_status('print_stats', state='printing')
+        with self.assertLogs(level='INFO'):
+            self.printer.reactor.run_callbacks()
+        self.set_status('print_stats', state='complete')
+        self.tick()
+        self.assertEqual(self.display._page, screens.MAIN)
+        self.assertIsNone(self.display._ui.top)
+
     def test_the_result_lights_a_dark_screen(self):
         self.options = dict(KNOB, screen_timeout=1)
         KnobCase.setUp(self)
@@ -4360,6 +4445,14 @@ class ScreenSettingsTests(KnobCase):
         sent = self.sent_since(mark)
         self.assertIn(bytes.fromhex('aa0501084100f000d400f700db'), split_frames(sent))
         self.assertEqual(strings(sent), [])
+        self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
+
+    def test_a_print_starting_before_the_save_runs_does_not_lose_it(self):
+        self.to_row(self.SOUND)
+        self.press()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
         self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
 
     def test_sound_off_stops_the_beep(self):
