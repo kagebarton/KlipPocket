@@ -39,3 +39,7 @@ Rounding a turn to 1/8 is off by at most 1/16 turn, 0.044 mm on the 0.7 mm threa
 smallest turn shown (0.05 mm, 0.071 turn) rounds to 1/8, never to 0.
 
 Guessed: nothing built. The plan's "Assumed" list holds what Ken was not asked.
+
+**Later the same day:** `origin/feat/dwin-control` moved to `bd0998a` (step J, two fixes; `addons_version` 26). Its diff was
+read against this plan. The `HALTED` page, the polled knob input and the five reason lines are as the plan assumes; its
+note on refused moves leaving `G91` is why Raise Z is absolute. Not merged here yet: J's review comes first.

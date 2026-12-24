@@ -12,10 +12,9 @@ functions after it, `build()`). Where `sim.js` and this plan differ, the plan wi
 
 ## Before building starts
 
-`feat/dwin-control` belongs to another session, which is adding step J (restart after a shutdown) and two fixes. Never
-commit to that branch or use its worktree. When Ken says it is finished: `git fetch origin`, merge
-`origin/feat/dwin-control` into `feat/dwin-redesign`, and check that the merge brought the `HALTED` page. Until then no
-phase starts. Don't edit `dwin-ui-plan.md` here, so later merges stay clean.
+`feat/dwin-control` belongs to another session: never commit to it or use its worktree. Step J (restart after a shutdown)
+and two fixes are built there (`bd0998a`) and wait for review. Once Ken says the review is done, `git fetch origin` and
+merge `origin/feat/dwin-control` in; no phase starts before that. Don't edit `dwin-ui-plan.md` here, so merges stay clean.
 
 ## Rulings (Ken, 2026-12-24)
 
@@ -156,7 +155,8 @@ Review: with phase 4.
 - The quick menu opens over whatever menu was up, and Back returns there. Opening it sets Extrude
   to 0, as opening Move Axis does. Home shows "Hold knob: quick menu".
 - **Raise Z:** needs Z homed ("Home axes first"). Moves up 20 mm or to the top of travel, whichever is less, worked out
-  from the toolhead when it runs, inside a saved G-code state, at the Z feed.
+  from the toolhead when it runs, inside a saved G-code state, at the Z feed. Absolute (`G90`): a refused move skips
+  the restore, and a relative one would leave `G91` behind (`open-issues.md`).
 - **Auto Bed Mesh:** shown when the config has `[bed_mesh]` and `[gcode_macro G29]`. Question "Start bed mesh?", "Bed is
   23 C now". Refused while printing. Runs `G28` only if not all axes are homed, then `G29`. A "Probing..." page ignores
   the knob, as tramming's does; there is no cancel. A failure shows Kalico's message and Back.
