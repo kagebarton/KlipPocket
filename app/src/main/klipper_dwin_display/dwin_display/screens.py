@@ -16,7 +16,6 @@ from .screen import FONT_SIZE, RECT_FILL, WIDTH
 MACHINE_NAME = "Aquila"
 
 # Pages: the base pages, then one per menu and popup (their names in menu.py).
-
 # The four main menu buttons: caption, first icon (the lit one follows it),
 # position. The icons are 110x100 tiles.
 BUTTON_W = 110
@@ -78,12 +77,9 @@ QUESTIONS = (
 # one is "yes".
 YES_X, NO_X = 26, 146
 BUTTON_PAIRS = {
+    **dict.fromkeys(QUESTIONS, (226, "Confirm", "Cancel")),
     CONFIRM_STOP: (226, "Stop", "Cancel"),
     CONFIRM_PRINT: (226, "Print", "Cancel"),
-    CONFIRM_TRAM: (226, "Confirm", "Cancel"),
-    CONFIRM_RESTART: (226, "Confirm", "Cancel"),
-    CONFIRM_BEDPID: (226, "Confirm", "Cancel"),
-    CONFIRM_MPC: (226, "Confirm", "Cancel"),
     TRAM_RESULT: (302, "Again", "Done"),
     TUNE_RESULT: (268, "Confirm", "Cancel"),
 }
@@ -298,8 +294,8 @@ def view(page, snap, model, info_lines=(), can_restart=False):
     (its failure message is the `popup_text`); an
     autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
     heater it runs, live; its failure message is the `popup_text`); the Info
-    page's `info_lines`, (caption, value) pairs; `can_restart`, whether the knob works after a shutdown;
-    and `message`, the status line, which may be a notice.
+    page's `info_lines`, (caption, value) pairs; `can_restart`, whether the knob
+    works after a shutdown; and `message`, the status line, which may be a notice.
     Every key is always present, so two views of any pages compare key by key.
     """
     shown = dict(snap)
