@@ -338,3 +338,6 @@ the page. It still counts if the page stays.
 Guessed:
 - **A press handled after the wake but received before it** wakes nothing and clicks nothing. One received in the few
   tens of ms while the woken page is still being sent counts, on a screen that may not be lit yet.
+
+CI run 51845654440 green on `b780109`: Kotlin 588 tests, 0 failed, 4 skipped; Python 749 run, OK, 43 skipped. All eleven
+`StalledKnobTests` ran.
