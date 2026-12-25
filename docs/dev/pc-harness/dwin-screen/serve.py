@@ -20,7 +20,7 @@ import panel
 import pretend
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CARD = os.path.normpath(os.path.join(HERE, "../../../../firmware/dwin-set/voxelab-red"))
+CARD = os.path.normpath(os.path.join(HERE, "../../../../firmware/dwin-set/DWIN_SET"))
 KNOB_INPUTS = ("cw", "ccw", "press", "release")
 SCENES = ("idle", "printing", "paused", "halted", "probe-fails")
 # Long enough for a new klippy run to greet the screen, before a scene is set.

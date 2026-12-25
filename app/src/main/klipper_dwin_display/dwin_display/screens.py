@@ -11,7 +11,7 @@ from .menu import (
     PRINT, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
     TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
 )
-from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH, HEIGHT
+from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH
 
 MACHINE_NAME = "Aquila"
 
@@ -41,21 +41,20 @@ PRINT_BUTTONS = (
 )
 PRINT_BUTTON_Y, PRINT_BUTTON_W, PRINT_BUTTON_H = 232, 80, 100
 
-STAT_W = FONT_SIZE[ui.STAT_FONT][0]
-# Dashboard numbers: snapshot key, x, y. Each is three characters wide.
-STAT_FIELDS = (
-    ("hotend", 28, 384),
-    ("hotend_target", 25 + 4 * STAT_W + 6, 384),
-    ("bed", 28, 417),
-    ("bed_target", 25 + 4 * STAT_W + 6, 417),
-    ("speed", 116 + 2 * STAT_W, 384),
-    ("flow", 116 + 2 * STAT_W, 417),
-    ("fan", 195 + 2 * STAT_W, 384),
+# A heater this many degrees below its target is still heating.
+HEATING_MARGIN = 2
+# The dashboard: a card per heater (snapshot key, icon, x), a column per value
+# (caption, key, format, width) and per axis. A field's width fits its longest text.
+TEMP_CARDS = (("hotend", ui.ICON_HOTEND_TEMP, 8), ("bed", ui.ICON_BED_TEMP, 140))
+TEMP_CARD_Y, TEMP_CARD_W, TEMP_CARD_H = 378, 124, 34
+STATS = (
+    ("Speed", "speed", "%d%%", 4), ("Flow", "flow", "%d%%", 4), ("Fan", "fan", "%d%%", 4),
+    ("Z off", "z_offset", "%.2f", 6),
 )
-Z_OFFSET_XY = (204, 417)
-AXIS_X = (("x", 27), ("y", 112), ("z", 197))
-AXIS_Y = 457
-NOT_HOMED = "  - ? -"
+STAT_X, STAT_STEP, STAT_LABEL_Y, STAT_VALUE_Y = 10, 66, 418, 431
+AXES = ("x", "y", "z")
+AXIS_X, AXIS_STEP, AXIS_Y, AXIS_CHARS = 10, 88, 458, 7
+NOT_HOMED = "--"
 
 HEADER_Y = 60
 HEADER_CHARS = 30
@@ -362,14 +361,14 @@ def draw_page(screen, page, view):
         _confirm_print_frame(screen)
     elif page == TRAM_PROBING:
         ui.title_bar(screen, TRAM_TITLE)
-        _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 150, "Probing...")
+        ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 150, "Probing...")
     elif page == TRAM_RESULT:
         _tram_result_frame(screen, view)
     elif page == TRAM_FAILED:
         _failed_frame(screen, TRAM_TITLE, "Tramming failed", view["popup_text"])
     elif page == TUNE_RUNNING:
         ui.title_bar(screen, view["title"])
-        _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 120, "Tuning...")
+        ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 120, "Tuning...")
     elif page == TUNE_RESULT:
         _tune_result_frame(screen, view)
     elif page == TUNE_FAILED:
@@ -389,7 +388,11 @@ def changes(screen, page, view, prev):
     """
     if _differs(view, prev, "message"):
         ui.status_line(screen, view["message"])
-    _dashboard_values(screen, view, prev)
+    fields = _fields(view)
+    old_fields = [None] * len(fields) if prev is None else _fields(prev)
+    for field, old in zip(fields, old_fields):
+        if field != old:
+            screen.string(*field, show_bg=True)
     if page in (MAIN, PRINT):
         if page == PRINT:
             _print_values(screen, view, prev)
@@ -440,44 +443,65 @@ def _print_button(screen, i, snap, selected):
     )
 
 
+def _heating(view, heater):
+    target = view[heater + "_target"]
+    return bool(target) and view[heater] < target - HEATING_MARGIN
+
+
+def _state(view):
+    """The title bar's state word and its color: the first that applies."""
+    if view["halted"]:
+        return "Halted", ui.RED_TEXT
+    if view["paused"]:
+        return "Paused", ui.AMBER
+    if _heating(view, "hotend") or _heating(view, "bed"):
+        return "Heating", ui.AMBER
+    if view["printing"]:
+        return "Printing", ui.ACCENT
+    return "Ready", ui.GREEN
+
+
 def _dashboard_frame(screen):
-    """ProUI's dwinDrawDashboard without the values: icons, rules, units."""
-    screen.rectangle(RECT_FILL, ui.BACKGROUND, 0, ui.STATUS_Y + 21, WIDTH, HEIGHT - 1)
-    screen.rectangle(RECT_FILL, ui.TITLE_BG, 0, 449, WIDTH, 450)
-    screen.rectangle(RECT_FILL, ui.TITLE_BG, 0, 478, WIDTH, 479)
-    for icon, x in ((ui.ICON_X, 10), (ui.ICON_Y, 95), (ui.ICON_Z, 180)):
-        screen.icon(icon, x, 454)
-    for icon, x, y in (
-        (ui.ICON_HOTEND_TEMP, 10, 383),
-        (ui.ICON_BED_TEMP, 10, 416),
-        (ui.ICON_SPEED, 113, 383),
-        (ui.ICON_FLOW, 113, 416),
-        (ui.ICON_FAN_SPEED, 187, 383),
-        (ui.ICON_Z_OFFSET, 187, 416),
-    ):
-        screen.icon(icon, x, y)
-    # "actual / target" separators and the percent signs of speed and flow.
-    for y in (384, 417):
-        screen.string(ui.STAT_FONT, ui.WHITE, ui.BACKGROUND, 25 + 3 * STAT_W + 5, y, "/")
-        screen.string(ui.STAT_FONT, ui.WHITE, ui.BACKGROUND, 116 + 5 * STAT_W + 2, y, "%")
-
-
-def _dashboard_values(screen, snap, prev):
-    for key, x, y in STAT_FIELDS:
-        if _differs(snap, prev, key):
-            screen.string(
-                ui.STAT_FONT, ui.WHITE, ui.BACKGROUND, x, y, "%3d" % snap[key], show_bg=True
-            )
-    if _differs(snap, prev, "z_offset"):
-        x, y = Z_OFFSET_XY
+    """The dashboard without its values: cards, icons, captions, the rule."""
+    for _, icon, x in TEMP_CARDS:
+        screen.box(RECT_FILL, ui.CARD, x, TEMP_CARD_Y, TEMP_CARD_W, TEMP_CARD_H)
+        screen.icon(icon, x + 7, TEMP_CARD_Y + 7)
+    for i, (caption, _, _, _) in enumerate(STATS):
         screen.string(
-            ui.STAT_FONT, ui.WHITE, ui.BACKGROUND, x, y, "%6.2f" % snap["z_offset"],
-            show_bg=True,
-        )
-    for axis, x in AXIS_X:
-        if _differs(snap, prev, axis):
-            text = NOT_HOMED if snap[axis] is None else "%7.2f" % snap[axis]
-            screen.string(ui.MENU_FONT, ui.WHITE, ui.BACKGROUND, x, AXIS_Y, text, show_bg=True)
+            ui.SMALL_FONT, ui.DIM, ui.BACKGROUND, STAT_X + STAT_STEP * i, STAT_LABEL_Y, caption)
+    screen.rectangle(RECT_FILL, ui.LINE, 8, 452, 263, 452)
+    for i, axis in enumerate(AXES):
+        screen.string(
+            ui.MENU_FONT, ui.DIM, ui.BACKGROUND, AXIS_X + AXIS_STEP * i, AXIS_Y, axis.upper())
+
+
+def _fields(view):
+    """The texts that change in place on every page: the state word and the
+    dashboard's values, each (font, color, background, x, y, text). A text is
+    padded to a fixed width and painted with its background, so a shorter one
+    erases the longer one before it."""
+    word, color = _state(view)
+    fields = [(ui.MENU_FONT, color, ui.CARD, 198, 7, word.rjust(8))]
+    for heater, _, x in TEMP_CARDS:
+        target = view[heater + "_target"]
+        if view["halted"] or not target:
+            color = ui.SOFT
+        else:
+            color = ui.AMBER if _heating(view, heater) else ui.TEXT
+        fields.append((ui.BIG_FONT, color, ui.CARD, x + 32, 383, "%3d" % view[heater]))
+        fields.append((ui.MENU_FONT, ui.DIM, ui.CARD, x + 72, 389, ("/%d" % target).ljust(4)))
+    for i, (_, key, form, width) in enumerate(STATS):
+        fields.append((
+            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, STAT_X + STAT_STEP * i, STAT_VALUE_Y,
+            (form % view[key]).ljust(width),
+        ))
+    for i, axis in enumerate(AXES):
+        text = NOT_HOMED if view[axis] is None else "%.2f" % view[axis]
+        fields.append((
+            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, AXIS_X + AXIS_STEP * i + 14, AXIS_Y,
+            text.ljust(AXIS_CHARS),
+        ))
+    return fields
 
 
 def _hhmm(minutes):
@@ -488,16 +512,14 @@ def _print_values(screen, snap, prev):
     if _differs(snap, prev, "filename"):
         name = snap["filename"][:HEADER_CHARS]
         screen.rectangle(RECT_FILL, ui.BACKGROUND, 0, HEADER_Y, WIDTH, HEADER_Y + 16)
-        screen.string(
-            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, ui.centered_x(name, ui.MENU_FONT), HEADER_Y, name
-        )
+        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HEADER_Y, name)
     if _differs(snap, prev, "percent"):
         # The bar icon is the full bar; the unfinished part is painted over it.
         percent = snap["percent"]
         screen.icon(ui.ICON_BAR, BAR_X, BAR_Y, with_background=True)
         screen.rectangle(
             RECT_FILL, ui.BAR_FILL, BAR_X + 1 + percent * BAR_W // 100, BAR_Y,
-            BAR_X + BAR_W + 1, BAR_Y + BAR_H,
+            BAR_X + BAR_W + 1, BAR_Y + BAR_H - 1,
         )
         screen.string(
             ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 117, 133, "%3d" % percent, show_bg=True
@@ -580,22 +602,13 @@ def _window_popup_frame(screen, page, view):
     screen.rectangle(RECT_FRAME, ui.WHITE, *STOP_WINDOW)
     screen.icon(icon, 100, 107)
     for text, y in (("Please confirm", 210), (view["popup_text"], 240)):
-        screen.string(
-            ui.MENU_FONT, ui.POPUP_TEXT, ui.POPUP_BG,
-            ui.centered_x(text, ui.MENU_FONT), y, text,
-        )
+        ui.centered(screen, ui.MENU_FONT, ui.POPUP_TEXT, 0, WIDTH, y, text)
     _confirm_buttons(screen, BUTTON_ROWS[page][0], "Confirm")
 
 
 def _confirm_buttons(screen, y, confirm, cancel="Cancel"):
     ui.popup_button(screen, CONFIRM_X, y, confirm)
     ui.popup_button(screen, CANCEL_X, y, cancel)
-
-
-def _centered(screen, font, color, x, w, y, text):
-    """Text centered in the span x to x + w."""
-    left = x + (w - len(text) * FONT_SIZE[font][0]) // 2
-    screen.string(font, color, ui.BACKGROUND, max(x, left), y, text)
 
 
 def _tram_result_frame(screen, view):
@@ -608,7 +621,8 @@ def _tram_result_frame(screen, view):
         if tram.leveled(corners) else ()
     )
     for i, text in enumerate(lines):
-        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_VERDICT_Y + i * TRAM_VERDICT_STEP, text)
+        ui.centered(
+            screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_VERDICT_Y + i * TRAM_VERDICT_STEP, text)
     _confirm_buttons(screen, BUTTON_ROWS[TRAM_RESULT][0], "Again", "Done")
 
 
@@ -619,10 +633,10 @@ def _tram_block(screen, corner, x, y):
         tram.BASE: ("base", ui.TEXT), tram.OK: ("OK", ui.GREEN),
         tram.RAISE: ("Raise", ui.RED), tram.LOWER: ("Lower", ui.RED),
     }[verdict]
-    _centered(screen, ui.MENU_FONT, ui.TEXT, x, TRAM_BLOCK_W, y, corner.name)
-    _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 22, word)
+    ui.centered(screen, ui.MENU_FONT, ui.TEXT, x, TRAM_BLOCK_W, y, corner.name)
+    ui.centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 22, word)
     if verdict in (tram.RAISE, tram.LOWER):
-        _centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
+        ui.centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
 
 
 def _wrapped(screen, message, y, max_lines):
@@ -632,20 +646,20 @@ def _wrapped(screen, message, y, max_lines):
         lines = lines[:max_lines]
         lines[-1] = lines[-1][:MESSAGE_CHARS - 3] + "..."
     for i, text in enumerate(lines):
-        _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, y + MESSAGE_STEP * i, text)
+        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, y + MESSAGE_STEP * i, text)
 
 
 def _halted_frame(screen, view):
     ui.title_bar(screen, "Printer halted")
     _wrapped(screen, view["halt_reason"], HALT_REASON_Y, HALT_REASON_LINES)
     hint = "Click to restart" if view["can_restart"] else "FIRMWARE_RESTART from Mainsail"
-    _centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HALT_HINT_Y, hint)
+    ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HALT_HINT_Y, hint)
 
 
 def _failed_frame(screen, title, heading, message):
     """A wizard's failure: the Kalico or Klipper message, cut to fit, and Back."""
     ui.title_bar(screen, title)
-    _centered(screen, ui.HEAD_FONT, ui.RED, 0, WIDTH, 90, heading)
+    ui.centered(screen, ui.HEAD_FONT, ui.RED_TEXT, 0, WIDTH, 90, heading)
     _wrapped(screen, message, FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES)
     ui.popup_button(screen, TRAM_BACK_X, TRAM_BACK_Y, "Back")
     ui.select_highlight(screen, TRAM_BACK_X, TRAM_BACK_Y, True, ui.BACKGROUND)
@@ -658,17 +672,17 @@ def _tune_result_frame(screen, view):
         screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, TUNE_ROW_X, y, caption)
         x = TUNE_ROW_END_X - len(text) * FONT_SIZE[ui.MENU_FONT][0]
         screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, x, y, text)
-    _centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, TUNE_QUESTION_Y, "Save and restart?")
+    ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, TUNE_QUESTION_Y, "Save and restart?")
     _confirm_buttons(screen, BUTTON_ROWS[TUNE_RESULT][0], "Confirm")
 
 
 def _tune_running_changes(screen, view, prev):
     if _differs(view, prev, "tune_temp", "tune_target"):
+        # Fixed width, so the new one erases the old.
         text = "%3d / %3d" % (view["tune_temp"], view["tune_target"])
+        x = (WIDTH - len(text) * FONT_SIZE[ui.HEAD_FONT][0]) // 2
         screen.string(
-            ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, ui.centered_x(text, ui.HEAD_FONT),
-            TUNE_TEMP_Y, text, show_bg=True,
-        )
+            ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, x, TUNE_TEMP_Y, text, show_bg=True)
 
 
 def _confirm_print_frame(screen):
@@ -685,10 +699,7 @@ def _popup_changes(screen, page, view, prev):
             screen.rectangle(
                 RECT_FILL, ui.BACKGROUND, 0, PRINT_NAME_Y, WIDTH, PRINT_NAME_Y + 16
             )
-        screen.string(
-            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND,
-            ui.centered_x(name, ui.MENU_FONT), PRINT_NAME_Y, name,
-        )
+        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, PRINT_NAME_Y, name)
     if _differs(view, prev, "popup_yes"):
         y, background = BUTTON_ROWS[page]
         ui.select_highlight(screen, CONFIRM_X, y, view["popup_yes"], background)

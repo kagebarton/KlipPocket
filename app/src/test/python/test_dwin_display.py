@@ -342,7 +342,7 @@ class MainMenuTests(unittest.TestCase):
         text = frames[1]
         self.assertEqual(text[1], 0x11)
         x = int.from_bytes(text[7:9], 'big')
-        self.assertEqual(x, (272 - 17 * 8) // 2 - 1)
+        self.assertEqual(x, (272 - 17 * 8) // 2)
 
     def test_long_status_text_starts_at_the_left_edge_and_is_cut(self):
         s = screen.Screen()
@@ -492,15 +492,17 @@ class PageTests(unittest.TestCase):
                              speed=100, flow=95, fan=50, z_offset=-0.05,
                              x=10.0, y=None, z=0.3)
         shown = {(x, y): text for x, y, text in strings(self.draw(screens.MAIN, snap))}
-        self.assertEqual(shown[(28, 384)], '210')
-        self.assertEqual(shown[(71, 384)], '215')
-        self.assertEqual(shown[(28, 417)], ' 60')
-        self.assertEqual(shown[(136, 417)], ' 95')
-        self.assertEqual(shown[(215, 384)], ' 50')
-        self.assertEqual(shown[(204, 417)], ' -0.05')
-        self.assertEqual(shown[(27, 457)], '  10.00')
-        self.assertEqual(shown[(112, 457)], '  - ? -')
-        self.assertEqual(shown[(197, 457)], '   0.30')
+        self.assertEqual(shown[(40, 383)], '210')
+        self.assertEqual(shown[(80, 389)], '/215')
+        self.assertEqual(shown[(172, 383)], ' 60')
+        self.assertEqual(shown[(212, 389)], '/60 ')
+        self.assertEqual(shown[(10, 431)], '100%')
+        self.assertEqual(shown[(76, 431)], '95% ')
+        self.assertEqual(shown[(142, 431)], '50% ')
+        self.assertEqual(shown[(208, 431)], '-0.05 ')
+        self.assertEqual(shown[(24, 458)], '10.00  ')
+        self.assertEqual(shown[(112, 458)], '--     ')
+        self.assertEqual(shown[(200, 458)], '0.30   ')
 
     def test_value_strings_paint_their_background(self):
         # Without it a shorter number leaves the old digits behind.
@@ -515,25 +517,57 @@ class PageTests(unittest.TestCase):
     def test_only_the_changed_field_is_drawn(self):
         prev = idle_snapshot()
         data = self.changes(screens.MAIN, idle_snapshot(hotend=61), prev)
-        self.assertEqual(strings(data), [(28, 384, ' 61')])
+        self.assertEqual(strings(data), [(40, 383, ' 61')])
         self.assertEqual(len(split_frames(data)), 1)
 
     def test_each_dashboard_field_is_drawn_where_it_belongs(self):
-        prev = idle_snapshot()
+        # A target above the temperature, so changing it changes only its text.
+        prev = idle_snapshot(hotend=215, hotend_target=200)
         for key, value, where in (
-            ('hotend_target', 210, (71, 384)), ('bed', 55, (28, 417)),
-            ('bed_target', 60, (71, 417)), ('speed', 120, (136, 384)),
-            ('flow', 90, (136, 417)), ('fan', 100, (215, 384)),
-            ('z_offset', 0.1, (204, 417)), ('x', 1.0, (27, 457)),
-            ('y', 2.0, (112, 457)), ('z', 3.0, (197, 457)),
+            ('hotend_target', 210, (80, 389)), ('bed', 55, (172, 383)),
+            ('speed', 120, (10, 431)), ('flow', 90, (76, 431)), ('fan', 100, (142, 431)),
+            ('z_offset', 0.1, (208, 431)), ('x', 1.0, (24, 458)),
+            ('y', 2.0, (112, 458)), ('z', 3.0, (200, 458)),
         ):
-            data = self.changes(screens.MAIN, idle_snapshot(**{key: value}), prev)
+            data = self.changes(screens.MAIN, dict(prev, **{key: value}), prev)
             self.assertEqual([(x, y) for x, y, _ in strings(data)], [where], key)
+
+    def title_word(self, data):
+        (x, y, word), = [s for s in strings(data) if s[1] == 7]
+        self.assertEqual((x + 8 * len(word), len(word)), (262, 8))
+        frame = next(f for f in split_frames(data) if f[1] == 0x11 and f[9:11] == bytes([0, 7]))
+        return word.strip(), int.from_bytes(frame[3:5], 'big')
+
+    def test_the_title_bar_says_what_the_printer_is_doing(self):
+        hot = dict(hotend=60, hotend_target=215)
+        for snap, word, color in (
+            (idle_snapshot(), 'Ready', ui.GREEN),
+            (idle_snapshot(hotend=213, hotend_target=215), 'Ready', ui.GREEN),
+            (idle_snapshot(hotend=212, hotend_target=215), 'Heating', ui.AMBER),
+            (idle_snapshot(bed=23, bed_target=60), 'Heating', ui.AMBER),
+            (print_snapshot(), 'Printing', ui.ACCENT),
+            (print_snapshot(**hot), 'Heating', ui.AMBER),
+            (print_snapshot(paused=True, **hot), 'Paused', ui.AMBER),
+            (idle_snapshot(halted=True, **hot), 'Halted', ui.RED_TEXT),
+        ):
+            self.assertEqual(self.title_word(self.draw(screens.base_page(snap), snap)), (word, color))
+
+    def test_a_temperature_is_soft_when_off_and_amber_while_heating(self):
+        for changes, color in (
+            (dict(hotend=24, hotend_target=0), ui.SOFT),
+            (dict(hotend=60, hotend_target=215), ui.AMBER),
+            (dict(hotend=214, hotend_target=215), ui.TEXT),
+            (dict(hotend=214, hotend_target=215, halted=True), ui.SOFT),
+        ):
+            data = self.draw(screens.MAIN, idle_snapshot(**changes))
+            frame = next(f for f in split_frames(data)
+                         if f[1] == 0x11 and f[7:11] == bytes.fromhex('0028017f'))
+            self.assertEqual(int.from_bytes(frame[3:5], 'big'), color, changes)
 
     def test_status_message_goes_on_the_status_line(self):
         data = self.changes(screens.MAIN, idle_snapshot(message='Heating'), idle_snapshot())
         self.assertEqual([t for _, y, t in strings(data)], ['Heating'])
-        self.assertEqual(strings(data)[0][1], ui.STATUS_Y + 2)
+        self.assertEqual(strings(data)[0][1], ui.STATUS_Y)
 
     def test_message_clears_when_it_goes_away(self):
         data = self.changes(screens.MAIN, idle_snapshot(), idle_snapshot(message='Heating'))
@@ -594,7 +628,7 @@ class PageTests(unittest.TestCase):
         data = self.changes(screens.PRINT, print_snapshot(filename=name), print_snapshot())
         (x, y, text), = strings(data)
         self.assertEqual(text, 'a' * 30)
-        self.assertEqual(x, (272 - 30 * 8) // 2 - 1)
+        self.assertEqual(x, (272 - 30 * 8) // 2)
 
     def test_every_page_is_clean_and_on_the_screen(self):
         for page, snap in ((screens.MAIN, idle_snapshot(x=100.0, y=100.0, z=100.0)),
@@ -739,9 +773,11 @@ class DisplayTests(unittest.TestCase):
 
     def test_heating_sends_just_the_number(self):
         self.start()
-        self.set_status('extruder', temperature=61.2, target=210.0)
+        self.set_status('extruder', temperature=60.0, target=210.0)
+        self.tick()
+        self.set_status('extruder', temperature=61.2)
         sent = self.tick()
-        self.assertEqual(strings(sent), [(28, 384, ' 61'), (71, 384, '210')])
+        self.assertEqual(strings(sent), [(40, 383, ' 61')])
         self.assertEqual(split_frames(sent)[-1], b'\xaa\x3d')
         self.assertLess(len(sent), 80)
 
@@ -1739,7 +1775,7 @@ class MenuChangesTests(unittest.TestCase):
         # Its cells in the menu, and the dashboard's own speed field.
         self.assertEqual(
             sorted((s[0], s[1], s[2]) for s in string_frames(data)),
-            [(116 + 2 * 10, 384, '110'), (194, ui.row_y(1) + 17, '    110')])
+            [(10, 431, '110%'), (194, ui.row_y(1) + 17, '    110')])
         self.assertEqual(rects(data), [])
 
     def test_editing_paints_the_cells_grey_and_applying_paints_them_back(self):
@@ -1802,7 +1838,7 @@ class PopupTests(unittest.TestCase):
         text = {s[2]: s for s in string_frames(data)}
         self.assertEqual((text['Please confirm'][1], text['Stop Print'][1]), (210, 240))
         self.assertEqual({text['Please confirm'][3], text['Stop Print'][3]}, {ui.POPUP_TEXT})
-        self.assertEqual(text['Stop Print'][0], (272 - 10 * 8) // 2 - 1)
+        self.assertEqual(text['Stop Print'][0], (272 - 10 * 8) // 2)
         for x, caption in ((26, 'Confirm'), (146, 'Cancel')):
             self.assertIn((1, ui.TITLE_BG, x, 280, x + 99, 317), rects(data))
             self.assertEqual((text[caption][1], text[caption][3]), (280 + 11, ui.WHITE))
@@ -1811,7 +1847,7 @@ class PopupTests(unittest.TestCase):
         data = self.draw('confirm_print')
         self.assertIn((81, 115, ui.ICON_INFO), icons(data))
         path = [s for s in string_frames(data) if s[1] == 240]
-        self.assertEqual([(s[2], s[0]) for s in path], [('benchy.gcode', (272 - 12 * 8) // 2 - 1)])
+        self.assertEqual([(s[2], s[0]) for s in path], [('benchy.gcode', (272 - 12 * 8) // 2)])
         for x in (26, 146):
             self.assertIn((1, ui.TITLE_BG, x, 290, x + 99, 327), rects(data))
         self.assertEqual({s[2] for s in string_frames(data) if s[1] == 290 + 11}, {'Print', 'Cancel'})
