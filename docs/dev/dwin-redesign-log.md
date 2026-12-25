@@ -203,3 +203,43 @@ Guessed:
 - **Outside `ui.py` and `screens.py`:** eight rows in `menu.py`, and its stop question; the Info pairs in `info.py`;
   the screw names and the fractions in `tram.py`; font numbers in `screen.py`.
 - **The asset generators** now require `--pack` and `--original`, pointing at MriscocProUI's copies.
+
+## Phase 4: menus and the knob (2026-12-25, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `8537563` | A click acts on release; a 0.5 s press is no click; dark press only wakes; turns dropped while down |
+| `96748fc` | Quick menu on a hold, Raise Z, home's hint |
+| `0d241a0` | Level menu; Prepare, Tune and Control as the plan's table |
+| `c92ee8b` | Auto Bed Mesh and `mesh.py`; tramming, autotunes and mesh on one `Wizard` |
+
+**Checked:**
+
+- CI run 51805652258 green on `c92ee8b`: Kotlin 588 tests, 0 failed, 4 skipped; Python 732 run, OK, 43 skipped.
+  Here: 732 run, OK, 8 skipped.
+- The browser server in real time: a hold opens the quick menu and its release does nothing, then Back and a click.
+- New pictures: `quick`, `level`, `confirm_mesh`, `mesh_probing`, `mesh_result`, `mesh_result_also`, `mesh_failed`.
+  `main`, `prepare`, `tune` and `control` changed.
+
+**Not checked:** nothing was on the real knob, panel or printer: the feel of 0.5 s, `G29` and
+`SAVE_CONFIG RESTART=0` on real Kalico, and switch bounce. The firmware reports a change after two reads 2 ms apart,
+so a bounce on release could click after a hold, on Auto Home; the old code would have clicked on such a bounce too.
+
+**Open, for Ken:** an autotune's Confirm is a plain `SAVE_CONFIG`, so after a cancelled mesh it saves that mesh
+too, and its page does not say so. Ruling 11 has a cancelled mesh go at the next restart.
+
+Review: phases 3 and 4, `1f8ccf5..HEAD`, `/code-review high` (plan, Phase 4).
+
+Guessed:
+- **The page a press is on** is the one drawn on the screen, not the menu's, while a redraw is on its way.
+- **A hold that opens nothing does not beep.** A press before the first page, or in a shutdown, is not kept.
+- **Raise Z** stops 0.001 mm short of the top, so rounding cannot pass the limit; at the top it sends a move to where
+  it is. A refused one has its G-code state restored, as Move's.
+- **Mesh pages** are not in the mockup: the autotune result's layout with 3 decimals, title "Auto Bed Mesh",
+  "Save" / "Cancel", heading "Mesh failed". A save dropped because a print started says nothing.
+- **"Also saves"** names a section that is not an autotune's by its own name ("probe"). Kalico keeps what
+  `RESTART=0` saved in its pending list, so the line can name values already saved.
+- **The mockup's passing notices** ("Homing...", "Heaters off", "Steppers off") are not built.
+- **Outside `__init__.py`, `menu.py` and `screens.py`:** `actions.py` (the new scripts, one report for all wizards),
+  `state.py` (whether there is a mesh to run), `ui.py` (icons 95 and 203), the new `mesh.py`, and `pretend.py`
+  (release, `G29`, `RESTART=0`).
