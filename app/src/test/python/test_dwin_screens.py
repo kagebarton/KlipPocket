@@ -43,13 +43,17 @@ class Knob:
     def click(self):
         self.world.run(1)
         self.world.press()
-        self.world.release()
+        self.release()
 
     def hold(self):
         self.world.run(1)
         self.world.press()
         self.world.run(1)
+        self.release()
+
+    def release(self):
         self.world.release()
+        self.world.count_release()
 
     def pick(self, row):
         """Click the row (or button) `row` below the selected one."""

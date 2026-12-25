@@ -1986,9 +1986,25 @@ class KnobCase(unittest.TestCase):
         self.now += 0.01
         self.buttons.clicks[0][1](self.now, 1)
 
-    def knob_up(self):
+    def knob_let_go(self):
+        """The knob up, not yet long enough to count."""
         self.now += 0.01
         self.buttons.clicks[0][1](self.now, 0)
+
+    def knob_up(self):
+        self.knob_let_go()
+        self.run_due(self.display._release_timer, dwin_display.RELEASE_TIME)
+
+    def run_due(self, timer, after):
+        """Let `after` seconds pass, then run `timer` if it is due; whether it
+        was."""
+        self.now = max(self.now, self.printer.reactor.now) + after
+        self.printer.reactor.now = self.now
+        callback, waketime = self.printer.reactor.timers[timer]
+        due = waketime <= self.now
+        if due:
+            self.printer.reactor.update_timer(timer, callback(self.now))
+        return due
 
     def press(self):
         """A click: the knob down and up again, too quick to be a hold."""
@@ -1997,11 +2013,7 @@ class KnobCase(unittest.TestCase):
 
     def keep_down(self):
         """Let the knob, already down, reach the hold time."""
-        self.now = max(self.now, self.printer.reactor.now) + dwin_display.HOLD_TIME
-        self.printer.reactor.now = self.now
-        callback, waketime = self.printer.reactor.timers[self.display._hold_timer]
-        self.assertLessEqual(waketime, self.now)
-        self.printer.reactor.update_timer(self.display._hold_timer, callback(self.now))
+        self.assertTrue(self.run_due(self.display._hold_timer, dwin_display.HOLD_TIME))
 
     def hold(self):
         self.knob_down()
@@ -2427,6 +2439,48 @@ class PressTests(KnobCase):
                          (screens.PRINT, [], b''))
         self.press()
         self.assertEqual(self.display._page, 'tune')
+
+    def test_a_bounce_as_the_knob_comes_up_is_one_click(self):
+        self.knob_down()
+        self.knob_let_go()
+        self.assertEqual((self.display._page, self.pins.pin.calls), (screens.MAIN, []))
+        self.spin((3,) + CLOCKWISE)
+        self.knob_down()
+        self.knob_up()
+        self.assertEqual(
+            (self.display._page, self.display._ui.top.selected), ('files', 0))
+        self.assertEqual(len(self.pins.pin.calls), 2)
+
+    def test_a_bounce_after_a_hold_is_no_click(self):
+        self.knob_down()
+        self.keep_down()
+        self.knob_let_go()
+        self.knob_down()
+        self.knob_up()
+        self.assertEqual(
+            (self.display._page, self.display._ui.top.selected), ('quick', 1))
+        self.assertEqual(len(self.pins.pin.calls), 2)
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_a_bounce_does_not_start_the_hold_again(self):
+        self.knob_down()
+        due = self.display._press.due
+        self.knob_let_go()
+        self.knob_down()
+        self.assertEqual(self.printer.reactor.timers[self.display._hold_timer][1], due)
+        self.keep_down()
+        self.assertEqual(self.display._page, 'quick')
+
+    def test_no_hold_while_the_knob_is_up(self):
+        self.knob_down()
+        self.printer.reactor.now = self.now = self.display._press.due - 0.02
+        self.knob_let_go()
+        # The hold time comes before the release counts.
+        self.run_due(self.display._hold_timer, 0.015)
+        self.assertEqual((self.display._page, self.pins.pin.calls), (screens.MAIN, []))
+        self.run_due(self.display._release_timer, dwin_display.RELEASE_TIME)
+        self.assertEqual(self.display._page, 'files')
 
     def test_turns_are_dropped_while_the_knob_is_down(self):
         self.spin((3,) + CLOCKWISE)
@@ -2935,12 +2989,10 @@ class InputRulesTests(KnobCase):
         self.assertEqual(self.sent_since(mark), b'')
 
     def test_input_reads_the_printer_now_not_at_the_receive_time(self):
-        received = self.now
-        self.printer.reactor.now = received + 0.5
+        now = self.printer.reactor.now = self.now + 0.5
         with mock.patch.object(state, 'read', wraps=state.read) as read:
-            self.buttons.clicks[0][1](received, 1)
-            self.buttons.clicks[0][1](received, 0)
-        self.assertEqual({call.args[1] for call in read.call_args_list}, {received + 0.5})
+            self.spin((3,) + CLOCKWISE)
+        self.assertEqual({call.args[1] for call in read.call_args_list}, {now})
 
     def test_a_good_tick_clears_the_count(self):
         with mock.patch.object(self.display._ui, 'click', side_effect=ValueError), \
