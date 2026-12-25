@@ -378,10 +378,15 @@ class World:
         if self.printer.is_shutdown():
             self.mcu.knob_counts[1] += 1
         else:
-            self.printer.objects["buttons"].pushes[0][1](self.reactor.now)
+            self._knob_button(1)
 
     def release(self):
-        """Nothing yet: the module takes only the press."""
+        # After a shutdown the firmware counts presses, not releases.
+        if not self.printer.is_shutdown():
+            self._knob_button(0)
+
+    def _knob_button(self, down):
+        self.printer.objects["buttons"].clicks[0][1](self.reactor.now, down)
 
     def scene(self, name):
         """Put the printer in a state, as if from Mainsail or a fault."""

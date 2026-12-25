@@ -337,14 +337,15 @@ class FakeButtons:
     def __init__(self, engine='kalico'):
         self.module = load_klippy(engine, 'extras', 'buttons.py')
         self.encoders = []      # (pin1, pin2, steps, encoder_callback)
-        self.pushes = []        # (pin, callback)
+        self.clicks = []        # (pin, callback)
 
     def register_rotary_encoder(self, pin1, pin2, cw_callback, ccw_callback, steps_per_detent):
         encoder = self.module.FullStepRotaryEncoder(cw_callback, ccw_callback)
         self.encoders.append((pin1, pin2, steps_per_detent, encoder.encoder_callback))
 
-    def register_button_push(self, pin, callback):
-        self.pushes.append((pin, callback))
+    def register_buttons(self, pins, callback):
+        pin, = pins
+        self.clicks.append((pin, callback))
 
 
 class FakePin:

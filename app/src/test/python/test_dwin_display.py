@@ -1988,9 +1988,31 @@ class KnobCase(unittest.TestCase):
         for state_ in states:
             callback(self.now, state_)
 
-    def press(self):
+    def knob_down(self):
         self.now += 0.01
-        self.buttons.pushes[0][1](self.now)
+        self.buttons.clicks[0][1](self.now, 1)
+
+    def knob_up(self):
+        self.now += 0.01
+        self.buttons.clicks[0][1](self.now, 0)
+
+    def press(self):
+        """A click: the knob down and up again, too quick to be a hold."""
+        self.knob_down()
+        self.knob_up()
+
+    def keep_down(self):
+        """Let the knob, already down, reach the hold time."""
+        self.now = max(self.now, self.printer.reactor.now) + dwin_display.HOLD_TIME
+        self.printer.reactor.now = self.now
+        callback, waketime = self.printer.reactor.timers[self.display._hold_timer]
+        self.assertLessEqual(waketime, self.now)
+        self.printer.reactor.update_timer(self.display._hold_timer, callback(self.now))
+
+    def hold(self):
+        self.knob_down()
+        self.keep_down()
+        self.knob_up()
 
 
 class TickMenuTests(KnobCase):
@@ -2284,7 +2306,7 @@ class EncoderTests(unittest.TestCase):
 class WiringTests(KnobCase):
     def test_the_config_registers_the_knob_in_ens_order(self):
         self.assertEqual([e[:3] for e in self.buttons.encoders], [('^PB12', '^PB15', 4)])
-        self.assertEqual([p[0] for p in self.buttons.pushes], ['^!PB14'])
+        self.assertEqual([p[0] for p in self.buttons.clicks], ['^!PB14'])
         self.assertEqual(self.pins.requested, [('digital_out', 'PB13')])
 
     def test_a_clockwise_detent_moves_the_selection_right_and_is_flushed_at_once(self):
@@ -2328,7 +2350,7 @@ class NoKnobWiringTests(KnobCase):
     options = {}
 
     def test_without_pins_nothing_is_registered_and_the_screen_still_ticks(self):
-        self.assertEqual((self.buttons.encoders, self.buttons.pushes, self.pins.requested), ([], [], []))
+        self.assertEqual((self.buttons.encoders, self.buttons.clicks, self.pins.requested), ([], [], []))
         self.set_status('extruder', temperature=61.0)
         mark = len(self.mcu.screen_bytes)
         self.tick()
@@ -2360,7 +2382,7 @@ class BeeperTests(KnobCase):
 
     def test_rapid_clicks_never_schedule_back_in_time(self):
         for _ in range(4):
-            self.buttons.pushes[0][1](self.now)
+            self.press()
         times = [t for t, _ in self.pins.pin.calls]
         self.assertEqual(times, sorted(times))
         starts = times[0::2]
@@ -2371,6 +2393,112 @@ class BeeperTests(KnobCase):
         self.display._beeper = None
         self.press()
         self.assertEqual(self.display._page, 'files')
+
+
+class PressTests(KnobCase):
+    """A click acts on the release, and only if nothing happened meanwhile."""
+
+    def start_wizard_on_screen(self):
+        self.printer.objects['toolhead'].status['homed_axes'] = 'xyz'
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Prepare
+        self.spin((3,) + CLOCKWISE * 4)
+        self.press()                                  # Bed Tramming
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Tramming Wizard
+        self.spin((3,) + COUNTER_CLOCKWISE)
+        self.press()                                  # Confirm
+
+    def test_the_click_comes_with_the_release(self):
+        mark = len(self.mcu.screen_bytes)
+        self.knob_down()
+        self.assertEqual((self.display._page, self.pins.pin.calls, self.sent_since(mark)),
+                         (screens.MAIN, [], b''))
+        self.knob_up()
+        self.assertEqual(self.display._page, 'files')
+        self.assertEqual(len(self.pins.pin.calls), 2)
+
+    def test_a_knob_held_down_is_never_a_click(self):
+        mark = len(self.mcu.screen_bytes)
+        self.knob_down()
+        self.printer.reactor.now = self.now + dwin_display.HOLD_TIME - 0.1
+        self.assertGreater(
+            self.printer.reactor.timers[self.display._hold_timer][1], self.printer.reactor.now)
+        self.keep_down()
+        self.knob_up()
+        self.assertEqual((self.display._page, self.pins.pin.calls, self.sent_since(mark)),
+                         (screens.MAIN, [], b''))
+        self.press()
+        self.assertEqual(self.display._page, 'files')
+
+    def test_turns_are_dropped_while_the_knob_is_down(self):
+        self.spin((3,) + CLOCKWISE)
+        self.knob_down()
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual(self.display._ui.button, 1)
+        self.knob_up()
+        self.assertEqual(self.display._page, 'prepare')
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual(self.display._ui.top.selected, 1)
+
+    def test_a_press_on_a_dark_screen_only_wakes_it(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        for long_press in (False, True):
+            with self.subTest(long_press=long_press):
+                KnobCase.setUp(self)
+                self.printer.reactor.now = self.now = self.now + 61
+                self.callback(self.now)
+                self.assertTrue(self.display._dark)
+                mark = len(self.mcu.screen_bytes)
+                self.knob_down()
+                self.assertFalse(self.display._dark)
+                self.assertIn(BRIGHT_FULL, self.sent_since(mark))
+                self.assertEqual(len(self.pins.pin.calls), 2)
+                if long_press:
+                    self.keep_down()
+                self.knob_up()
+                self.assertEqual(self.display._page, screens.MAIN)
+                self.assertIsNone(self.display._ui.top)
+                self.assertEqual(len(self.pins.pin.calls), 2)
+
+    def test_a_page_that_changed_under_the_knob_takes_no_click(self):
+        self.start_wizard_on_screen()
+        self.knob_down()
+        self.printer.objects['screws_tilt_adjust'].results.update(
+            screw_results((1.0, 1.2, 0.8, 1.0)))
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'tram_result')
+        calls = len(self.pins.pin.calls)
+        self.knob_up()
+        # On the result, Again is selected: the click would have probed again.
+        self.assertEqual(self.display._page, 'tram_result')
+        self.assertEqual(len(self.pins.pin.calls), calls)
+
+    def test_a_print_starting_under_the_knob_forgets_the_press(self):
+        self.knob_down()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.spin((3,) + CLOCKWISE)
+        self.assertEqual(self.display._ui.button, 1)
+        self.knob_up()
+        self.assertIsNone(self.display._ui.top)
+
+    def test_a_shutdown_under_the_knob_leaves_the_polled_knob_working(self):
+        self.knob_down()
+        self.printer.shutdown = True
+        self.printer.handlers['klippy:shutdown']()
+        self.tick()
+        self.assertIsNone(self.display._press)
+        for counts in ([0, 0], [0, 1]):
+            self.mcu.knob_counts = counts
+            self.printer.reactor.timers[1][0](self.now)
+        self.assertEqual(self.display._page, 'confirm_restart')
+
+    def test_a_press_before_the_first_page_is_not_kept(self):
+        self.display._snap = None
+        self.knob_down()
+        self.assertIsNone(self.display._press)
 
 
 class InputRulesTests(KnobCase):
@@ -2446,7 +2574,8 @@ class InputRulesTests(KnobCase):
         received = self.now
         self.printer.reactor.now = received + 0.5
         with mock.patch.object(state, 'read', wraps=state.read) as read:
-            self.buttons.pushes[0][1](received)
+            self.buttons.clicks[0][1](received, 1)
+            self.buttons.clicks[0][1](received, 0)
         self.assertEqual({call.args[1] for call in read.call_args_list}, {received + 0.5})
 
     def test_a_good_tick_clears_the_count(self):
@@ -4522,7 +4651,7 @@ class OldFirmwareTests(ShutdownCase):
 
     def test_no_config_command_and_no_reader(self):
         self.assertFalse([c for c in self.mcu.config_cmds if c.startswith('config_dwin_knob')])
-        self.assertEqual(len(self.printer.reactor.timers), 1)
+        self.assertIsNone(self.display._knob_timer)
 
     def test_the_page_points_to_mainsail(self):
         mark = len(self.mcu.screen_bytes)
@@ -4536,7 +4665,7 @@ class NoClickPinShutdownTests(ShutdownCase):
 
     def test_the_knob_reader_needs_both_the_encoder_and_the_click(self):
         self.assertFalse([c for c in self.mcu.config_cmds if c.startswith('config_dwin_knob')])
-        self.assertEqual(len(self.printer.reactor.timers), 1)
+        self.assertIsNone(self.display._knob_timer)
 
 
 class KnobChipTests(KnobCase):

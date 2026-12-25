@@ -25,6 +25,19 @@ BEEP_TIME = 0.02
 BEEP_LEAD = 0.1
 # In shutdown the knob's counts are read this often (seconds).
 KNOB_POLL = 0.05
+# A knob held down this long (seconds) is a hold, never a click.
+HOLD_TIME = 0.5
+
+
+class Press:
+    """The knob held down: the page on the screen as it went down, the time it
+    becomes a hold, and whether it is used up (it woke a dark screen, or was
+    held), which leaves its release nothing to do."""
+
+    def __init__(self, page, due):
+        self.page = page
+        self.due = due
+        self.used = False
 
 
 class DwinDisplay:
@@ -84,6 +97,9 @@ class DwinDisplay:
         self._knob_counts = None
         self._knob_steps = 0
         self._detent_steps = 4
+        # The knob while it is down, and the timer that makes it a hold.
+        self._press = None
+        self._hold_timer = None
         self._setup_knob(config)
         self._failures = 0
         self.printer.register_event_handler("klippy:ready", self._on_ready)
@@ -109,7 +125,7 @@ class DwinDisplay:
                 self._detent_steps,
             )
         if click_pin:
-            buttons.register_button_push(click_pin, self._on_click)
+            buttons.register_buttons([click_pin], self._on_button)
         if encoder_pins and click_pin:
             self._setup_shutdown_knob(config, pins + [click_pin])
         beeper_pin = config.get("beeper_pin", None)
@@ -143,6 +159,7 @@ class DwinDisplay:
             # Stops at once unless the printer is shut down.
             self._knob_timer = self.reactor.register_timer(
                 self._poll_knob, self.reactor.NOW)
+        self._hold_timer = self.reactor.register_timer(self._on_hold, self.reactor.NEVER)
 
     def _on_shutdown(self):
         if self._knob_timer is not None:
@@ -173,7 +190,9 @@ class DwinDisplay:
         for _ in range(abs(detents)):
             self._on_turn(eventtime, 1 if detents > 0 else -1, from_reader=True)
         for _ in range(clicks & 0xFF):
-            self._on_click(eventtime, from_reader=True)
+            # On the press, with no hold and no beep: the firmware counts
+            # presses only, and the beeper is a timed pin.
+            self._on_input(self._ui.click, from_reader=True)
 
     def _load_settings(self):
         """Take the values saved from the screen, where they are in range."""
@@ -240,13 +259,74 @@ class DwinDisplay:
         )
 
     def _on_turn(self, eventtime, direction, from_reader=False):
+        # Dropped while the knob is down, so a twist cannot move Cancel to
+        # Confirm. Asked before the mutex: the release may come while this waits.
+        if self._press is not None:
+            return
         # The receive time, not now: the encoder rate counts detents by it.
         self._on_input(lambda snap: self._ui.turn(direction, eventtime), from_reader=from_reader)
 
-    def _on_click(self, _eventtime, from_reader=False):
-        # No beep after a shutdown: the beeper is a timed pin.
+    def _on_button(self, _eventtime, down):
+        if down:
+            self._on_press()
+        else:
+            self._on_release()
+
+    def _on_press(self):
+        """The knob went down: nothing is clicked yet, but a dark screen is
+        woken, and that is all this press does."""
+        if not self._accepts_input(False):
+            return
+        # Before the mutex: turns are dropped from now, and the page is the one
+        # the user sees, not one a wizard's report is about to draw.
+        press = self._press = Press(
+            self._page or screens.page_for(self._ui), self.reactor.monotonic() + HOLD_TIME)
+        self.reactor.update_timer(self._hold_timer, press.due)
+        with self._mutex:
+            if not self._accepts_input(False):
+                return
+            now = self.reactor.monotonic()
+            was_dark = self._dark
+            self._wake(now)
+            if was_dark:
+                press.used = True
+                try:
+                    self._beep()
+                except Exception:
+                    self._failed()
+                    return
+                self._draw(now)
+
+    def _on_hold(self, _eventtime):
+        """The hold timer: the knob is still down HOLD_TIME after its press."""
+        press = self._press
+        if press is not None:
+            press.used = True
+        # A press made while this one was being handled keeps its time.
+        press = self._press
+        return self.reactor.NEVER if press is None or press.used else press.due
+
+    def _on_release(self):
+        """The knob came up: a click, unless the press is used up or the page
+        it was made on has gone (a wizard ended meanwhile, and its question
+        must not be answered by a click meant for the page before)."""
+        press = self._press
+        if press is None:
+            return
+        self._forget_press()
+
+        def meant():
+            # Asked under the mutex, which the press's own wake may have held.
+            return not press.used and screens.page_for(self._ui) == press.page
+
         self._on_input(
-            self._ui.click, None if from_reader else lambda: not self._ui.on_info, from_reader)
+            lambda snap: self._ui.click(snap) if meant() else None,
+            lambda: meant() and not self._ui.on_info)
+
+    def _forget_press(self):
+        """Drop the knob's press: its release does nothing, and turns count."""
+        self._press = None
+        self.reactor.update_timer(self._hold_timer, self.reactor.NEVER)
 
     def _on_input(self, act, beeps=None, from_reader=False):
         """Apply `act(snap)` to the UI, run its effect, and draw the result.
@@ -382,6 +462,8 @@ class DwinDisplay:
             # or ending: a G28 or a move one click away mid-print.
             self._ui.reset(base)
             self._actions.clear()
+            # Nor a press. After a shutdown its release never comes.
+            self._forget_press()
             # A print starting or ending lights the screen.
             self._wake(eventtime)
         # Worked out here, not at the wake: the click that sets the timeout
