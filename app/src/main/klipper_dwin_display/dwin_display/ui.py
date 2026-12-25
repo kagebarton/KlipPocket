@@ -13,8 +13,7 @@ WHITE = TEXT
 TITLE_BG = 0xA804
 BAR_FILL = 0x10E4
 BUTTON_FRAME = WHITE
-CURSOR = SPLIT_LINE = HIGHLIGHT = WHITE
-SELECTED = 0x8430
+HIGHLIGHT = WHITE
 POPUP_BG = 0x31E8
 POPUP_TEXT = 0xD6BA
 
@@ -45,18 +44,20 @@ ICON_LEVELING, ICON_STEP = 8, 54
 # Advanced Settings and its rows (ProUI: ICON_AdvSet, ICON_RemainTime,
 # ICON_Sound, ICON_Motion). ICON_Brightness is a custom icon, the exception
 # to the above: ProUI has no standard one for it.
-ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 33, 41
+ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 94, 41
 ICON_BRIGHTNESS = 205
 # Control > Info (ProUI: ICON_Info; ICON_INFO above is its ICON_Info_0).
 ICON_ABOUT = 45
 
-# Menu geometry (ProUI dwinui.h): row L's top is MYPOS(L).
-MLINE = 53
-ROW_ICON_X, ROW_CAPTION_X, ROW_MORE_X = 26, 55, 226
-# Values are right-aligned in this many cells, ending at VALUE_END_X.
-VALUE_CELLS, VALUE_END_X = 7, 250
-# ProUI's VALX + 3 cells.
-CHECKBOX_X = 234
+# Lists: rows under the title bar. A row's fill stops short of the scroll bar.
+ROW_Y, ROW_H, ROW_W = 32, 40, 268
+ROW_ICON_X, ROW_CAPTION_X, ROW_MORE_X = 14, 44, 242
+# A value ends at VALUE_END_X and is cut to VALUE_CELLS characters. While it is
+# edited a box hugs it, VALUE_PAD pixels wider on each side.
+VALUE_CELLS, VALUE_END_X, VALUE_PAD = 7, 260, 6
+# A checkbox is drawn as a switch.
+SWITCH_X, SWITCH_W = 226, 34
+SCROLL_X, SCROLL_W = 269, 3
 
 # Popup buttons (ProUI DWINUI::drawButton).
 BUTTON_W, BUTTON_H = 100, 38
@@ -94,49 +95,68 @@ def icon_button(screen, icon_id, x, y, w, h, caption, selected):
 
 
 def row_y(row):
-    """Top of menu row `row` (ProUI MYPOS)."""
-    return TITLE_HEIGHT + MLINE * row
+    """Top of list row `row`."""
+    return ROW_Y + ROW_H * row
 
 
-def menu_cursor(screen, row, color):
-    screen.box(RECT_FILL, color, 0, row_y(row), 16, MLINE - 1)
+def _row_color(selected):
+    return CARD if selected else BACKGROUND
 
 
 def menu_split_line(screen, row):
-    """The rule under row `row`."""
-    y = row_y(row + 1)
-    screen.rectangle(RECT_FILL, SPLIT_LINE, 16, y, WIDTH - 17, y)
+    """The rule under row `row`, which redrawing the row leaves alone."""
+    screen.box(RECT_FILL, LINE, ROW_ICON_X, row_y(row + 1) - 1, 246, 1)
 
 
-def menu_row_erase(screen, row):
-    """Clear a row but keep the cursor column and both rules."""
-    screen.box(RECT_FILL, BACKGROUND, 16, row_y(row) + 1, WIDTH - 16, MLINE - 2)
-
-
-def menu_row(screen, row, icon, caption, more):
-    top = row_y(row)
-    screen.icon(icon, ROW_ICON_X, top + 15)
-    screen.string(MENU_FONT, TEXT, BACKGROUND, ROW_CAPTION_X, top + 17, caption)
+def menu_row(screen, row, icon, caption, more, selected):
+    """A row but for its value, over whatever the row showed before."""
+    y = row_y(row)
+    screen.box(RECT_FILL, _row_color(selected), 0, y, ROW_W, ROW_H - 1)
+    if selected:
+        screen.box(RECT_FILL, ACCENT, 0, y, 5, ROW_H - 1)
+    # Marlin's one 24x24 icon among the 20x20 ones.
+    inset = 2 if icon == ICON_SCREEN_TIMEOUT else 0
+    screen.icon(icon, ROW_ICON_X - inset, y + 10 - inset)
+    color = TEXT if selected else SOFT
+    screen.string(MENU_FONT, color, BACKGROUND, ROW_CAPTION_X, y + 12, caption)
     if more:
-        screen.icon(ICON_MORE, ROW_MORE_X, top + 15)
+        screen.icon(ICON_MORE, ROW_MORE_X, y + 10)
 
 
-def menu_value(screen, row, text, editing):
-    """A row's value cells; grey while it is being edited."""
-    x = VALUE_END_X - VALUE_CELLS * FONT_SIZE[MENU_FONT][0]
-    screen.string(
-        MENU_FONT, TEXT, SELECTED if editing else BACKGROUND, x, row_y(row) + 17,
-        text.rjust(VALUE_CELLS)[-VALUE_CELLS:], show_bg=True,
-    )
+def menu_value(screen, row, value, editing, selected):
+    """A row's value: a checkbox's switch, or a text, on the accent while it is
+    edited. None draws nothing."""
+    y = row_y(row)
+    if isinstance(value, bool):
+        screen.box(RECT_FILL, ACCENT if value else LINE, SWITCH_X, y + 11, SWITCH_W, 18)
+        knob_x = SWITCH_X + (18 if value else 2)
+        screen.box(RECT_FILL, BACKGROUND if value else DIM, knob_x, y + 13, 14, 14)
+    elif value is not None:
+        text = value[-VALUE_CELLS:]
+        x = VALUE_END_X - len(text) * FONT_SIZE[MENU_FONT][0]
+        if editing:
+            screen.box(
+                RECT_FILL, ACCENT, x - VALUE_PAD, y + 9, VALUE_END_X - x + 2 * VALUE_PAD, 22)
+        screen.string(
+            MENU_FONT, BACKGROUND if editing else TEXT, BACKGROUND, x, y + 12, text)
 
 
-def menu_checkbox(screen, row, checked):
-    """ProUI's drawCheckbox: a frame, its middle filled when checked. The middle
-    is painted either way, so a click redraws over the old state."""
-    x, y = CHECKBOX_X, row_y(row) + 17
-    screen.rectangle(RECT_FRAME, TEXT, x + 2, y + 2, x + 17, y + 17)
-    screen.rectangle(
-        RECT_FILL, TEXT if checked else BACKGROUND, x + 6, y + 6, x + 13, y + 13)
+def menu_value_erase(screen, row, selected):
+    """Clear a row's value, however long it was and edited or not."""
+    width = VALUE_CELLS * FONT_SIZE[MENU_FONT][0] + 2 * VALUE_PAD
+    screen.box(
+        RECT_FILL, _row_color(selected), VALUE_END_X + VALUE_PAD - width, row_y(row) + 9,
+        width, 22)
+
+
+def scroll_bar(screen, top, count, rows):
+    """Where the `rows` shown, from `top`, sit in a list of `count`."""
+    height = ROW_H * rows
+    thumb = round(height * rows / count)
+    screen.box(RECT_FILL, LINE, SCROLL_X, ROW_Y, SCROLL_W, height)
+    screen.box(
+        RECT_FILL, DIM, SCROLL_X, ROW_Y + round((height - thumb) * top / (count - rows)),
+        SCROLL_W, thumb)
 
 
 def popup_button(screen, x, y, caption):

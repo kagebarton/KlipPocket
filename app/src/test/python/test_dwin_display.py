@@ -890,7 +890,7 @@ def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
 
     def build(name):
         if name == 'files':
-            return menu.Menu('files', 'SD Card Print', [back()] + [
+            return menu.Menu('files', 'Print a file', [back()] + [
                 menu.Item(menu.ACTION, f, 14, effect='print', arg=f, confirm='confirm_print')
                 for f in files])
         if name == 'prepare':
@@ -899,7 +899,7 @@ def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
                 menu.Item(menu.ACTION, 'Auto Home', 29, effect='home'),
                 menu.Item(menu.SUBMENU, 'Move Axis', 27, target='move'),
                 menu.Item(menu.ACTION, 'Disable Steppers', 28, effect='motors_off'),
-                value('Babystep Probe Z', 'z_offset', 'babystep', decimals=2, span=1.0,
+                value('Babystep Z', 'z_offset', 'babystep', decimals=2, span=1.0,
                       live=True, guard='homed:z'),
                 menu.Item(menu.ACTION, 'Cooldown', 33, effect='cooldown'),
             ])
@@ -912,7 +912,7 @@ def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
                       guard='homed:y'),
                 value('Move Z', 'z', 'move_z', decimals=1, lo=0, hi=250, accel=True,
                       guard='homed:z'),
-                value('Move Extruder', 'e', 'move_e', decimals=1, span=100, accel=True,
+                value('Extrude', 'e', 'move_e', decimals=1, span=100, accel=True,
                       relative=True, guard='extrude'),
             ])
         if name == 'tune':
@@ -923,7 +923,7 @@ def fake_build(files=('a.gcode', 'dir/b.gcode', 'c.gcode')):
                 value('Hotend Temp', 'hotend_target', 'hotend', lo=0, hi=285, accel=True),
                 value('Bed Temp', 'bed_target', 'bed', lo=0, hi=110, accel=True),
                 value('Fan Speed', 'fan', 'fan', lo=0, hi=100, accel=True),
-                value('Babystep Probe Z', 'z_offset', 'babystep', decimals=2, span=1.0,
+                value('Babystep Z', 'z_offset', 'babystep', decimals=2, span=1.0,
                       live=True, guard='homed:z'),
             ])
         raise KeyError(name)
@@ -982,23 +982,30 @@ class MenuTests(UiTestCase):
         self.menu.move(1)
         self.assertEqual(self.menu.selected, len(self.menu.items) - 1)
 
+    def long_menu(self):
+        """Back and eight files: one row more than the screen holds."""
+        return fake_build(tuple('%d.gcode' % i for i in range(8)))('files')
+
     def test_back_is_row_zero_and_scrolls_off(self):
+        self.menu = self.long_menu()
         self.assertEqual(self.menu.items[0].kind, menu.BACK)
         for _ in range(menu.ROWS):
             self.menu.move(1)
         self.assertEqual(self.menu.top, 1)
 
-    def test_last_of_seven_rows_scrolls_by_one_and_back_scrolls_back(self):
-        self.assertEqual(len(self.menu.items), 7)
-        self.menu.move(6)
-        self.assertEqual((self.menu.selected, self.menu.top), (6, 1))
-        self.menu.move(-6)
+    def test_the_ninth_row_scrolls_by_one_and_back_scrolls_back(self):
+        self.menu = self.long_menu()
+        self.assertEqual((menu.ROWS, len(self.menu.items)), (8, 9))
+        self.menu.move(8)
+        self.assertEqual((self.menu.selected, self.menu.top), (8, 1))
+        self.menu.move(-8)
         self.assertEqual((self.menu.selected, self.menu.top), (0, 0))
 
     def test_the_window_follows_the_selection_only_at_its_edges(self):
-        self.menu.move(6)
+        self.menu = self.long_menu()
+        self.menu.move(8)
         self.menu.move(-3)
-        self.assertEqual((self.menu.selected, self.menu.top), (3, 1))
+        self.assertEqual((self.menu.selected, self.menu.top), (5, 1))
 
     def test_a_menu_is_never_accelerated(self):
         self.ui._stack.append(self.menu)
@@ -1613,11 +1620,11 @@ class BuildMenuTests(unittest.TestCase):
                  for name in ('prepare', 'move', 'tune')}
         self.assertEqual(names['prepare'], [
             'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Bed Tramming',
-            'Babystep Probe Z', 'Cooldown'])
-        self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Move Extruder'])
+            'Babystep Z', 'Cooldown'])
+        self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Extrude'])
         self.assertEqual(names['tune'], [
-            'Back', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'Babystep Probe Z'])
-        self.assertEqual(build('files').title, 'SD Card Print')
+            'Back', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'Babystep Z'])
+        self.assertEqual(build('files').title, 'Print a file')
 
     def test_value_ranges(self):
         items = {i.caption: i for i in real_build()('tune').items[1:]}
@@ -1626,15 +1633,15 @@ class BuildMenuTests(unittest.TestCase):
         self.assertEqual((items['Hotend Temp'].lo, items['Hotend Temp'].hi), (0, 285))
         self.assertEqual((items['Bed Temp'].lo, items['Bed Temp'].hi), (0, 110))
         self.assertEqual((items['Fan Speed'].lo, items['Fan Speed'].hi), (0, 100))
-        babystep = items['Babystep Probe Z']
+        babystep = items['Babystep Z']
         self.assertEqual((babystep.span, babystep.decimals, babystep.live, babystep.accel),
                          (1.0, 2, True, False))
         move = {i.caption: i for i in real_build()('move').items[1:]}
         self.assertEqual((move['Move Z'].lo, move['Move Z'].hi), (-2.0, 250.0))
-        self.assertEqual(move['Move Extruder'].span, 100.0)
+        self.assertEqual(move['Extrude'].span, 100.0)
         self.assertTrue(all(i.accel for i in move.values()))
         # Only E moves by the change: X, Y and Z go to the value shown.
-        self.assertEqual([c for c, i in move.items() if i.relative], ['Move Extruder'])
+        self.assertEqual([c for c, i in move.items() if i.relative], ['Extrude'])
 
     def test_button_counts_match_the_drawn_buttons(self):
         self.assertEqual(menu.BUTTON_COUNT,
@@ -1667,52 +1674,65 @@ class MenuPageTests(unittest.TestCase):
         return draw_view(name, make_view(name, ui_snapshot(**snap), model=model))
 
     def test_title_bar_names_the_menu(self):
-        for name, title in (('files', 'SD Card Print'), ('prepare', 'Prepare'),
+        for name, title in (('files', 'Print a file'), ('prepare', 'Prepare'),
                             ('move', 'Move Axis'), ('tune', 'Tune'),
                             ('confirm_stop', 'Printing...')):
             self.assertEqual(string_frames(self.draw(name))[0][2], title)
 
-    def test_at_most_six_rows(self):
-        model = open_page('tune')
-        view = make_view('tune', ui_snapshot(), model=model)
-        self.assertEqual(len(view['rows']), menu.ROWS)
-        self.assertEqual(len(real_build()('tune').items), 7)
+    def test_a_list_shows_eight_rows_and_a_bar_where_it_is_longer(self):
+        files = tuple('%d.gcode' % i for i in range(12))
+        model = open_page('files', paths=files)
+        view = make_view('files', ui_snapshot(), model=model)
+        self.assertEqual((len(view['rows']), view['scroll']), (8, (0, 13)))
+        bar = [r for r in rects(draw_view('files', view)) if r[2] == ui.SCROLL_X]
+        # The track, then the thumb: 8 of 13 rows of it, at the top.
+        self.assertEqual([(r[1], r[3], r[5]) for r in bar], [(ui.LINE, 32, 351), (ui.DIM, 32, 228)])
+        model.turn(1, 5.0)
+        for i in range(11):
+            model.turn(1, 6.0 + i)
+        thumb = [r for r in rects(draw_view(
+            'files', make_view('files', ui_snapshot(), model=model))) if r[1] == ui.DIM]
+        self.assertEqual([(r[2], r[5]) for r in thumb], [(ui.SCROLL_X, 351)])
+        self.assertIsNone(make_view(
+            'prepare', ui_snapshot(), model=open_page('prepare'))['scroll'])
 
-    def test_the_cursor_is_on_the_selected_row(self):
+    def test_the_selected_row_is_a_card_with_an_accent_bar(self):
         model = open_page('prepare')
         model.turn(1, 5.0)
         model.turn(1, 6.0)
         data = draw_view('prepare', make_view('prepare', ui_snapshot(), model=model))
-        self.assertIn((1, ui.CURSOR, 0, ui.row_y(2), 15, ui.row_y(2) + 51), rects(data))
-        self.assertEqual(sum(r[1] == ui.CURSOR and r[4] == 15 for r in rects(data)), 1)
+        top = ui.row_y(2)
+        self.assertEqual([r for r in rects(data) if r[1] == ui.ACCENT],
+                         [(1, ui.ACCENT, 0, top, 4, top + 38)])
+        self.assertIn((1, ui.CARD, 0, top, ui.ROW_W - 1, top + 38), rects(data))
+        captions = {s[2]: s[3] for s in string_frames(data)}
+        self.assertEqual((captions['Move Axis'], captions['Auto Home']), (ui.TEXT, ui.SOFT))
 
     def test_a_row_has_its_icon_caption_and_rule(self):
         data = self.draw('prepare')
         top = ui.row_y(1)
-        self.assertIn((26, top + 15, ui.ICON_HOMING), icons(data))
-        self.assertIn((55, top + 17), [(x, y) for x, y, *_ in string_frames(data)])
-        rules = [r for r in rects(data) if r[1] == ui.SPLIT_LINE and r[3] == r[5]]
+        self.assertIn((14, top + 10, ui.ICON_HOMING), icons(data))
+        self.assertIn((44, top + 12), [(x, y) for x, y, *_ in string_frames(data)])
+        rules = [r for r in rects(data) if r[1] == ui.LINE and r[3] == r[5] < ui.STATUS_Y]
         self.assertEqual([(r[2], r[4], r[3]) for r in rules],
-                         [(16, 255, ui.row_y(row + 1)) for row in range(6)])
+                         [(14, 259, ui.row_y(row) + 39) for row in range(7)])
 
     def test_submenus_have_the_more_icon(self):
         data = self.draw('prepare')
         self.assertEqual([i for i in icons(data) if i[2] == ui.ICON_MORE],
-                         [(226, ui.row_y(2) + 15, ui.ICON_MORE),
-                          (226, ui.row_y(4) + 15, ui.ICON_MORE)])
+                         [(242, ui.row_y(2) + 10, ui.ICON_MORE),
+                          (242, ui.row_y(4) + 10, ui.ICON_MORE)])
 
-    def test_value_cells_end_at_x_250(self):
+    def test_a_value_ends_at_x_260(self):
         data = self.draw('tune', speed=120)
-        cells = [s for s in string_frames(data) if s[1] == ui.row_y(1) + 17 and s[5]]
-        self.assertEqual(len(cells), 1)
-        x, _, text = cells[0][:3]
-        self.assertEqual((x + 8 * len(text), text), (250, '    120'))
+        values = [s for s in string_frames(data) if s[1] == ui.row_y(1) + 12 and s[0] > 44]
+        self.assertEqual([(x + 8 * len(text), text) for x, _, text, *_ in values], [(260, '120')])
 
     def test_values_come_from_the_snapshot_and_unhomed_axes_show_dashes(self):
         data = self.draw('move', x=None, y=12.5)
-        cells = {s[1]: s[2] for s in string_frames(data) if s[0] == 194}
-        self.assertEqual(cells[ui.row_y(1) + 17], '    ---')
-        self.assertEqual(cells[ui.row_y(2) + 17], '   12.5')
+        values = {s[1]: s[2] for s in string_frames(data) if s[0] > 44 and s[1] < ui.STATUS_Y}
+        self.assertEqual(values[ui.row_y(1) + 12], '---')
+        self.assertEqual(values[ui.row_y(2) + 12], '12.5')
 
     def test_every_whole_page_is_clean_on_the_screen_and_small(self):
         for name in self.PAGES:
@@ -1732,7 +1752,8 @@ class MenuPageTests(unittest.TestCase):
     def test_no_menu_covers_the_status_line_or_the_dashboard(self):
         for name in self.PAGES:
             for r in rects(self.draw(name)):
-                if r[1] in (ui.SPLIT_LINE, ui.POPUP_BG, ui.CURSOR, ui.SELECTED):
+                # But for the status line itself and the dashboard under it.
+                if r[3] < 378 and r[3] != ui.STATUS_Y:
                     self.assertLess(r[5], ui.STATUS_Y, (name, r))
 
 
@@ -1745,28 +1766,27 @@ class MenuChangesTests(unittest.TestCase):
         after = make_view(name, snap2 or snap or ui_snapshot(), model=model)
         return before, after
 
-    def test_a_cursor_move_draws_two_cursor_boxes_and_the_update(self):
+    def test_a_cursor_move_redraws_the_two_rows_it_touches(self):
         before, after = self.views('prepare', lambda m: m.turn(1, 5.0))
         data = change_view('prepare', after, before)
-        self.assertEqual([(r[1], r[3]) for r in rects(data)],
-                         [(ui.BACKGROUND, ui.row_y(0)), (ui.CURSOR, ui.row_y(1))])
-        self.assertLess(len(data) + 6, 60)
+        fills = [(r[1], r[3]) for r in rects(data) if r[4] == ui.ROW_W - 1]
+        self.assertEqual(fills, [(ui.BACKGROUND, ui.row_y(0)), (ui.CARD, ui.row_y(1))])
+        self.assertLess(len(data) + 6, 160)
 
-    def test_a_scroll_redraws_the_six_rows_without_a_clear(self):
-        model = open_page('tune')
-        for i in range(5):
+    def test_a_scroll_redraws_the_eight_rows_without_a_clear(self):
+        model = open_page('files', paths=tuple('%d.gcode' % i for i in range(12)))
+        for i in range(7):
             model.turn(1, 5.0 + i)
-        before = make_view('tune', ui_snapshot(), model=model)
+        before = make_view('files', ui_snapshot(), model=model)
         model.turn(1, 20.0)
-        after = make_view('tune', ui_snapshot(), model=model)
+        after = make_view('files', ui_snapshot(), model=model)
         self.assertEqual(model.top.top, 1)
-        data = change_view('tune', after, before)
+        data = change_view('files', after, before)
         self.assertNotIn(0x01, [f[1] for f in split_frames(data)])
-        erased = [r for r in rects(data) if r[2] == 16 and r[1] == ui.BACKGROUND]
-        self.assertEqual([r[3] for r in erased], [ui.row_y(row) + 1 for row in range(6)])
-        self.assertTrue(all(r[4] == screen.WIDTH - 1 and r[5] - r[3] == 50 for r in erased))
-        # The cursor stays on the sixth row, so it is not drawn again.
-        self.assertFalse([r for r in rects(data) if r[2] == 0])
+        fills = [r for r in rects(data) if r[4] == ui.ROW_W - 1]
+        self.assertEqual([r[3] for r in fills], [ui.row_y(row) for row in range(8)])
+        # The bar moved with the window.
+        self.assertIn(ui.DIM, [r[1] for r in rects(data) if r[2] == ui.SCROLL_X])
 
     def test_a_value_changed_from_mainsail_redraws_only_its_cells(self):
         before, after = self.views(
@@ -1775,27 +1795,31 @@ class MenuChangesTests(unittest.TestCase):
         # Its cells in the menu, and the dashboard's own speed field.
         self.assertEqual(
             sorted((s[0], s[1], s[2]) for s in string_frames(data)),
-            [(10, 431, '110%'), (194, ui.row_y(1) + 17, '    110')])
-        self.assertEqual(rects(data), [])
+            [(10, 431, '110%'), (236, ui.row_y(1) + 12, '110')])
+        # Only the value's own patch is cleared.
+        self.assertEqual([r[2] for r in rects(data)], [260 - 7 * 8 - 6])
 
-    def test_editing_paints_the_cells_grey_and_applying_paints_them_back(self):
+    def test_editing_puts_the_value_on_the_accent_and_applying_takes_it_off(self):
         model = open_page('tune')
         model.turn(1, 5.0)
         base = make_view('tune', ui_snapshot(speed=100), model=model)
         model.click(ui_snapshot(speed=100))
         editing = make_view('tune', ui_snapshot(speed=100), model=model)
-        grey = string_frames(change_view('tune', editing, base))
-        self.assertEqual([(s[0], s[2], s[4]) for s in grey], [(194, '    100', ui.SELECTED)])
+        top = ui.row_y(1)
+        box = (1, ui.ACCENT, 230, top + 9, 265, top + 30)
+        data = change_view('tune', editing, base)
+        self.assertIn(box, rects(data))
+        self.assertEqual([(s[2], s[3]) for s in string_frames(data)], [('100', ui.BACKGROUND)])
         model.turn(1, 6.0)
         moved = make_view('tune', ui_snapshot(speed=100), model=model)
-        self.assertEqual(
-            [(s[2], s[4]) for s in string_frames(change_view('tune', moved, editing))],
-            [('    101', ui.SELECTED)])
+        data = change_view('tune', moved, editing)
+        self.assertIn(box, rects(data))
+        self.assertEqual([(s[2], s[3]) for s in string_frames(data)], [('101', ui.BACKGROUND)])
         model.click(ui_snapshot(speed=100))
         applied = make_view('tune', ui_snapshot(speed=101), model=model)
-        back = string_frames(change_view('tune', applied, moved))
-        self.assertEqual([(s[0], s[2], s[4]) for s in back if s[0] == 194],
-                         [(194, '    101', ui.BACKGROUND)])
+        data = change_view('tune', applied, moved)
+        self.assertNotIn(box, rects(data))
+        self.assertIn(('101', ui.TEXT), [(s[2], s[3]) for s in string_frames(data)])
 
     def test_a_tick_during_an_edit_redraws_only_what_changed(self):
         model = open_page('tune')
@@ -1986,7 +2010,7 @@ class TickMenuTests(KnobCase):
         before = len(self.mcu.screen_bytes)
         self.display._ui.turn(1, 0.0)
         self.tick()
-        self.assertLess(len(self.mcu.screen_bytes) - before, 60)
+        self.assertLess(len(self.mcu.screen_bytes) - before, 160)
 
     def test_pausing_keeps_tune_open(self):
         self.set_status('print_stats', state='printing')
@@ -2279,7 +2303,7 @@ class WiringTests(KnobCase):
         mark = len(self.mcu.screen_bytes)
         self.press()
         self.assertEqual(self.display._page, 'files')
-        self.assertIn(b'SD Card Print', self.sent_since(mark))
+        self.assertIn(b'Print a file', self.sent_since(mark))
 
     def test_a_click_that_makes_an_effect_runs_a_script(self):
         self.press()                    # files
@@ -2543,7 +2567,7 @@ class RunnerNoticeTests(KnobCase):
         self.spin((3,) + CLOCKWISE * 2)
         self.press()                                  # Move Axis
         self.spin((3,) + CLOCKWISE * 4)
-        self.press()                                  # Move Extruder
+        self.press()                                  # Extrude
         self.spin((3,) + CLOCKWISE)
         self.press()                                  # 0.1 mm
         self.assertEqual(self.display._ui.e, 0.1)
@@ -2553,7 +2577,7 @@ class RunnerNoticeTests(KnobCase):
         mark = len(self.mcu.screen_bytes)
         self.tick()
         self.assertEqual(self.display._ui.e, 0.0)
-        self.assertIn('    0.0', [s[2] for s in string_frames(self.sent_since(mark))])
+        self.assertIn('0.0', [s[2] for s in string_frames(self.sent_since(mark))])
 
     def test_a_failed_scripts_message_is_on_the_status_line_after_the_next_tick(self):
         self.gcode.fail['G28'] = CommandError('Must home axis first')
@@ -2926,8 +2950,8 @@ class TramMenuTests(unittest.TestCase):
     def test_the_tramming_menu_of_the_plan(self):
         menu_ = real_build()('tramming')
         self.assertEqual([i.caption for i in menu_.items], [
-            'Back', 'Tramming Wizard', 'Front-Left', 'Front-Right', 'Back-Right',
-            'Back-Left', 'Center'])
+            'Back', 'Tramming Wizard', 'Front Left', 'Front Right', 'Back Right',
+            'Back Left', 'Center'])
         self.assertEqual(menu_.title, 'Bed Tramming')
 
     def test_each_corner_moves_to_its_screw(self):
@@ -3127,14 +3151,14 @@ class TramPageTests(unittest.TestCase):
         page, view = self.wizard_at('result')
         text = {s[2]: s for s in string_frames(draw_view(page, view))}
         left, right = 12, 140
-        # Front-Left below Back-Left, Front-Right below Back-Right; left of right.
-        self.assertGreater(text['Front-Left'][1], text['Back-Left'][1])
-        self.assertEqual(text['Front-Left'][1], text['Front-Right'][1])
-        self.assertEqual(text['Back-Left'][1], text['Back-Right'][1])
-        self.assertLess(text['Front-Left'][0], text['Front-Right'][0])
-        self.assertLess(text['Back-Left'][0], text['Back-Right'][0])
-        self.assertLess(text['Front-Left'][0], left + 120)
-        self.assertGreaterEqual(text['Front-Right'][0], right)
+        # Front Left below Back Left, Front Right below Back Right; left of right.
+        self.assertGreater(text['Front Left'][1], text['Back Left'][1])
+        self.assertEqual(text['Front Left'][1], text['Front Right'][1])
+        self.assertEqual(text['Back Left'][1], text['Back Right'][1])
+        self.assertLess(text['Front Left'][0], text['Front Right'][0])
+        self.assertLess(text['Back Left'][0], text['Back Right'][0])
+        self.assertLess(text['Front Left'][0], left + 120)
+        self.assertGreaterEqual(text['Front Right'][0], right)
 
     def test_each_block_says_what_to_do_in_its_color(self):
         page, view = self.wizard_at('result')
@@ -3204,7 +3228,7 @@ class TramPageTests(unittest.TestCase):
     def test_the_menu_page_is_a_menu(self):
         model = tram_ui()
         page, view = self.view(model)
-        self.assertEqual(len(view['rows']), 6)
+        self.assertEqual(len(view['rows']), 7)
         self.assertEqual(view['rows'][1][1], 'Tramming Wizard')
 
 
@@ -3954,10 +3978,10 @@ class ControlDisplayTests(KnobCase):
         self.assertEqual(len(self.pins.pin.calls), calls + 2)
 
 
-def checkbox_frames(data):
-    """The rectangle frames at the checkbox's column (its frame and middle)."""
-    return [f for f in split_frames(data)
-            if f[:2] == b'\xaa\x05' and f[5:7] in (b'\x00\xec', b'\x00\xf0')]
+def switch_rects(data):
+    """The rectangles of the checkboxes' switches: their tracks and knobs."""
+    return [r[1:] for r in rects(data)
+            if r[2] in (ui.SWITCH_X, ui.SWITCH_X + 2, ui.SWITCH_X + 18)]
 
 
 class ToggleRowTests(unittest.TestCase):
@@ -3969,7 +3993,7 @@ class ToggleRowTests(unittest.TestCase):
         self.assertEqual(
             [(item.caption, item.kind, item.icon) for item in model.top.items[1:]],
             [('Screen Timeout', menu.VALUE, 16), ('Brightness', menu.VALUE, 205),
-             ('Enable Sound', menu.TOGGLE, 33), ('Reverse Encoder', menu.TOGGLE, 41)])
+             ('Enable Sound', menu.TOGGLE, 94), ('Reverse Encoder', menu.TOGGLE, 41)])
 
     def test_a_click_flips_and_returns_the_setting_to_save(self):
         model = control_ui()
@@ -4025,17 +4049,17 @@ class ScreenSettingsTests(KnobCase):
         self.to_row(0)
         self.assertEqual(self.values(), ['10', '127', True, False])
 
-    def test_the_checkboxes_are_drawn_filled_or_empty(self):
+    def test_the_checkboxes_are_drawn_on_or_off(self):
         self.down(2)
         self.press()
         self.down(3)
         mark = len(self.mcu.screen_bytes)
         self.press()
-        self.assertEqual(checkbox_frames(self.sent_since(mark)), [
-            bytes.fromhex('aa0500ffff00ec00d000fb00df'),    # Sound: on
-            bytes.fromhex('aa0501ffff00f000d400f700db'),
-            bytes.fromhex('aa0500ffff00ec010500fb0114'),    # Reverse: off
-            bytes.fromhex('aa0501084100f0010900f70110'),
+        self.assertEqual(switch_rects(self.sent_since(mark)), [
+            (ui.ACCENT, 226, 163, 259, 180),        # Sound: on
+            (ui.BACKGROUND, 244, 165, 257, 178),
+            (ui.LINE, 226, 203, 259, 220),          # Reverse: off
+            (ui.DIM, 228, 205, 241, 218),
         ])
 
     def test_a_click_redraws_the_box_alone_and_saves(self):
@@ -4043,7 +4067,8 @@ class ScreenSettingsTests(KnobCase):
         mark = len(self.mcu.screen_bytes)
         self.press()
         sent = self.sent_since(mark)
-        self.assertIn(bytes.fromhex('aa0501084100f000d400f700db'), split_frames(sent))
+        self.assertEqual(
+            switch_rects(sent), [(ui.LINE, 226, 163, 259, 180), (ui.DIM, 228, 165, 241, 178)])
         self.assertEqual(strings(sent), [])
         self.assertEqual(self.scripts(), ['SAVE_VARIABLE VARIABLE=dwin_sound VALUE=False'])
 
@@ -4203,42 +4228,29 @@ class InfoLinesTests(InfoCase):
         self.mcu = FakeMcu(self.printer.reactor)
 
     def lines(self):
-        """The lines, with the padding between caption and value squeezed."""
-        found = info.lines(self.printer, self.mcu, 0.0)
-        self.assertEqual({len(line) for line in found}, {info.LINE_CHARS})
-        return [' '.join(line.split()) for line in found]
+        return ['%s %s' % line for line in info.lines(self.printer, self.mcu, 0.0)]
 
     def test_the_lines_from_the_printer(self):
         self.assertEqual(self.lines(), [
-            'Firmware', 'v2026.01.00-12-g1a2b3c4d', 'MCU', 'v2026.01.00-12-g1a2b3c4d',
-            'KlipPocket 24', 'Machine Aquila', 'Bed 220 x 220 x 250', 'Link srtt 2 ms',
-            'Bytes retransmit 9', 'Bytes invalid 0', 'Address 192.168.1.20',
-            'Dashboard :4400', 'Mainsail :4409'])
+            'Firmware v2026.01.00-12-g1a2b3c4d', 'MCU v2026.01.00-12-g1a2b3c4d',
+            'KlipPocket 24', 'Bed 220 x 220 x 250', 'Link srtt 2 ms', 'Retransmit 9',
+            'Invalid 0', 'Address 192.168.1.20', 'Dashboard :4400', 'Mainsail :4409'])
         self.assertEqual(self.socket.connected, [info.ROUTE_PROBE])
-
-    def test_values_end_at_the_same_column(self):
-        found = info.lines(self.printer, self.mcu, 0.0)
-        self.assertTrue(all(line[-1] != ' ' for line in found[4:]))
-
-    def test_a_long_version_is_cut_to_the_line(self):
-        self.mcu.status['mcu_version'] = 'v' * 60
-        self.assertEqual(self.lines()[3], 'v' * (info.LINE_CHARS - 2))
 
     def test_no_link_figures_before_the_first_statistics(self):
         del self.mcu.status['last_stats']
-        self.assertEqual(self.lines()[7:10], [
-            'Link srtt ---', 'Bytes retransmit ---', 'Bytes invalid ---'])
+        self.assertEqual(self.lines()[4:7], ['Link srtt ---', 'Retransmit ---', 'Invalid ---'])
 
     def test_no_network_shows_dashes(self):
         self.socket.address = OSError(101, 'Network is unreachable')
-        self.assertEqual(self.lines()[10], 'Address ---')
+        self.assertEqual(self.lines()[7], 'Address ---')
 
     def test_no_marker_or_no_number_in_it_shows_dashes(self):
         with open(self.marker, 'w') as f:
             f.write('something else')
-        self.assertEqual(self.lines()[4], 'KlipPocket ---')
+        self.assertEqual(self.lines()[2], 'KlipPocket ---')
         os.remove(self.marker)
-        self.assertEqual(self.lines()[4], 'KlipPocket ---')
+        self.assertEqual(self.lines()[2], 'KlipPocket ---')
 
 
 class InfoMarkerTests(unittest.TestCase):
@@ -4269,17 +4281,24 @@ class InfoPageTests(InfoCase):
         self.assertGreater(screens.INFO_Y, ui.row_y(1))
         self.assertLessEqual(
             screens.INFO_Y + screens.INFO_STEP * (len(lines) - 1) + height, ui.STATUS_Y)
-        self.assertLessEqual(
-            screens.INFO_X + info.LINE_CHARS * screen.FONT_SIZE[ui.MENU_FONT][0], screen.WIDTH)
+
+    def test_a_value_ends_where_a_rows_does_and_is_cut_at_its_end(self):
+        model = control_ui()
+        go(model, ui_snapshot(), 4)
+        view = screens.view('info', ui_snapshot(), model, (('MCU', 'v' * 25 + 'xyz'),))
+        drawn = {f[2]: f for f in string_frames(draw_view('info', view))}
+        value = drawn['v' * 25 + 'x']
+        self.assertEqual(value[0] + 8 * len(value[2]), ui.VALUE_END_X)
+        self.assertEqual((drawn['MCU'][0], drawn['MCU'][3]), (screens.INFO_X, ui.DIM))
 
     def test_only_a_changed_line_is_redrawn(self):
         model = control_ui()
         go(model, ui_snapshot(), 4)
-        before = screens.view('info', ui_snapshot(), model, ('one', 'two'))
-        after = screens.view('info', ui_snapshot(), model, ('one', 'TWO'))
+        before = screens.view('info', ui_snapshot(), model, (('one', '1'), ('two', '2')))
+        after = screens.view('info', ui_snapshot(), model, (('one', '1'), ('two', '22')))
         drawn = string_frames(change_view('info', after, before))
-        self.assertEqual([(f[0], f[1], f[2]) for f in drawn],
-                         [(screens.INFO_X, screens.INFO_Y + screens.INFO_STEP, 'TWO')])
+        self.assertEqual([(f[1], f[2].strip()) for f in drawn],
+                         [(screens.INFO_Y + screens.INFO_STEP, '22')])
         self.assertEqual(change_view('info', after, after), b'')
 
 
@@ -4296,15 +4315,14 @@ class InfoDisplayTests(InfoCase, KnobCase):
     def test_the_page_is_drawn_and_its_link_figures_follow(self):
         mark = len(self.mcu.screen_bytes)
         self.open_info()
-        texts = [' '.join(f[2].split()) for f in string_frames(self.sent_since(mark))]
-        self.assertIn('Address 192.168.1.20', texts)
-        self.assertIn('Link srtt 2 ms', texts)
+        texts = [f[2].strip() for f in string_frames(self.sent_since(mark))]
+        for text in ('Address', '192.168.1.20', 'Link srtt', '2 ms'):
+            self.assertIn(text, texts)
         mark = len(self.mcu.screen_bytes)
         self.mcu.status['last_stats'] = dict(self.mcu.status['last_stats'], srtt=0.007)
         self.tick()
         self.assertEqual(
-            [' '.join(f[2].split()) for f in string_frames(self.sent_since(mark))],
-            ['Link srtt 7 ms'])
+            [f[2].strip() for f in string_frames(self.sent_since(mark))], ['7 ms'])
 
     def test_the_address_is_looked_up_only_on_the_page(self):
         self.tick()

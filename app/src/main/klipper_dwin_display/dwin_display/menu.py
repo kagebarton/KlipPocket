@@ -32,7 +32,7 @@ PRINT_BUTTON, PREPARE_BUTTON, CONTROL_BUTTON = 0, 1, 2
 TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 
 # Visible rows of a menu, Back included.
-ROWS = 6
+ROWS = 8
 
 BACK, SUBMENU, ACTION, VALUE, INFO, TOGGLE = (
     "back", "submenu", "action", "value", "info", "toggle")

@@ -261,13 +261,13 @@ def two_views(view):
         fan=100, z_offset=-10.25, x=-100.25, y=235.0, z=250.0, paused=True,
         message="Error, see klippy.log and more", filename="w" * 40, percent=100,
         elapsed_min=6000, remaining_min=6000, rows=rows("1234567", True, True, -1),
-        info_lines=tuple("w" * 30 for _ in view["info_lines"]),
+        info_lines=tuple((caption, "w" * 30) for caption, _ in view["info_lines"]),
     )
     short = dict(
         view, hotend=7, hotend_target=0, bed=5, bed_target=0, speed=10, flow=10, fan=0,
         z_offset=0.0, x=None, y=None, z=None, paused=False, message="", filename="a",
         percent=5, elapsed_min=0, remaining_min=None, rows=rows("0", False, False, 1),
-        info_lines=tuple(" " * 30 for _ in view["info_lines"]),
+        info_lines=tuple((caption, "") for caption, _ in view["info_lines"]),
     )
     for changed, last in ((long, True), (short, False)):
         if view["button"] is not None:

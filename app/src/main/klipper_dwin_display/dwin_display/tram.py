@@ -5,7 +5,7 @@
 import collections
 
 # In the order of the [screws_tilt_adjust] entries (screw1 is the base).
-CORNERS = ("Front-Left", "Front-Right", "Back-Right", "Back-Left")
+CORNERS = ("Front Left", "Front Right", "Back Right", "Back Left")
 CENTER = "Center"
 
 # What a corner needs: nothing (it is the base, or within tolerance), or a

@@ -5,8 +5,6 @@ import os
 import re
 import socket
 
-from .screens import MACHINE_NAME
-
 # The app records the bundle it unpacked, addons_version included, in its files
 # folder, four up from here (<files>/<engine>/klippy/extras/dwin_display). A PC
 # has no such file.
@@ -17,18 +15,7 @@ BUNDLE_MARKER = os.path.join(
 ROUTE_PROBE = ("192.0.2.1", 9)
 # The app's web ports: the KlipPocket Dashboard and Mainsail.
 DASHBOARD_PORT, MAINSAIL_PORT = 4400, 4409
-LINE_CHARS = 30
 UNKNOWN = "---"
-
-
-def _line(text):
-    """Text cut or padded to a whole line, so a redraw covers the one before."""
-    return text[:LINE_CHARS].ljust(LINE_CHARS)
-
-
-def _pair(caption, value):
-    """A caption at the left of a line and its value at the right."""
-    return _line(caption + " " + value.rjust(LINE_CHARS - len(caption) - 1))
 
 
 def _installed_addons():
@@ -51,25 +38,21 @@ def _address():
 
 
 def lines(printer, mcu, eventtime):
-    """The page's lines, top to bottom. The versions get lines of their own:
-    they are too long to share one with a caption."""
+    """The page's lines, top to bottom, as (caption, value) pairs."""
     status = mcu.get_status(eventtime)
     # Missing until the MCU's first statistics, about a second after it connects.
     link = status.get("last_stats", {})
     srtt = link.get("srtt")
     size = printer.lookup_object("toolhead").get_status(eventtime)["axis_maximum"]
     return (
-        _line("Firmware"),
-        _line("  " + printer.get_start_args()["software_version"]),
-        _line("MCU"),
-        _line("  " + status["mcu_version"]),
-        _pair("KlipPocket", _installed_addons()),
-        _pair("Machine", MACHINE_NAME),
-        _pair("Bed", "%.0f x %.0f x %.0f" % tuple(size[:3])),
-        _pair("Link srtt", UNKNOWN if srtt is None else "%.0f ms" % (srtt * 1000)),
-        _pair("Bytes retransmit", str(link.get("bytes_retransmit", UNKNOWN))),
-        _pair("Bytes invalid", str(link.get("bytes_invalid", UNKNOWN))),
-        _pair("Address", _address()),
-        _pair("Dashboard", ":%d" % DASHBOARD_PORT),
-        _pair("Mainsail", ":%d" % MAINSAIL_PORT),
+        ("Firmware", printer.get_start_args()["software_version"]),
+        ("MCU", status["mcu_version"]),
+        ("KlipPocket", _installed_addons()),
+        ("Bed", "%.0f x %.0f x %.0f" % tuple(size[:3])),
+        ("Link srtt", UNKNOWN if srtt is None else "%.0f ms" % (srtt * 1000)),
+        ("Retransmit", str(link.get("bytes_retransmit", UNKNOWN))),
+        ("Invalid", str(link.get("bytes_invalid", UNKNOWN))),
+        ("Address", _address()),
+        ("Dashboard", ":%d" % DASHBOARD_PORT),
+        ("Mainsail", ":%d" % MAINSAIL_PORT),
     )

@@ -112,8 +112,10 @@ TUNE_ROW_Y, TUNE_ROW_STEP = 50, 28
 TUNE_ROW_X, TUNE_ROW_END_X = 20, 252
 TUNE_QUESTION_Y = 240
 
-# The Info page's lines, under its Back row; the last ends above the status line.
-INFO_X, INFO_Y, INFO_STEP = 16, 92, 20
+# The Info page's lines, under its Back row: a caption at the left of each and
+# its value ending where a row's does, cut to what the caption leaves of
+# INFO_CHARS.
+INFO_X, INFO_Y, INFO_STEP, INFO_CHARS = 14, 84, 26, 30
 
 
 def base_page(snap):
@@ -170,7 +172,7 @@ def build_menu(name, limits, list_files):
 
     def babystep():
         # Live, and one mm either side of where it opened.
-        return value("Babystep Probe Z", ui.ICON_Z_OFFSET, "z_offset", "babystep",
+        return value("Babystep Z", ui.ICON_Z_OFFSET, "z_offset", "babystep",
                      decimals=2, span=1.0, live=True, guard="homed:z")
 
     def move(caption, icon, axis):
@@ -186,7 +188,7 @@ def build_menu(name, limits, list_files):
                       effect="print", arg=path, confirm=CONFIRM_PRINT)
             for path, _ in list_files()
         ]
-        return menu.Menu(name, "SD Card Print", items)
+        return menu.Menu(name, "Print a file", items)
     if name == PREPARE:
         items = [
             back(),
@@ -216,7 +218,7 @@ def build_menu(name, limits, list_files):
             move("Move X", ui.ICON_MOVE_X, "x"),
             move("Move Y", ui.ICON_MOVE_Y, "y"),
             move("Move Z", ui.ICON_MOVE_Z, "z"),
-            value("Move Extruder", ui.ICON_EXTRUDER, "e", "move_e", decimals=1,
+            value("Extrude", ui.ICON_EXTRUDER, "e", "move_e", decimals=1,
                   span=limits["max_e"], accel=True, relative=True, guard="extrude"),
         ])
     if name == TUNE:
@@ -287,12 +289,13 @@ def view(page, snap, model, info_lines=(), can_restart=False):
 
     `button` is the selected button of a base page; `rows`, one tuple per
     visible menu row (icon, caption, has submenu, value, editing; the value is
-    its text, a checkbox's bool or None), and `cursor`, the visible row
-    selected; `popup_yes` and `popup_text`; the tramming wizard's `corners`
+    its text, a checkbox's bool or None), `cursor`, the visible row selected,
+    and `scroll`, (first row, rows in all) of a list longer than the screen;
+    `popup_yes` and `popup_text`; the tramming wizard's `corners`
     (its failure message is the `popup_text`); an
     autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
     heater it runs, live; its failure message is the `popup_text`); the Info
-    page's `info_lines`; `can_restart`, whether the knob works after a shutdown;
+    page's `info_lines`, (caption, value) pairs; `can_restart`, whether the knob works after a shutdown;
     and `message`, the status line, which may be a notice.
     Every key is always present, so two views of any pages compare key by key.
     """
@@ -301,7 +304,7 @@ def view(page, snap, model, info_lines=(), can_restart=False):
     shown.update(
         message=model.status(snap["message"]),
         button=model.button if page in (MAIN, PRINT) else None,
-        title=None, rows=(), cursor=None, popup_yes=None, popup_text=None, corners=(),
+        title=None, rows=(), cursor=None, scroll=None, popup_yes=None, popup_text=None, corners=(),
         tune_rows=(), tune_temp=None, tune_target=None, info_lines=info_lines,
         can_restart=can_restart,
     )
@@ -314,6 +317,8 @@ def view(page, snap, model, info_lines=(), can_restart=False):
             for item in top.items[top.top:top.top + menu.ROWS]
         )
         shown["cursor"] = top.selected - top.top
+        if len(top.items) > menu.ROWS:
+            shown["scroll"] = top.top, len(top.items)
     elif isinstance(top, menu.Popup):
         shown["popup_yes"], shown["popup_text"] = top.yes, top.text
     elif isinstance(top, menu.Wizard):
@@ -404,7 +409,6 @@ def changes(screen, page, view, prev):
     elif page not in (HALTED, TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
         # Those are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
-        _info_changes(screen, view, prev)
 
 
 def _differs(snap, prev, *keys):
@@ -476,8 +480,8 @@ def _dashboard_frame(screen):
 
 
 def _fields(view):
-    """The texts that change in place on every page: the state word and the
-    dashboard's values, each (font, color, background, x, y, text). A text is
+    """The texts that change in place: the state word, the dashboard's values
+    and the Info page's, each (font, color, background, x, y, text). A text is
     padded to a fixed width and painted with its background, so a shorter one
     erases the longer one before it."""
     word, color = _state(view)
@@ -500,6 +504,13 @@ def _fields(view):
         fields.append((
             ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, AXIS_X + AXIS_STEP * i + 14, AXIS_Y,
             text.ljust(AXIS_CHARS),
+        ))
+    for i, (caption, value) in enumerate(view["info_lines"]):
+        cells = INFO_CHARS - len(caption) - 1
+        fields.append((
+            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND,
+            ui.VALUE_END_X - cells * FONT_SIZE[ui.MENU_FONT][0], INFO_Y + INFO_STEP * i,
+            value[:cells].rjust(cells),
         ))
     return fields
 
@@ -558,41 +569,24 @@ def _menu_frame(screen, view):
     ui.title_bar(screen, view["title"])
     for row in range(len(view["rows"])):
         ui.menu_split_line(screen, row)
+    for i, (caption, _) in enumerate(view["info_lines"]):
+        screen.string(
+            ui.MENU_FONT, ui.DIM, ui.BACKGROUND, INFO_X, INFO_Y + INFO_STEP * i, caption)
 
 
 def _menu_changes(screen, view, prev):
     prev_rows = () if prev is None else prev["rows"]
     for row, shown in enumerate(view["rows"]):
+        selected = row == view["cursor"]
         old = prev_rows[row] if row < len(prev_rows) else None
-        if old is None or shown[:3] != old[:3]:
-            # A fresh page is on a clean screen; otherwise clear what was there.
-            if prev is not None:
-                ui.menu_row_erase(screen, row)
-            icon, caption, more, value, editing = shown
-            ui.menu_row(screen, row, icon, caption, more)
-            _draw_value(screen, row, value, editing)
+        if old is None or shown[:3] != old[:3] or selected != (row == prev["cursor"]):
+            ui.menu_row(screen, row, *shown[:3], selected)
+            ui.menu_value(screen, row, *shown[3:], selected)
         elif shown[3:] != old[3:]:
-            _draw_value(screen, row, shown[3], shown[4])
-    if prev is None or view["cursor"] != prev["cursor"]:
-        if prev is not None:
-            ui.menu_cursor(screen, prev["cursor"], ui.BACKGROUND)
-        ui.menu_cursor(screen, view["cursor"], ui.CURSOR)
-
-
-def _draw_value(screen, row, value, editing):
-    if isinstance(value, bool):
-        ui.menu_checkbox(screen, row, value)
-    elif value is not None:
-        ui.menu_value(screen, row, value, editing)
-
-
-def _info_changes(screen, view, prev):
-    for i, text in enumerate(view["info_lines"]):
-        if prev is None or text != prev["info_lines"][i]:
-            screen.string(
-                ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, INFO_X, INFO_Y + INFO_STEP * i, text,
-                show_bg=True,
-            )
+            ui.menu_value_erase(screen, row, selected)
+            ui.menu_value(screen, row, *shown[3:], selected)
+    if view["scroll"] and _differs(view, prev, "scroll"):
+        ui.scroll_bar(screen, *view["scroll"], menu.ROWS)
 
 
 def _window_popup_frame(screen, page, view):
