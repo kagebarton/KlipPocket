@@ -8,8 +8,8 @@ from . import menu, tram, tune, ui
 from .menu import (
     ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
     CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE,
-    PRINT, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
-    TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
+    PRINT, QUICK, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING,
+    TUNE, TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
 )
 from .screen import FONT_SIZE, RECT_FILL, WIDTH
 
@@ -34,6 +34,9 @@ PRINT_BUTTONS = (
     ("Stop", ui.ICON_STOP, 184),
 )
 PRINT_BUTTON_Y, PRINT_BUTTON_W = 214, 80
+
+# Under home's buttons, what else the knob does.
+HINT_RULE_X, HINT_RULE_Y, HINT_RULE_W, HINT_Y = 20, 288, 232, 304
 
 # A heater this many degrees below its target is still heating.
 HEATING_MARGIN = 2
@@ -169,6 +172,17 @@ def build_menu(name, limits, list_files):
     def fan_speed():
         return value("Fan Speed", ui.ICON_FAN_SPEED, "fan", "fan", lo=0, hi=100, accel=True)
 
+    def extrude():
+        return value("Extrude", ui.ICON_EXTRUDER, "e", "move_e", decimals=1,
+                     span=limits["max_e"], accel=True, relative=True, guard="extrude")
+
+    def cooldown():
+        return action("Cooldown", ui.ICON_COOL, "cooldown")
+
+    def restart():
+        return confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
+                         RESTART_QUESTION)
+
     def babystep():
         # Live, and one mm either side of where it opened.
         return value("Babystep Z", ui.ICON_Z_OFFSET, "z_offset", "babystep",
@@ -188,6 +202,18 @@ def build_menu(name, limits, list_files):
             for path, _ in list_files()
         ]
         return menu.Menu(name, "Print a file", items)
+    if name == QUICK:
+        # Opens on Auto Home, under Back.
+        return menu.Menu(name, "Quick menu", [
+            back(),
+            action("Auto Home", ui.ICON_HOMING, "home"),
+            cooldown(),
+            menu.Item(menu.ACTION, "Raise Z 20 mm", ui.ICON_RAISE_Z, effect="raise_z",
+                      guard="homed:z"),
+            hotend_temp(),
+            extrude(),
+            restart(),
+        ], selected=1)
     if name == PREPARE:
         items = [
             back(),
@@ -199,7 +225,7 @@ def build_menu(name, limits, list_files):
             items.append(menu.Item(menu.SUBMENU, "Bed Tramming", ui.ICON_STEP, target=TRAMMING))
         return menu.Menu(name, "Prepare", items + [
             babystep(),
-            action("Cooldown", ui.ICON_COOL, "cooldown"),
+            cooldown(),
         ])
     if name == TRAMMING:
         # Each corner's item is a paper-test move to its screw.
@@ -217,8 +243,7 @@ def build_menu(name, limits, list_files):
             move("Move X", ui.ICON_MOVE_X, "x"),
             move("Move Y", ui.ICON_MOVE_Y, "y"),
             move("Move Z", ui.ICON_MOVE_Z, "z"),
-            value("Extrude", ui.ICON_EXTRUDER, "e", "move_e", decimals=1,
-                  span=limits["max_e"], accel=True, relative=True, guard="extrude"),
+            extrude(),
         ])
     if name == TUNE:
         return menu.Menu(name, "Tune", [
@@ -234,8 +259,7 @@ def build_menu(name, limits, list_files):
         return menu.Menu(name, "Control", [
             back(),
             submenu("Temperature", ui.ICON_TEMPERATURE, TEMP),
-            confirmed("Restart Printer", ui.ICON_REBOOT, "restart", CONFIRM_RESTART,
-                      RESTART_QUESTION),
+            restart(),
             submenu("Advanced Settings", ui.ICON_ADVANCED, ADV),
             submenu("Info", ui.ICON_ABOUT, INFO_PAGE),
         ])
@@ -417,6 +441,8 @@ def _main_frame(screen, view):
     ui.title_bar(screen, MACHINE_NAME)
     for i in range(len(BUTTONS)):
         _main_button(screen, i, i == view["button"])
+    screen.box(RECT_FILL, ui.LINE, HINT_RULE_X, HINT_RULE_Y, HINT_RULE_W, 1)
+    ui.centered(screen, ui.MENU_FONT, ui.DIM, 0, WIDTH, HINT_Y, "Hold knob: quick menu")
 
 
 def _main_button(screen, i, selected):

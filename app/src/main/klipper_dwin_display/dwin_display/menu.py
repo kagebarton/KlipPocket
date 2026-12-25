@@ -14,6 +14,8 @@ MAIN, PRINT = "main", "print"
 HALTED = "halted"
 # The menus and popups, by name; screens.py draws each as a page of that name.
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
+# Opened by holding the knob, over home or whatever menu is up.
+QUICK = "quick"
 TRAMMING = "tramming"
 CONTROL, TEMP, MPC, BEDPID, ADV = "control", "temp", "mpc", "bedpid", "adv"
 # The page, not the row kind INFO.
@@ -90,6 +92,7 @@ class Item:
     and its click returns `effect` with (key, value) to save it. TOGGLE is a
     setting's checkbox: a click flips it and returns the same. INFO shows
     snapshot field `key` (to `decimals` places); a click does nothing.
+    An ACTION's `guard` is checked at its click.
     """
 
     def __init__(self, kind, caption, icon, *, target=None, effect=None, arg=None,
@@ -116,11 +119,12 @@ class Item:
 class Menu:
     """A titled list of items with a cursor and the first visible row."""
 
-    def __init__(self, name, title, items):
+    def __init__(self, name, title, items, selected=0):
+        """`selected` is the row the cursor opens on, on the first screenful."""
         self.name = name
         self.title = title
         self.items = items
-        self.selected = 0
+        self.selected = selected
         self.top = 0
 
     def move(self, n):
@@ -223,9 +227,9 @@ class Ui:
 
     def __init__(self, build):
         self._build = build
-        # The Move menu's E value: 0 each time Move opens, then the sum of the
-        # E moves sent since, less those refused. No G-code: Klipper moves E
-        # relative here.
+        # The E value of the Extrude rows: 0 each time Move or the quick menu
+        # opens, then the sum of the E moves sent since, less those refused. No
+        # G-code: Klipper moves E relative here.
         self.e = 0.0
         self._e_moves = []
         self.bed_pid_temp = BED_PID_TEMP
@@ -294,6 +298,17 @@ class Ui:
             top.move(direction)
         return None
 
+    def hold(self):
+        """The knob held: open the quick menu over home or a menu, with no edit
+        open. Returns whether it opened."""
+        top = self.top
+        in_menu = isinstance(top, Menu) and top.name != QUICK and self._edit is None
+        if self.base != MAIN or not (top is None or in_menu):
+            return False
+        self._notice = None
+        self._push(self._build(QUICK))
+        return True
+
     def click(self, snap):
         """The knob's click, on a snapshot read for it. Returns an Effect or None."""
         self._notice = None
@@ -345,7 +360,7 @@ class Ui:
 
     def refused(self, effect):
         """`effect` could not be run: E must not count it. Ignored for a move
-        from before Move was last opened, which E no longer holds."""
+        from before E was last zeroed, which E no longer holds."""
         if any(effect is move for move in self._e_moves):
             self.e = self._e_sum(-effect.arg)
 
@@ -364,7 +379,7 @@ class Ui:
         return snap[key]
 
     def _push(self, page):
-        if isinstance(page, Menu) and page.name == MOVE:
+        if isinstance(page, Menu) and page.name in (MOVE, QUICK):
             self.e = 0.0
             self._e_moves = []
         self._stack.append(page)
@@ -447,7 +462,10 @@ class Ui:
             value = self.settings[item.key] = not self.settings[item.key]
             return Effect(item.effect, (item.key, value))
         elif item.kind == ACTION:
-            if item.confirm:
+            refusal = self._refusal(item, snap)
+            if refusal:
+                self.notify(refusal, snap)
+            elif item.confirm:
                 self._push(Popup(item.confirm, item.arg))
             else:
                 self._tramming = self._tramming or item.effect == "tram_move"
@@ -458,7 +476,7 @@ class Ui:
 
     @staticmethod
     def _refusal(item, snap):
-        """The notice for an edit its guard does not allow now, or None."""
+        """The notice for an item its guard does not allow now, or None."""
         guard = item.guard
         if guard == "extrude" and not snap["can_extrude"]:
             return TOO_COLD

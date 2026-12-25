@@ -18,7 +18,7 @@ SMALL_FONT, MENU_FONT, HEAD_FONT, BIG_FONT = FONT_6X12, FONT_8X16, FONT_10X20, F
 UNIT_FONT, HUGE_FONT = FONT_16X32, FONT_28X56
 
 # Icon IDs in the ICO library: Marlin's numbers (common/dwin_set.h), plus 94
-# (sound), which it leaves empty. Every number named here is on the card in
+# (sound) and 95 (raise Z), which it leaves empty. Every number named here is on the card in
 # firmware/dwin-set/.
 ICON_PRINT, ICON_PREPARE, ICON_CONTROL, ICON_LEVEL = 1, 3, 5, 7
 ICON_HOTEND_TEMP, ICON_BED_TEMP = 9, 47
@@ -38,6 +38,8 @@ ICON_STEP = 54
 # ICON_Motion, and its custom ICON_Brightness).
 ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 94, 41
 ICON_BRIGHTNESS = 205
+# The quick menu's Raise Z.
+ICON_RAISE_Z = 95
 # Control > Info (ProUI: ICON_Info).
 ICON_ABOUT = 45
 
