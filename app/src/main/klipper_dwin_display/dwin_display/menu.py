@@ -386,7 +386,7 @@ class Ui:
         elif self.button == PAUSE_BUTTON:
             return Effect("resume" if snap["paused"] else "pause")
         else:
-            self._push(Popup(CONFIRM_STOP, "Stop Print"))
+            self._push(Popup(CONFIRM_STOP, "Stop print?"))
         return None
 
     def _click_popup(self, popup, snap):

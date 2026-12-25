@@ -244,7 +244,7 @@ PAGES = {
 WORLDS = {"halted_old_firmware": dict(knob_firmware=False)}
 
 
-def two_views(view):
+def two_views(page, view):
     """Two views of the view's page that differ in all that can change on it: one
     with long texts, one with short or none. What a page draws only when it
     comes up (its title, a wizard's results) is the view's."""
@@ -278,6 +278,9 @@ def two_views(view):
             changed["popup_yes"] = last
         if view["tune_temp"] is not None:
             changed["tune_temp"], changed["tune_target"] = (188, 215) if last else (7, 0)
+        # The one popup text that can change under its page: another file's.
+        if page == "confirm_print":
+            changed["popup_text"] = "w" * 40 + ".gcode" if last else "a.gcode"
     return long, short
 
 
@@ -323,7 +326,7 @@ class ScreenPictureTests(unittest.TestCase):
             knob = Knob(**WORLDS.get(name, {}))
             reach(knob)
             view = knob.world.display._view
-            long, short = two_views(view)
+            long, short = two_views(page, view)
             for label, before, after in (("shorter", long, short), ("longer", short, long)):
                 with self.subTest(name, to=label):
                     got, want = painted(page, before, after), painted(page, after)
