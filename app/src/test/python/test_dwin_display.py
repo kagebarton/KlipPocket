@@ -2825,11 +2825,11 @@ class MeshWizardTests(unittest.TestCase):
         self.assertIsNone(self.ui.click(self.snap))
         self.assertEqual(screens.page_for(self.ui), 'level')
 
-    def test_a_failure_shows_and_back_returns_to_level(self):
+    def test_a_failure_shows_and_back_loads_the_mesh_again(self):
         start_mesh(self.ui)
         self.ui.wizard_failed(menu.MESH, 'No trigger on probe')
         self.assertEqual(screens.page_for(self.ui), 'mesh_failed')
-        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(self.ui.click(self.snap), menu.Effect('mesh_load'))
         self.assertEqual(screens.page_for(self.ui), 'level')
 
     def test_another_wizards_report_does_not_land_on_it(self):
@@ -2916,6 +2916,10 @@ class MeshDisplayTests(KnobCase):
             texts = self.finish()
         self.assertEqual(self.display._page, 'mesh_failed')
         self.assertIn('No trigger on probe', texts)
+        self.press()                                  # Back
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['G29', 'BED_MESH_PROFILE LOAD=default'])
+        self.assertEqual(self.display._page, 'level')
 
     def test_no_mesh_left_is_a_failure(self):
         self.start()
