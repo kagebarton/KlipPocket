@@ -298,6 +298,9 @@ class DwinDisplay:
         # the user sees, not one a wizard's report is about to draw.
         press = self._press = Press(
             self._page or screens.page_for(self._ui), self.reactor.monotonic() + HOLD_TIME)
+        # Also before it: the hold timer can run, and another draw can wake the
+        # screen, while this waits.
+        press.used = self._dark
         self.reactor.update_timer(self._hold_timer, press.due)
         with self._mutex:
             if not self._accepts_input(False):

@@ -16,7 +16,7 @@ from unittest import mock
 
 from dwin_fakes import (
     CLOCKWISE, COUNTER_CLOCKWISE, KNOB, CommandError, ConfigError, FakeButtons, FakeConfig,
-    FakeGcode, FakeMcu, FakeObject, FakePins, FakePrinter, FakeProbe, FakeReactor, FakeScrews,
+    FakeGcode, FakeMcu, FakeMutex, FakeObject, FakePins, FakePrinter, FakeProbe, FakeReactor, FakeScrews,
     FakeSdcard, FakeSocket, WouldBlock, dwin_display, idle_objects, load_klippy, screw_results,
 )
 from dwin_display import (
@@ -2401,6 +2401,17 @@ class BeeperTests(KnobCase):
         self.assertEqual(self.display._page, 'files')
 
 
+class WaitedMutex(FakeMutex):
+    """A mutex that someone else holds first: `meanwhile` is what they do."""
+
+    meanwhile = None
+
+    def __enter__(self):
+        if self.meanwhile:
+            self.meanwhile()
+        super().__enter__()
+
+
 class PressTests(KnobCase):
     """A click acts on the release, and only if nothing happened meanwhile."""
 
@@ -2511,6 +2522,21 @@ class PressTests(KnobCase):
                 self.assertEqual(self.display._page, screens.MAIN)
                 self.assertIsNone(self.display._ui.top)
                 self.assertEqual(len(self.pins.pin.calls), 2)
+
+    def test_a_dark_press_is_used_up_though_the_screen_is_woken_as_it_waits(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.printer.reactor.now = self.now = self.now + 61
+        self.callback(self.now)
+        self.assertTrue(self.display._dark)
+        # A wizard's report holds the mutex as the knob goes down, and wakes.
+        self.display._mutex = mutex = WaitedMutex()
+        mutex.meanwhile = lambda: self.display._wake(self.now)
+        self.knob_down()
+        self.assertTrue(self.display._press.used)
+        mutex.meanwhile = None
+        self.knob_up()
+        self.assertEqual((self.display._page, self.display._ui.top), (screens.MAIN, None))
 
     def test_a_page_that_changed_under_the_knob_takes_no_click(self):
         self.start_wizard_on_screen()
