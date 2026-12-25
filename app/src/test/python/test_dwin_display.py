@@ -1052,12 +1052,6 @@ class NavigationTests(UiTestCase):
         self.click()
         self.assertEqual(self.ui.top.name, 'files')
 
-    def test_level_only_sets_a_notice(self):
-        self.turn(1, 3)
-        self.assertIsNone(self.click())
-        self.assertIsNone(self.ui.top)
-        self.assertEqual(self.ui.status(''), menu.NOT_AVAILABLE)
-
     def test_actions_return_their_effect(self):
         self.open_menu(1)
         self.turn(1)
@@ -1618,13 +1612,14 @@ class BuildMenuTests(unittest.TestCase):
     def test_the_menus_of_the_plan(self):
         build = real_build()
         names = {name: [i.caption for i in build(name).items]
-                 for name in ('prepare', 'move', 'tune')}
+                 for name in ('prepare', 'level', 'move', 'tune')}
         self.assertEqual(names['prepare'], [
-            'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Bed Tramming',
-            'Babystep Z', 'Cooldown'])
+            'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Cooldown'])
+        self.assertEqual(names['level'], ['Back', 'Bed Tramming', 'Babystep Z'])
         self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Extrude'])
         self.assertEqual(names['tune'], [
-            'Back', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed', 'Babystep Z'])
+            'Back', 'Babystep Z', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed'])
+        self.assertEqual(build('tune').selected, 1)
         self.assertEqual(build('files').title, 'Print a file')
 
     def test_value_ranges(self):
@@ -1716,17 +1711,16 @@ class MenuPageTests(unittest.TestCase):
         self.assertIn((44, top + 12), [(x, y) for x, y, *_ in string_frames(data)])
         rules = [r for r in rects(data) if r[1] == ui.LINE and r[3] == r[5] < ui.STATUS_Y]
         self.assertEqual([(r[2], r[4], r[3]) for r in rules],
-                         [(14, 259, ui.row_y(row) + 39) for row in range(7)])
+                         [(14, 259, ui.row_y(row) + 39) for row in range(5)])
 
     def test_submenus_have_the_more_icon(self):
         data = self.draw('prepare')
         self.assertEqual([i for i in icons(data) if i[2] == ui.ICON_MORE],
-                         [(242, ui.row_y(2) + 10, ui.ICON_MORE),
-                          (242, ui.row_y(4) + 10, ui.ICON_MORE)])
+                         [(242, ui.row_y(2) + 10, ui.ICON_MORE)])
 
     def test_a_value_ends_at_x_260(self):
         data = self.draw('tune', speed=120)
-        values = [s for s in string_frames(data) if s[1] == ui.row_y(1) + 12 and s[0] > 44]
+        values = [s for s in string_frames(data) if s[1] == ui.row_y(2) + 12 and s[0] > 44]
         self.assertEqual([(x + 8 * len(text), text) for x, _, text, *_ in values], [(260, '120')])
 
     def test_values_come_from_the_snapshot_and_unhomed_axes_show_dashes(self):
@@ -1796,7 +1790,7 @@ class MenuChangesTests(unittest.TestCase):
         # Its cells in the menu, and the dashboard's own speed field.
         self.assertEqual(
             sorted((s[0], s[1], s[2]) for s in string_frames(data)),
-            [(10, 431, '110%'), (236, ui.row_y(1) + 12, '110')])
+            [(10, 431, '110%'), (236, ui.row_y(2) + 12, '110')])
         # Only the value's own patch is cleared.
         self.assertEqual([r[2] for r in rects(data)], [260 - 7 * 8 - 6])
 
@@ -1806,7 +1800,7 @@ class MenuChangesTests(unittest.TestCase):
         base = make_view('tune', ui_snapshot(speed=100), model=model)
         model.click(ui_snapshot(speed=100))
         editing = make_view('tune', ui_snapshot(speed=100), model=model)
-        top = ui.row_y(1)
+        top = ui.row_y(2)
         box = (1, ui.ACCENT, 230, top + 9, 265, top + 30)
         data = change_view('tune', editing, base)
         self.assertIn(box, rects(data))
@@ -2401,9 +2395,9 @@ class PressTests(KnobCase):
     def start_wizard_on_screen(self):
         self.printer.objects['toolhead'].status['homed_axes'] = 'xyz'
         self.tick()
+        self.spin((3,) + CLOCKWISE * 3)
+        self.press()                                  # Level
         self.spin((3,) + CLOCKWISE)
-        self.press()                                  # Prepare
-        self.spin((3,) + CLOCKWISE * 4)
         self.press()                                  # Bed Tramming
         self.spin((3,) + CLOCKWISE)
         self.press()                                  # Tramming Wizard
@@ -3221,10 +3215,10 @@ def tram_ui(model=None, snap=None):
     the Bed Tramming menu."""
     model = model or menu.Ui(real_build())
     snap = snap or ui_snapshot()
-    model.turn(1, 0.0)
-    model.click(snap)                                   # Prepare
-    for t in range(4):
-        model.turn(1, 1.0 + t)
+    for t in range(3):
+        model.turn(1, t)
+    model.click(snap)                                   # Level
+    model.turn(1, 4.0)
     model.click(snap)                                   # Bed Tramming
     assert screens.page_for(model) == 'tramming'
     return model
@@ -3286,7 +3280,7 @@ class TramMeshReloadTests(unittest.TestCase):
     def test_nothing_ran_nothing_to_reload(self):
         model = tram_ui()
         self.assertIsNone(self.back(model))
-        self.assertEqual(screens.page_for(model), 'prepare')
+        self.assertEqual(screens.page_for(model), 'level')
 
     def test_a_paper_test_move_makes_leaving_reload(self):
         model = tram_ui()
@@ -3294,7 +3288,7 @@ class TramMeshReloadTests(unittest.TestCase):
         model.turn(1, 11.0)
         model.click(ui_snapshot())
         self.assertEqual(self.back(model), menu.Effect('mesh_load'))
-        self.assertEqual(screens.page_for(model), 'prepare')
+        self.assertEqual(screens.page_for(model), 'level')
 
     def test_the_wizard_makes_leaving_reload_once(self):
         model = tram_ui()
@@ -3546,9 +3540,9 @@ class TramDisplayTests(KnobCase):
     def start(self):
         self.printer.objects['toolhead'].status['homed_axes'] = 'xyz'
         self.tick()
+        self.spin((3,) + CLOCKWISE * 3)
+        self.press()                                  # Level
         self.spin((3,) + CLOCKWISE)
-        self.press()                                  # Prepare
-        self.spin((3,) + CLOCKWISE * 4)
         self.press()                                  # Bed Tramming
         self.spin((3,) + CLOCKWISE)
         self.press()                                  # Tramming Wizard
@@ -3729,7 +3723,7 @@ class ControlMenuTests(unittest.TestCase):
         model = control_ui()
         self.assertEqual(
             captions(model.top),
-            ['Back', 'Temperature', 'Restart Printer', 'Advanced Settings', 'Info'])
+            ['Back', 'Temperature', 'Advanced Settings', 'Restart Printer', 'Info'])
         self.assertEqual(model.top.title, 'Control')
         go(model, self.snap, 0)
         self.assertIsNone(model.top)
@@ -3971,7 +3965,7 @@ class RestartPopupTests(unittest.TestCase):
     def setUp(self):
         self.snap = ui_snapshot()
         self.model = control_ui()
-        go(self.model, self.snap, 2)
+        go(self.model, self.snap, 3)
 
     def test_it_asks_with_cancel_selected(self):
         self.assertEqual(screens.page_for(self.model), 'confirm_restart')
@@ -3981,7 +3975,7 @@ class RestartPopupTests(unittest.TestCase):
     def test_cancel_goes_back_to_control(self):
         self.assertIsNone(self.model.click(self.snap))
         self.assertEqual(screens.page_for(self.model), 'control')
-        self.assertEqual(self.model.top.selected, 2)
+        self.assertEqual(self.model.top.selected, 3)
 
     def test_confirm_restarts(self):
         self.model.turn(-1, next_time(self.model))
@@ -4073,7 +4067,7 @@ class ControlPageTests(unittest.TestCase):
 
     def test_the_restart_question_asks_on_an_accent_card(self):
         model = control_ui()
-        go(model, ui_snapshot(), 2)
+        go(model, ui_snapshot(), 3)
         data = draw_view(*self.page(model))
         self.assertEqual(string_frames(data)[0][2], 'Aquila')
         self.assertEqual(
@@ -4264,7 +4258,7 @@ class ControlDisplayTests(KnobCase):
     def test_restart_printer_runs_firmware_restart_after_confirm(self):
         self.down(2)
         self.press()                        # Control
-        self.down(2)
+        self.down(3)
         self.press()                        # Restart Printer
         self.assertEqual(self.display._page, 'confirm_restart')
         self.press()                        # Cancel
@@ -4296,7 +4290,7 @@ def switch_rects(data):
 class ToggleRowTests(unittest.TestCase):
     def test_the_advanced_menu_holds_the_four_settings(self):
         model = control_ui()
-        go(model, idle_snapshot(), 3)
+        go(model, idle_snapshot(), 2)
         self.assertEqual(model.top.name, 'adv')
         self.assertEqual(model.top.title, 'Advanced Settings')
         self.assertEqual(
@@ -4306,7 +4300,7 @@ class ToggleRowTests(unittest.TestCase):
 
     def test_a_click_flips_and_returns_the_setting_to_save(self):
         model = control_ui()
-        go(model, idle_snapshot(), 3)
+        go(model, idle_snapshot(), 2)
         go(model, idle_snapshot())
         for _ in range(3):
             model.turn(1, next_time(model))
@@ -4342,7 +4336,7 @@ class ScreenSettingsTests(KnobCase):
     def to_row(self, row):
         self.down(2)
         self.press()                        # Control
-        self.down(3)
+        self.down(2)
         self.press()                        # Advanced Settings
         self.assertEqual(self.display._page, 'adv')
         self.down(row)
@@ -4361,7 +4355,7 @@ class ScreenSettingsTests(KnobCase):
     def test_the_checkboxes_are_drawn_on_or_off(self):
         self.down(2)
         self.press()
-        self.down(3)
+        self.down(2)
         mark = len(self.mcu.screen_bytes)
         self.press()
         self.assertEqual(switch_rects(self.sent_since(mark)), [
@@ -4498,7 +4492,7 @@ class UnsavedSettingsTests(KnobCase):
     def test_the_first_change_says_so_and_runs_nothing(self):
         self.spin((3,) + CLOCKWISE * 2)
         self.press()                        # Control
-        self.spin((3,) + CLOCKWISE * 3)
+        self.spin((3,) + CLOCKWISE * 2)
         self.press()                        # Advanced Settings
         self.spin((3,) + CLOCKWISE * 3)
         self.press()                        # Enable Sound off

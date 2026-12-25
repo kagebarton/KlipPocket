@@ -16,7 +16,7 @@ HALTED = "halted"
 FILES, PREPARE, MOVE, TUNE = "files", "prepare", "move", "tune"
 # Opened by holding the knob, over home or whatever menu is up.
 QUICK = "quick"
-TRAMMING = "tramming"
+LEVEL, TRAMMING = "level", "tramming"
 CONTROL, TEMP, MPC, BEDPID, ADV = "control", "temp", "mpc", "bedpid", "adv"
 # The page, not the row kind INFO.
 INFO_PAGE = "info"
@@ -30,7 +30,8 @@ TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED = "tune_running", "tune_result", "tune_fa
 # Tune, Pause/Resume, Stop. The halted page is one button: a click offers the
 # restart.
 BUTTON_COUNT = {MAIN: 4, PRINT: 3, HALTED: 1}
-PRINT_BUTTON, PREPARE_BUTTON, CONTROL_BUTTON = 0, 1, 2
+# The menu each of the main page's buttons opens, in their order.
+MAIN_MENUS = (FILES, PREPARE, CONTROL, LEVEL)
 TUNE_BUTTON, PAUSE_BUTTON, STOP_BUTTON = 0, 1, 2
 
 # Visible rows of a menu, Back included.
@@ -41,7 +42,6 @@ BACK, SUBMENU, ACTION, VALUE, INFO, TOGGLE = (
 
 RESTART_QUESTION = "Restart printer?"
 
-NOT_AVAILABLE = "Not available yet"
 NOT_HOMED = "Home axes first"
 TOO_COLD = "Hotend too cold"
 NOT_WHILE_PRINTING = "Not while printing"
@@ -388,14 +388,7 @@ class Ui:
         if self.base == HALTED:
             self._push(Popup(CONFIRM_RESTART, RESTART_QUESTION))
         elif self.base == MAIN:
-            if self.button == PRINT_BUTTON:
-                self._push(self._build(FILES))
-            elif self.button == PREPARE_BUTTON:
-                self._push(self._build(PREPARE))
-            elif self.button == CONTROL_BUTTON:
-                self._push(self._build(CONTROL))
-            else:
-                self.notify(NOT_AVAILABLE, snap)
+            self._push(self._build(MAIN_MENUS[self.button]))
         elif self.button == TUNE_BUTTON:
             self._push(self._build(TUNE))
         elif self.button == PAUSE_BUTTON:
