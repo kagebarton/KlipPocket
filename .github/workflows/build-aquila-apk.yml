@@ -101,10 +101,11 @@ jobs:
             echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
           } > local.properties
 
-      # The DWIN screen's picture test. Pinned: another version may decode or
-      # draw the pictures differently.
+      # Pillow: the DWIN screen's picture test. Pinned: another version may decode
+      # or draw the pictures differently. greenlet: its stalled-knob tests, at the
+      # version the APK installs.
       - name: Python test packages
-        run: python3 -m pip install Pillow==12.1.1
+        run: python3 -m pip install Pillow==12.1.1 greenlet==3.0.1
 
       # The Python tests share no tools with Gradle, so they run alongside the
       # Kotlin tests. bundleKlipper goes first because test_beam_ext checks the
