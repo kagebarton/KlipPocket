@@ -145,6 +145,8 @@ Review: with phase 4.
   bounces). No hold while the knob is up. Then: stop the timer. Click only if the press isn't used up **and the same
   page is still open**. Otherwise a wizard that finishes between press and release would have its new question
   answered by a click meant for the old page.
+- Edges are judged by their receive times, as klippy can handle them late: up 0.5 s or more after down is a hold; a
+  down or a turn 30 ms or more after the up counts the click first; a knob timer run late waits 10 ms, once.
 - While the knob is down, turns are dropped, so a twist can't move Cancel to Confirm. Check that on
   entry to the callback, before waiting for the mutex.
 - A base page change forgets the press. In a shutdown the release never comes, and turns would stay dropped.

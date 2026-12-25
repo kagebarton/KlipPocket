@@ -273,3 +273,36 @@ Guessed:
 - **A failed mesh page that a print's start closes** loads nothing; the print's G-code has to.
 - **Virtual screen:** its autotunes now add to the pending list, as Klipper's `configfile` does.
 
+
+## Phase 4: the knob through a klippy stall (2026-12-25, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `a7669ac` | A late knob timer waits once for queued edges; presses, releases and turns judged by receive time |
+| `d91f668` | `serve.py` publishes the picture once per input |
+
+Cause: after a stall, Kalico runs the overdue hold and release timers before the callbacks queued meanwhile.
+`docs/dev/pc-harness/dwin-knob-stall.py` shows it on Kalico's own reactor. Before the fix: a hold with a bouncing
+release also clicked on the quick menu; a bouncing click clicked twice; one click, and two clicks, each became a hold.
+
+**Checked (PC):**
+
+- `dwin-knob-stall.py`, all seven cases after the fix: the holds hold once with no click, the single clicks click
+  once, the two clicks click twice.
+- New unit tests order timers and queued edges as Kalico does (`StalledKnobTests`). Seven of the eight failed on the
+  old code (a bounce across the hold time already worked); the hold-through-a-stall one fails without the new hold
+  on release.
+- `test_dwin*.py`: 528 run, OK. The whole Python suite here: 746 run, OK, 8 skipped.
+- The browser server answers a press and release.
+
+**Not checked:** the real knob, and a real stall on the phone.
+
+Guessed:
+- **Late** is more than 2 ms after the timer's time, and it then waits 10 ms, once after each edge. A stall that ends
+  within those 2 ms still runs the timer ahead of the edges.
+- **A release received 0.5 s or more after its down is a hold**, also where the hold timer never ran. So is a bounce
+  across the 0.5 s mark.
+- **A turn within 30 ms of the release** is still dropped.
+- **Two clicks in one stall:** the second acts on the page the first opens, which the user had not yet seen.
+- **Click, turn, click in one stall** can lose the last click, if the first click's draw waits on the MCU.
+- **A stall in the USB link**, unlike one in klippy, delivers both edges with one receive time: still one press.

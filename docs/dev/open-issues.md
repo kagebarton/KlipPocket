@@ -87,3 +87,12 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **Why not fixed:** it is upstream's. Fix for their report: call `restartStream()` in that catch, and give each `start()` a
   generation number so a result after `terminate()` is dropped.
 
+
+## DWIN screen: a bounce after a base page change is a new click
+
+- **Where:** `app/src/main/klipper_dwin_display/dwin_display/__init__.py`, `_refresh` calling `_forget_press`.
+- **What:** a print starting or ending forgets the knob's press. If that lands between a release and its bounce (under
+  30 ms), the bounce's down is a new press, and its release clicks on the new page.
+- **Why not fixed:** the change has to fall inside one bounce, and the click opens the page's first selection (the file
+  list from home, Tune while printing); nothing moves or heats.
+- **If it matters later:** keep the forgotten press's release time and treat a down within 30 ms of it as used up.
