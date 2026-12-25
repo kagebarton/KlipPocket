@@ -15,7 +15,7 @@ TAIL = b"\xcc\x33\xc3\x3c"
 WIDTH, HEIGHT = 272, 480
 
 # Fonts 0-9 are 6x12 ... 32x64; only the ones the screens use are named.
-FONT_6X12, FONT_8X16, FONT_10X20, FONT_12X24 = 0, 1, 2, 3
+FONT_6X12, FONT_8X16, FONT_10X20, FONT_12X24, FONT_16X32, FONT_28X56 = 0, 1, 2, 3, 5, 8
 FONT_SIZE = {
     font: (w, 2 * w) for font, w in enumerate((6, 8, 10, 12, 14, 16, 20, 24, 28, 32))
 }

@@ -1,18 +1,17 @@
 # The look: colors, geometry and the drawing helpers the screens are built from.
 # Plan: docs/dev/dwin-redesign-plan.md; positions are its mockup's (sim.js).
 from .screen import (
-    FONT_10X20, FONT_12X24, FONT_6X12, FONT_8X16, FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH,
+    FONT_10X20, FONT_12X24, FONT_16X32, FONT_28X56, FONT_6X12, FONT_8X16, FONT_SIZE, RECT_FILL,
+    RECT_FRAME, WIDTH,
 )
 
 # Colors, RGB565.
 BACKGROUND, CARD, LINE = 0x0841, 0x1905, 0x2166
 TEXT, SOFT, DIM = 0xFFFF, 0xB619, 0x8CD4
-ACCENT = 0x3DFB
+ACCENT, ACCENT_FILL, IDLE_FILL = 0x3DFB, 0x0B70, 0x29C8
 AMBER, GREEN, RED, RED_TEXT = 0xFDA8, 0x4ED0, 0xD186, 0xFBEF
 WHITE = TEXT
 TITLE_BG = 0xA804
-BAR_FILL = 0x10E4
-BUTTON_FRAME = WHITE
 HIGHLIGHT = WHITE
 POPUP_BG = 0x31E8
 POPUP_TEXT = 0xD6BA
@@ -21,13 +20,12 @@ POPUP_TEXT = 0xD6BA
 TITLE_HEIGHT = 30
 STATUS_Y = 355
 SMALL_FONT, MENU_FONT, HEAD_FONT, BIG_FONT = FONT_6X12, FONT_8X16, FONT_10X20, FONT_12X24
+UNIT_FONT, HUGE_FONT = FONT_16X32, FONT_28X56
 
 # Icon IDs in the ICO library (Marlin common/dwin_set.h).
-ICON_LOGO = 0
 ICON_PRINT, ICON_PREPARE, ICON_CONTROL, ICON_LEVEL = 1, 3, 5, 7
 ICON_HOTEND_TEMP, ICON_BED_TEMP = 9, 47
 ICON_SPEED, ICON_FAN_SPEED, ICON_FLOW, ICON_Z_OFFSET = 11, 48, 74, 12
-ICON_PRINT_TIME, ICON_REMAIN_TIME, ICON_BAR = 15, 16, 25
 # Print screen buttons; each is followed by its lit icon.
 ICON_TUNE, ICON_PAUSE, ICON_RESUME, ICON_STOP = 17, 19, 21, 23
 # Menu rows and popups.
@@ -84,14 +82,17 @@ def status_line(screen, text=None):
         centered(screen, MENU_FONT, AMBER, 0, WIDTH, STATUS_Y, text)
 
 
-def icon_button(screen, icon_id, x, y, w, h, caption, selected):
-    """One main menu button: icon (the lit one when selected), frame, caption."""
+def icon_button(screen, icon_id, x, y, w, caption, selected):
+    """A tile of a base page: its icon (the lit one when selected), which is the
+    whole tile, with the caption on it."""
     screen.icon(icon_id + selected, x, y, with_background=True)
-    if selected:
-        screen.box(RECT_FRAME, BUTTON_FRAME, x, y, w, h)
-    cx = max(0, x + (w - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2)
-    cy = y + h - 20 - FONT_SIZE[MENU_FONT][1] // 2
-    screen.string(MENU_FONT, TEXT, BACKGROUND, cx, cy, caption)
+    centered(screen, MENU_FONT, TEXT if selected else SOFT, x, w, y + 72, caption)
+
+
+def button(screen, x, y, w, caption, selected, fill=ACCENT_FILL):
+    """A text button, filled with `fill` when selected."""
+    screen.box(RECT_FILL, fill if selected else IDLE_FILL, x, y, w, BUTTON_H)
+    centered(screen, MENU_FONT, TEXT if selected else SOFT, x, w, y + 11, caption)
 
 
 def row_y(row):
