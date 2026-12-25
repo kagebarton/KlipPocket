@@ -33,7 +33,9 @@ MIN_EXTRUDE = 170.0
 PRINT_HOTEND, PRINT_BED = 215.0, 60.0
 # A print from start to end, and the slow commands, in seconds.
 PRINT_SECONDS = 600.0
-HOME_SECONDS, TRAM_SECONDS, TUNE_SECONDS = 3.0, 6.0, 8.0
+HOME_SECONDS, TRAM_SECONDS, TUNE_SECONDS, MESH_SECONDS = 3.0, 6.0, 8.0, 10.0
+# The heights a mesh finds, a row of the bed each.
+MESH = [[-0.112, -0.031, 0.048], [-0.044, 0.0, 0.093], [-0.008, 0.061, 0.137]]
 PROBE_FAILURE = "No trigger on probe after full movement"
 HALT_REASON = "Shutdown due to M112 command"
 # The screws' heights before the first turn; screw 1 is the base. Each run of
@@ -308,6 +310,14 @@ class Printer(fakes.FakePrinter):
             self.screw_heights, adjusts)
         self.screw_heights = tuple(round((z + base) / 2, 3) for z in self.screw_heights)
 
+    def cmd_G29(self, params):
+        self._take(MESH_SECONDS)
+        self._probe()
+        self.status("bed_mesh")["probed_matrix"] = MESH
+        pending = self.status("configfile")["save_config_pending_items"]
+        self.status("configfile")["save_config_pending_items"] = dict(
+            pending, **{"bed_mesh default": {"version": "1"}})
+
     def cmd_PID_CALIBRATE(self, params):
         bed = self.status("heater_bed")
         bed["target"] = float(params["TARGET"])
@@ -329,7 +339,8 @@ class Printer(fakes.FakePrinter):
             ast.literal_eval(params["VALUE"]))
 
     def cmd_SAVE_CONFIG(self, params):
-        raise Restart()
+        if params.get("RESTART") != "0":
+            raise Restart()
 
     def cmd_FIRMWARE_RESTART(self, params):
         raise Restart()

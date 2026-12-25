@@ -128,6 +128,32 @@ def tram_failed(knob):
     tram_result(knob)
 
 
+def confirm_mesh(knob):
+    level(knob)
+    knob.pick(2)
+
+
+def mesh_probing(knob):
+    confirm_mesh(knob)
+    knob.confirm()
+
+
+def mesh_result(knob):
+    mesh_probing(knob)
+    knob.wait()
+
+
+def mesh_result_also(knob):
+    knob.world.printer.status("configfile")["save_config_pending_items"] = dict(
+        pretend.PENDING["PID_CALIBRATE"], **pretend.PENDING["MPC_TUNE_HOTEND"])
+    mesh_result(knob)
+
+
+def mesh_failed(knob):
+    knob.scene("probe-fails")
+    mesh_result(knob)
+
+
 def control(knob):
     knob.pick(2)
 
@@ -244,6 +270,11 @@ PAGES = {
     "tram_result": (tram_result, "tram_result"),
     "tram_level": (tram_level, "tram_result"),
     "tram_failed": (tram_failed, "tram_failed"),
+    "confirm_mesh": (confirm_mesh, "confirm_mesh"),
+    "mesh_probing": (mesh_probing, "mesh_probing"),
+    "mesh_result": (mesh_result, "mesh_result"),
+    "mesh_result_also": (mesh_result_also, "mesh_result"),
+    "mesh_failed": (mesh_failed, "mesh_failed"),
     "control": (control, "control"),
     "temp": (temp, "temp"),
     "mpc": (mpc, "mpc"),

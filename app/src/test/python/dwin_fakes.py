@@ -210,6 +210,8 @@ def idle_objects():
         'heaters': FakeHeaters(),
         'virtual_sdcard': FakeSdcard(),
         'screws_tilt_adjust': FakeScrews(),
+        'bed_mesh': FakeObject(probed_matrix=[[]]),
+        'gcode_macro G29': object(),
         'gcode': FakeGcode(),
     }
 

@@ -20,7 +20,7 @@ from dwin_fakes import (
     FakeSdcard, FakeSocket, WouldBlock, dwin_display, idle_objects, load_klippy, screw_results,
 )
 from dwin_display import (
-    actions, info, link, menu, screen, screens, state, tram, tune, ui,
+    actions, info, link, menu, mesh, screen, screens, state, tram, tune, ui,
 )
 
 TAIL = bytes.fromhex('cc33c33c')
@@ -1589,7 +1589,7 @@ class StateLimitsTests(unittest.TestCase):
         self.assertEqual(state.limits(printer, 0.0), {
             'hotend': 285, 'bed': 110, 'max_e': 100.0,
             'x': (0.0, 220.0), 'y': (0.0, 220.0), 'z': (-2.0, 250.0),
-            'mpc': True, 'mpc_tune': False,
+            'mpc': True, 'mpc_tune': False, 'mesh': True,
             'tram': [(32.5, 32.0), (203.5, 32.0), (203.5, 203.0), (32.5, 203.0),
                      (118.0, 117.5)]})
 
@@ -1615,7 +1615,7 @@ class BuildMenuTests(unittest.TestCase):
                  for name in ('prepare', 'level', 'move', 'tune')}
         self.assertEqual(names['prepare'], [
             'Back', 'Auto Home', 'Move Axis', 'Disable Steppers', 'Cooldown'])
-        self.assertEqual(names['level'], ['Back', 'Bed Tramming', 'Babystep Z'])
+        self.assertEqual(names['level'], ['Back', 'Bed Tramming', 'Auto Bed Mesh', 'Babystep Z'])
         self.assertEqual(names['move'], ['Back', 'Move X', 'Move Y', 'Move Z', 'Extrude'])
         self.assertEqual(names['tune'], [
             'Back', 'Babystep Z', 'Speed', 'Flow', 'Hotend Temp', 'Bed Temp', 'Fan Speed'])
@@ -2095,8 +2095,8 @@ class RunnerTests(unittest.TestCase):
         self.notices = []
         self.trams = []
         self.runner = actions.Actions(
-            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.trams.append(report),
-            lambda *report: None)
+            self.printer, lambda text, _effect: self.notices.append(text),
+            lambda *report: self.trams.append(report), 0.05)
 
     def dispatch(self):
         self.printer.reactor.run_callbacks()
@@ -2663,6 +2663,208 @@ class QuickDisplayTests(KnobCase):
         self.assertEqual(self.gcode.scripts[1:], [actions.RESTORE_MOVE])
 
 
+def mesh_ui(snap=None):
+    """A Ui on the real menus, walked from the main page into Level."""
+    model = menu.Ui(real_build())
+    for _ in range(3):
+        model.turn(1, next_time(model))
+    model.click(snap or ui_snapshot())
+    return model
+
+
+def start_mesh(model, snap=None):
+    """Click Auto Bed Mesh and Confirm; the effect."""
+    snap = snap or ui_snapshot()
+    go(model, snap, 2)
+    assert screens.page_for(model) == 'confirm_mesh'
+    model.turn(-1, next_time(model))
+    return model.click(snap)
+
+
+MESH_ROWS = (('Lowest', '-0.100 mm'), ('Highest', '0.200 mm'), ('Range', '0.300 mm'))
+
+
+class MeshTextTests(unittest.TestCase):
+    def test_lowest_highest_and_range(self):
+        self.assertEqual(mesh.results([[0.0, -0.1], [0.2, 0.05]]), MESH_ROWS)
+
+    def test_no_minus_zero(self):
+        self.assertEqual(mesh.results([[-0.0001, 0.0]])[0], ('Lowest', '0.000 mm'))
+
+    def test_no_points_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, mesh.NO_MESH):
+            mesh.results([[]])
+
+    def test_what_else_saving_would_save(self):
+        self.assertEqual(mesh.also_saves({'bed_mesh default': {}}), '')
+        self.assertEqual(
+            mesh.also_saves({'heater_bed': {}, 'bed_mesh default': {}}), 'Also saves: bed PID')
+        self.assertEqual(
+            mesh.also_saves({'extruder': {}, 'heater_bed': {}}),
+            'Also saves: hotend MPC, bed PID')
+        self.assertEqual(mesh.also_saves({'probe': {}}), 'Also saves: probe')
+
+
+class MeshWizardTests(unittest.TestCase):
+    def setUp(self):
+        self.snap = ui_snapshot()
+        self.ui = mesh_ui()
+
+    def test_no_row_without_the_macro(self):
+        model = menu.Ui(real_build(mesh=False))
+        self.assertNotIn('Auto Bed Mesh', [i.caption for i in model._build('level').items])
+
+    def test_no_row_without_bed_mesh_or_the_macro_in_the_config(self):
+        for name in ('bed_mesh', 'gcode_macro G29'):
+            printer = FakePrinter()
+            printer.objects.update(idle_objects())
+            del printer.objects[name]
+            self.assertFalse(state.limits(printer, 0.0)['mesh'], name)
+
+    def test_it_asks_with_cancel_selected_then_probes(self):
+        go(self.ui, self.snap, 2)
+        self.assertEqual(
+            (screens.page_for(self.ui), self.ui.top.text, self.ui.top.yes),
+            ('confirm_mesh', 'Start bed mesh?', False))
+        self.ui.turn(-1, next_time(self.ui))
+        self.assertEqual(self.ui.click(self.snap), menu.Effect('mesh'))
+        self.assertEqual(screens.page_for(self.ui), 'mesh_probing')
+
+    def test_the_question_shows_the_beds_temperature(self):
+        go(self.ui, self.snap, 2)
+        data = draw_view(*(('confirm_mesh', make_view(
+            'confirm_mesh', ui_snapshot(bed=41), model=self.ui))))
+        self.assertIn('Bed is 41 C now', [s[2] for s in string_frames(data)])
+
+    def test_refused_while_printing(self):
+        go(self.ui, self.snap, 2)
+        self.ui.turn(-1, next_time(self.ui))
+        self.assertIsNone(self.ui.click(dict(self.snap, printing=True)))
+        self.assertEqual(screens.page_for(self.ui), 'level')
+        self.assertEqual(self.ui.status(self.snap['message']), menu.NOT_WHILE_PRINTING)
+
+    def test_the_knob_does_nothing_while_it_probes(self):
+        start_mesh(self.ui)
+        for direction in (1, -1):
+            self.assertIsNone(self.ui.turn(direction, next_time(self.ui)))
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertFalse(self.ui.hold())
+        self.assertEqual(screens.page_for(self.ui), 'mesh_probing')
+
+    def test_the_result_opens_on_save_and_returns_to_level(self):
+        start_mesh(self.ui)
+        self.ui.wizard_done(menu.MESH, MESH_ROWS)
+        self.assertEqual(screens.page_for(self.ui), 'mesh_result')
+        self.assertTrue(self.ui.top.yes)
+        self.assertEqual(self.ui.click(self.snap), menu.Effect('save_mesh'))
+        self.assertEqual(screens.page_for(self.ui), 'level')
+
+    def test_cancel_returns_to_level_and_saves_nothing(self):
+        start_mesh(self.ui)
+        self.ui.wizard_done(menu.MESH, MESH_ROWS)
+        self.ui.turn(1, next_time(self.ui))
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'level')
+
+    def test_a_failure_shows_and_back_returns_to_level(self):
+        start_mesh(self.ui)
+        self.ui.wizard_failed(menu.MESH, 'No trigger on probe')
+        self.assertEqual(screens.page_for(self.ui), 'mesh_failed')
+        self.assertIsNone(self.ui.click(self.snap))
+        self.assertEqual(screens.page_for(self.ui), 'level')
+
+    def test_another_wizards_report_does_not_land_on_it(self):
+        start_mesh(self.ui)
+        self.ui.wizard_done(menu.TRAM, ())
+        self.ui.wizard_failed(menu.BED_TUNE, 'late')
+        self.assertEqual(screens.page_for(self.ui), 'mesh_probing')
+
+
+class MeshScriptTests(unittest.TestCase):
+    def test_it_homes_only_where_not_homed(self):
+        self.assertEqual(actions.script(menu.Effect('mesh'), homed=True), 'G29')
+        self.assertEqual(actions.script(menu.Effect('mesh'), homed=False), 'G28\nG29')
+
+    def test_saving_does_not_restart(self):
+        self.assertEqual(actions.script(menu.Effect('save_mesh')), 'SAVE_CONFIG RESTART=0')
+
+
+class MeshDisplayTests(KnobCase):
+    """From the knob to the G-code and back to the screen."""
+
+    def start(self, pending=None):
+        self.printer.objects['configfile'] = FakeObject(save_config_pending_items=pending or {})
+        self.set_status('toolhead', homed_axes='xyz')
+        self.tick()
+        self.spin((3,) + CLOCKWISE * 3)
+        self.press()                                  # Level
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()                                  # Auto Bed Mesh
+        self.spin((3,) + COUNTER_CLOCKWISE)
+        self.press()                                  # Confirm
+        self.assertEqual(self.display._page, 'mesh_probing')
+
+    def finish(self):
+        self.set_status('bed_mesh', probed_matrix=[[0.0, -0.1], [0.2, 0.05]])
+        mark = len(self.mcu.screen_bytes)
+        self.printer.reactor.run_callbacks()
+        return [s[2] for s in string_frames(self.sent_since(mark))]
+
+    def save(self):
+        self.press()                                  # Save
+        self.printer.reactor.run_callbacks()
+        mark = len(self.mcu.screen_bytes)
+        self.tick()
+        return [s[2] for s in string_frames(self.sent_since(mark))]
+
+    def test_a_mesh_is_shown_then_saved(self):
+        self.start()
+        texts = self.finish()
+        self.assertEqual(self.display._page, 'mesh_result')
+        for text in ('-0.100 mm', '0.200 mm', '0.300 mm', 'Save mesh?'):
+            self.assertIn(text, texts)
+        self.assertFalse([t for t in texts if t.startswith('Also saves')])
+        self.assertIn(actions.MESH_SAVED, self.save())
+        self.assertEqual(self.gcode.scripts, ['G29', 'SAVE_CONFIG RESTART=0'])
+        self.assertEqual(self.display._page, 'level')
+
+    def test_other_pending_values_are_named_under_it(self):
+        self.start({'heater_bed': {'pid_kp': '1'}, 'bed_mesh default': {}})
+        self.assertIn('Also saves: bed PID', self.finish())
+
+    def test_cancel_saves_nothing(self):
+        self.start()
+        self.finish()
+        self.spin((3,) + CLOCKWISE)
+        self.press()                                  # Cancel
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, ['G29'])
+        self.assertEqual(self.display._page, 'level')
+
+    def test_a_failed_save_says_why(self):
+        self.gcode.fail['SAVE_CONFIG RESTART=0'] = CommandError('Unable to write config file')
+        self.start()
+        self.finish()
+        with self.assertLogs(level='INFO'):
+            texts = self.save()
+        self.assertIn('Unable to write config file', texts)
+        self.assertNotIn(actions.MESH_SAVED, texts)
+
+    def test_a_failed_probing_shows_kalicos_message(self):
+        self.gcode.fail['G29'] = CommandError('No trigger on probe')
+        self.start()
+        with self.assertLogs(level='INFO'):
+            texts = self.finish()
+        self.assertEqual(self.display._page, 'mesh_failed')
+        self.assertIn('No trigger on probe', texts)
+
+    def test_no_mesh_left_is_a_failure(self):
+        self.start()
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.display._page, 'mesh_failed')
+        self.assertEqual(self.display._ui.top.message, mesh.NO_MESH)
+
+
 class InputRulesTests(KnobCase):
     def test_ignored_after_the_screen_is_given_up_on(self):
         self.display._stopped = True
@@ -3136,10 +3338,10 @@ class TramRunnerTests(unittest.TestCase):
         self.results = screw_results((1.0, 1.2, 0.8, 1.0))
         self.printer.objects['screws_tilt_adjust'] = FakeScrews(self.results)
         self.set_homed('xyz')
-        self.notices, self.reports, self.tunes = [], [], []
+        self.notices, self.reports = [], []
         self.runner = actions.Actions(
-            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: self.reports.append(report),
-            lambda *report: self.tunes.append(report))
+            self.printer, lambda text, _effect: self.notices.append(text),
+            lambda kind, result, note, message: self.reports.append((result, message)), 0.05)
 
     def set_homed(self, axes):
         self.printer.objects['toolhead'].status['homed_axes'] = axes
@@ -3151,7 +3353,7 @@ class TramRunnerTests(unittest.TestCase):
     def test_the_results_are_reported_after_the_probing(self):
         self.run_effect('tram')
         self.assertEqual(self.gcode.scripts, ['BED_MESH_CLEAR\nSCREWS_TILT_CALCULATE'])
-        self.assertEqual(self.reports, [(self.results, None)])
+        self.assertEqual(self.reports, [(tram.evaluate(self.results, 0.05), None)])
         self.assertEqual(self.notices, [])
 
     def test_an_unhomed_printer_is_homed_first(self):
@@ -3293,7 +3495,7 @@ class TramMeshReloadTests(unittest.TestCase):
     def test_the_wizard_makes_leaving_reload_once(self):
         model = tram_ui()
         start_wizard(model)
-        model.tram_done(LEVEL_CORNERS)
+        model.wizard_done(menu.TRAM, LEVEL_CORNERS)
         model.click(ui_snapshot())                      # Done, back to the menu
         self.assertEqual(screens.page_for(model), 'tramming')
         self.assertEqual(self.back(model), menu.Effect('mesh_load'))
@@ -3349,41 +3551,41 @@ class TramWizardTests(unittest.TestCase):
 
     def test_results_open_on_again_unless_all_are_ok(self):
         start_wizard(self.ui)
-        self.ui.tram_done(OFF_CORNERS)
+        self.ui.wizard_done(menu.TRAM, OFF_CORNERS)
         self.assertEqual(screens.page_for(self.ui), 'tram_result')
-        self.assertTrue(self.ui.top.again)
+        self.assertTrue(self.ui.top.yes)
         self.ui.reset(menu.MAIN)
         self.ui = tram_ui()
         start_wizard(self.ui)
-        self.ui.tram_done(LEVEL_CORNERS)
-        self.assertFalse(self.ui.top.again)
+        self.ui.wizard_done(menu.TRAM, LEVEL_CORNERS)
+        self.assertFalse(self.ui.top.yes)
 
     def test_again_probes_without_a_popup(self):
         start_wizard(self.ui)
-        self.ui.tram_done(OFF_CORNERS)
+        self.ui.wizard_done(menu.TRAM, OFF_CORNERS)
         self.assertEqual(self.ui.click(self.snap), menu.Effect('tram'))
         self.assertEqual(screens.page_for(self.ui), 'tram_probing')
-        self.assertEqual(self.ui.top.corners, ())
+        self.assertEqual(self.ui.top.result, ())
 
     def test_done_goes_back_to_the_tramming_menu(self):
         start_wizard(self.ui)
-        self.ui.tram_done(OFF_CORNERS)
+        self.ui.wizard_done(menu.TRAM, OFF_CORNERS)
         self.ui.turn(1, 30.0)
-        self.assertFalse(self.ui.top.again)
+        self.assertFalse(self.ui.top.yes)
         self.assertIsNone(self.ui.click(self.snap))
         self.assertEqual(screens.page_for(self.ui), 'tramming')
         self.assertEqual(self.ui.top.selected, 1)
 
     def test_the_knob_moves_between_again_and_done(self):
         start_wizard(self.ui)
-        self.ui.tram_done(OFF_CORNERS)
+        self.ui.wizard_done(menu.TRAM, OFF_CORNERS)
         self.ui.turn(1, 30.0)
         self.ui.turn(-1, 31.0)
-        self.assertTrue(self.ui.top.again)
+        self.assertTrue(self.ui.top.yes)
 
     def test_a_failure_shows_and_back_returns_to_the_menu(self):
         start_wizard(self.ui)
-        self.ui.tram_failed('Probe failed')
+        self.ui.wizard_failed(menu.TRAM, 'Probe failed')
         self.assertEqual(screens.page_for(self.ui), 'tram_failed')
         self.assertEqual(self.ui.top.message, 'Probe failed')
         self.ui.turn(1, 30.0)
@@ -3393,13 +3595,13 @@ class TramWizardTests(unittest.TestCase):
     def test_a_late_report_after_a_reset_or_off_the_probing_page_is_ignored(self):
         start_wizard(self.ui)
         self.ui.reset(menu.PRINT)
-        self.ui.tram_done(OFF_CORNERS)
-        self.ui.tram_failed('late')
+        self.ui.wizard_done(menu.TRAM, OFF_CORNERS)
+        self.ui.wizard_failed(menu.TRAM, 'late')
         self.assertIsNone(self.ui.top)
         ui_ = tram_ui()
         start_wizard(ui_)
-        ui_.tram_done(OFF_CORNERS)
-        ui_.tram_failed('again')
+        ui_.wizard_done(menu.TRAM, OFF_CORNERS)
+        ui_.wizard_failed(menu.TRAM, 'again')
         self.assertEqual(screens.page_for(ui_), 'tram_result')
 
 
@@ -3412,11 +3614,12 @@ class TramPageTests(unittest.TestCase):
         model = tram_ui()
         start_wizard(model)
         if phase == 'result':
-            model.tram_done(OFF_CORNERS)
+            model.wizard_done(menu.TRAM, OFF_CORNERS)
         elif phase == 'level':
-            model.tram_done(LEVEL_CORNERS)
+            model.wizard_done(menu.TRAM, LEVEL_CORNERS)
         elif phase == 'failed':
-            model.tram_failed(
+            model.wizard_failed(
+                menu.TRAM,
                 'Probe triggered prior to movement, which is a long message that must be '
                 'cut to fit the page, however long Kalico makes it, and then some more')
         return self.view(model)
@@ -3494,7 +3697,7 @@ class TramPageTests(unittest.TestCase):
     def test_the_selection_change_redraws_only_the_buttons(self):
         model = tram_ui()
         start_wizard(model)
-        model.tram_done(OFF_CORNERS)
+        model.wizard_done(menu.TRAM, OFF_CORNERS)
         page, before = self.view(model)
         model.turn(1, 30.0)
         _, after = self.view(model)
@@ -3516,7 +3719,7 @@ class TramPageTests(unittest.TestCase):
     def test_a_very_long_message_ends_in_dots(self):
         model = tram_ui()
         start_wizard(model)
-        model.tram_failed('word ' * 100)
+        model.wizard_failed(menu.TRAM, 'word ' * 100)
         page, view = self.view(model)
         lines = [s for s in string_frames(draw_view(page, view)) if s[1] >= 130 and s[1] < 250]
         self.assertEqual(len(lines), 6)
@@ -3569,7 +3772,7 @@ class TramDisplayTests(KnobCase):
         KnobCase.setUp(self)
         self.start()
         self.finish((1.0, 1.2, 0.8, 1.0))
-        self.assertTrue(tram.leveled(self.display._ui.top.corners))
+        self.assertTrue(tram.leveled(self.display._ui.top.result))
         self.options = dict(KNOB, tramming_tolerance=0.0)
         with self.assertRaises(ConfigError):
             KnobCase.setUp(self)
@@ -3912,13 +4115,13 @@ class AutotuneFlowTests(unittest.TestCase):
 
     def test_the_result_asks_to_save_with_cancel_selected(self):
         start_tune(self.model)
-        self.model.tune_done((('Kp', '22.865'),))
+        self.model.wizard_done(menu.BED_TUNE, (('Kp', '22.865'),))
         self.assertEqual(screens.page_for(self.model), 'tune_result')
         self.assertFalse(self.model.top.yes)
 
     def test_confirm_saves(self):
         start_tune(self.model)
-        self.model.tune_done((('Kp', '22.865'),))
+        self.model.wizard_done(menu.BED_TUNE, (('Kp', '22.865'),))
         self.model.turn(-1, next_time(self.model))
         self.assertTrue(self.model.top.yes)
         self.assertEqual(self.model.click(self.snap), menu.Effect('save_config'))
@@ -3926,7 +4129,7 @@ class AutotuneFlowTests(unittest.TestCase):
 
     def test_cancel_leaves_the_values_pending(self):
         start_tune(self.model)
-        self.model.tune_done((('Kp', '22.865'),))
+        self.model.wizard_done(menu.BED_TUNE, (('Kp', '22.865'),))
         self.model.turn(-1, next_time(self.model))
         self.model.turn(1, next_time(self.model))
         self.assertIsNone(self.model.click(self.snap))
@@ -3934,7 +4137,7 @@ class AutotuneFlowTests(unittest.TestCase):
 
     def test_a_failure_shows_and_back_returns_to_the_menu(self):
         start_tune(self.model)
-        self.model.tune_failed('Heater not heating')
+        self.model.wizard_failed(menu.BED_TUNE, 'Heater not heating')
         self.assertEqual(screens.page_for(self.model), 'tune_failed')
         self.assertEqual(self.model.top.message, 'Heater not heating')
         self.assertIsNone(self.model.click(self.snap))
@@ -3951,13 +4154,13 @@ class AutotuneFlowTests(unittest.TestCase):
     def test_a_late_report_after_a_reset_or_off_the_running_page_is_ignored(self):
         start_tune(self.model)
         self.model.reset(menu.PRINT)
-        self.model.tune_done((('Kp', '1'),))
-        self.model.tune_failed('late')
+        self.model.wizard_done(menu.BED_TUNE, (('Kp', '1'),))
+        self.model.wizard_failed(menu.BED_TUNE, 'late')
         self.assertIsNone(self.model.top)
         model = tune_ui()
         start_tune(model)
-        model.tune_done((('Kp', '1'),))
-        model.tune_failed('again')
+        model.wizard_done(menu.BED_TUNE, (('Kp', '1'),))
+        model.wizard_failed(menu.BED_TUNE, 'again')
         self.assertEqual(screens.page_for(model), 'tune_result')
 
 
@@ -4002,8 +4205,8 @@ class TuneRunnerTests(unittest.TestCase):
         self.printer.objects['configfile'] = FakeObject(save_config_pending_items=self.pending)
         self.notices, self.tunes = [], []
         self.runner = actions.Actions(
-            self.printer, lambda text, _effect: self.notices.append(text), lambda *report: None,
-            lambda *report: self.tunes.append(report))
+            self.printer, lambda text, _effect: self.notices.append(text),
+            lambda kind, result, note, message: self.tunes.append((result, message)), 0.05)
 
     def run_effect(self, *effect):
         self.runner.run(menu.Effect(*effect))
@@ -4108,7 +4311,7 @@ class ControlPageTests(unittest.TestCase):
 
     def test_the_result_lists_the_values_and_asks(self):
         model = self.tuning()
-        model.tune_done((('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')))
+        model.wizard_done(menu.BED_TUNE, (('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')))
         data = draw_view(*self.page(model))
         frames = string_frames(data)
         self.assertEqual(frames[0][2], 'Bed PID')
@@ -4120,7 +4323,7 @@ class ControlPageTests(unittest.TestCase):
 
     def test_the_result_values_end_at_the_same_column(self):
         model = self.tuning()
-        model.tune_done((('Kp', '22.865'), ('Ki', '1.2')))
+        model.wizard_done(menu.BED_TUNE, (('Kp', '22.865'), ('Ki', '1.2')))
         frames = string_frames(draw_view(*self.page(model)))
         ends = [f[0] + 10 * len(f[2]) for f in frames if f[2] in ('22.865', '1.2')]
         self.assertEqual(ends, [252, 252])
@@ -4131,16 +4334,16 @@ class ControlPageTests(unittest.TestCase):
             'ambient_transfer': '1.23456e-05',
             'fan_ambient_transfer': '0.101830, 0.150000, 0.200000'}}
         model = self.tuning()
-        model.tune_done(tune.results(tune.MPC, pending))
+        model.wizard_done(menu.BED_TUNE, tune.results(tune.MPC, pending))
         frames = string_frames(draw_view(*self.page(model)))
-        for caption, text in model.top.rows:
+        for caption, text in model.top.result:
             left = next(f for f in frames if f[2] == caption)
             right = next(f for f in frames if f[2] == text and f[1] == left[1] - 2)
             self.assertGreaterEqual(right[0], left[0] + 8 * len(caption))
 
     def test_the_selected_button_follows_the_knob(self):
         model = self.tuning()
-        model.tune_done((('Kp', '1'),))
+        model.wizard_done(menu.BED_TUNE, (('Kp', '1'),))
         page, before = self.page(model)
         model.turn(-1, next_time(model))
         after = make_view(page, ui_snapshot(), model=model)
@@ -4148,7 +4351,7 @@ class ControlPageTests(unittest.TestCase):
 
     def test_the_failure_page_shows_the_message(self):
         model = self.tuning()
-        model.tune_failed('Heater heater_bed not heating at expected rate')
+        model.wizard_failed(menu.BED_TUNE, 'Heater heater_bed not heating at expected rate')
         frames = string_frames(draw_view(*self.page(model)))
         texts = [f[2] for f in frames]
         self.assertEqual(texts[:2], ['Bed PID autotune', 'Autotune failed'])

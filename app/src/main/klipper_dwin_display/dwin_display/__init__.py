@@ -6,7 +6,7 @@
 import logging
 import time
 
-from . import info, menu, screens, state, tram
+from . import info, menu, screens, state
 from .actions import Actions
 from .link import Link
 from .screen import TAIL, Screen
@@ -88,7 +88,7 @@ class DwinDisplay:
         # Whether the notice that settings are not saved has been shown.
         self._told_unsaved = False
         self._actions = Actions(
-            self.printer, self._on_failed, self._on_tram, self._on_tune)
+            self.printer, self._on_notice, self._on_report, self._tolerance)
         self._beeper = None
         self._beep_end = 0.0
         # The knob after a shutdown: the timer that polls the firmware's
@@ -377,34 +377,15 @@ class DwinDisplay:
             return
         self._actions.run(effect, self._ui.base)
 
-    def _on_failed(self, message, effect):
-        """A script failed: take back what the menu counted, and say why on the
-        status line. Jobs come only from input, which waits for the first
-        snapshot, so there is one."""
+    def _on_notice(self, message, effect):
+        """Say on the status line why `effect`'s script failed, taking back what
+        the menu counted, or what it did. Jobs come only from input, which waits
+        for the first snapshot, so there is one."""
         self._ui.refused(effect)
         self._ui.notify(message, self._snap)
 
-    def _on_tram(self, results, message):
-        """The wizard's probing ended: show Kalico's results, or the failure."""
-        def show():
-            failure = message
-            if failure is None:
-                try:
-                    self._ui.tram_done(tram.evaluate(results, self._tolerance))
-                except ValueError as e:
-                    failure = str(e)
-            if failure is not None:
-                self._ui.tram_failed(failure)
-        self._on_report(show)
-
-    def _on_tune(self, rows, message):
-        """An autotune ended: show its new values, or the failure."""
-        self._on_report(
-            lambda: self._ui.tune_failed(message) if message else self._ui.tune_done(rows)
-        )
-
-    def _on_report(self, show):
-        """Run `show()` on the UI for a wizard's report, and draw the result."""
+    def _on_report(self, kind, result, note, failure):
+        """A wizard's job ended: show its result, or the failure, and draw it."""
         with self._mutex:
             # Not _accepts_input: a report is taken in shutdown too, where its
             # draw brings up the halted page.
@@ -413,7 +394,10 @@ class DwinDisplay:
             now = self.reactor.monotonic()
             self._wake(now)
             try:
-                show()
+                if failure:
+                    self._ui.wizard_failed(kind, failure)
+                else:
+                    self._ui.wizard_done(kind, result, note)
             except Exception:
                 self._failed()
                 return

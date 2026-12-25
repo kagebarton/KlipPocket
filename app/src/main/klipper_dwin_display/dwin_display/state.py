@@ -3,7 +3,7 @@
 # Values are rounded the way they are drawn, so two snapshots differ in a key
 # exactly when that field would look different on the screen.
 
-from . import tram, tune
+from . import mesh, tram, tune
 
 PRINTING_STATES = ("printing", "paused")
 # Remaining time is extrapolated from progress, which means nothing at first.
@@ -130,7 +130,8 @@ def limits(printer, eventtime):
     (minimum, maximum), the longest single extruder move and, if
     [screws_tilt_adjust] has the four screws, the nozzle positions of the
     tramming moves (tram.nozzle_positions), else None, and whether the engine
-    has MPC (`mpc`) and the config the macro that autotunes it (`mpc_tune`)."""
+    has MPC (`mpc`), the config the macro that autotunes it (`mpc_tune`), and a
+    [bed_mesh] with the macro that probes it (`mesh`)."""
     heaters = printer.lookup_object("heaters")
     toolhead = printer.lookup_object("toolhead").get_status(eventtime)
     found = {
@@ -145,6 +146,8 @@ def limits(printer, eventtime):
     gcode = printer.lookup_object("gcode")
     found["mpc"] = "MPC_CALIBRATE" in gcode.ready_gcode_handlers
     found["mpc_tune"] = printer.lookup_object("gcode_macro " + tune.MPC_MACRO, None) is not None
+    found["mesh"] = (printer.lookup_object("bed_mesh", None) is not None
+                     and printer.lookup_object("gcode_macro " + mesh.MACRO, None) is not None)
     found["tram"] = None
     if screws is not None and len(screws.screws) == len(tram.CORNERS):
         found["tram"] = tram.nozzle_positions(

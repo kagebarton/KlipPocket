@@ -34,6 +34,8 @@ ICON_MOVE_X, ICON_MOVE_Y, ICON_MOVE_Z, ICON_EXTRUDER = 35, 36, 37, 38
 ICON_TEMPERATURE, ICON_REBOOT, ICON_CONTACT = 40, 44, 57
 # Bed Tramming.
 ICON_STEP = 54
+# Auto Bed Mesh (ProUI: ICON_Mesh).
+ICON_MESH = 203
 # Advanced Settings and its rows (ProUI: ICON_AdvSet, ICON_RemainTime,
 # ICON_Motion, and its custom ICON_Brightness).
 ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 94, 41
