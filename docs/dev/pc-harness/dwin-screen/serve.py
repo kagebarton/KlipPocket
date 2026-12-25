@@ -105,7 +105,6 @@ class LiveReactor(pretend.Reactor):
                 # The time it came in: the encoder's acceleration goes by it.
                 self.now = max(self.now, self.app.clock())
                 self.app.handle(name)
-                self.app.publish()
                 # It may have set a timer due before `until`.
                 return
         self.now = max(self.now, until)
