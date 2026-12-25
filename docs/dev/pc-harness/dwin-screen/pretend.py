@@ -87,16 +87,18 @@ class Reactor(fakes.FakeReactor):
         while True:
             self.run_callbacks()
             due, handle = min((waketime, i) for i, (_, waketime) in enumerate(self.timers))
-            if due > end:
+            if due <= min(self.now, end):
+                callback = self.timers[handle][0]
+                self.update_timer(handle, self.NEVER)
+                self.update_timer(handle, callback(self.now))
+            elif self.now < end:
+                self.wait(min(due, end))
+            else:
                 break
-            self.wait(max(due, self.now))
-            callback = self.timers[handle][0]
-            self.update_timer(handle, self.NEVER)
-            self.update_timer(handle, callback(self.now))
-        self.wait(end)
 
     def wait(self, until):
-        """Let time pass; the server overrides it to wait in real time."""
+        """Let time pass, to `until` at most; the server overrides it to wait in
+        real time, and to return early for an input."""
         self.now = max(self.now, until)
 
 
@@ -398,6 +400,15 @@ class World:
         # After a shutdown the firmware counts presses, not releases.
         if not self.printer.is_shutdown():
             self._knob_button(0)
+
+    def count_release(self):
+        """Let a release count now, running nothing it queues, so the next
+        picture is of the page the click opened. run() would also do it, and
+        then whatever job the click started."""
+        handle = self.display._release_timer
+        callback, waketime = self.reactor.timers[handle]
+        if waketime < self.reactor.NEVER:
+            self.reactor.update_timer(handle, callback(self.reactor.now))
 
     def _knob_button(self, down):
         self.printer.objects["buttons"].clicks[0][1](self.reactor.now, down)

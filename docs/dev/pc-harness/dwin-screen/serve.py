@@ -95,18 +95,19 @@ class LiveReactor(pretend.Reactor):
 
     def wait(self, until):
         self.app.publish()
-        while True:
-            left = until - self.app.clock()
-            if left <= 0:
-                break
+        left = until - self.app.clock()
+        if left > 0:
             try:
                 name = self.app.inputs.get(timeout=left)
             except queue.Empty:
-                break
-            # The time it came in: the encoder's acceleration goes by it.
-            self.now = max(self.now, self.app.clock())
-            self.app.handle(name)
-            self.app.publish()
+                pass
+            else:
+                # The time it came in: the encoder's acceleration goes by it.
+                self.now = max(self.now, self.app.clock())
+                self.app.handle(name)
+                self.app.publish()
+                # It may have set a timer due before `until`.
+                return
         self.now = max(self.now, until)
 
 
