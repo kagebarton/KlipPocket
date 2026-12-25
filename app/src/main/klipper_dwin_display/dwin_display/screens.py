@@ -23,13 +23,13 @@ POPUPS = (
 )
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
-# position. ProUI's 110x100 cells in a 2x2 grid.
-BUTTON_W, BUTTON_H = 110, 100
+# position. The icons are 110x100 tiles.
+BUTTON_W = 110
 BUTTONS = (
-    ("Print", ui.ICON_PRINT, 17, 110),
-    ("Prepare", ui.ICON_PREPARE, 145, 110),
-    ("Control", ui.ICON_CONTROL, 17, 226),
-    ("Level", ui.ICON_LEVEL, 145, 226),
+    ("Print", ui.ICON_PRINT, 20, 50),
+    ("Prepare", ui.ICON_PREPARE, 142, 50),
+    ("Control", ui.ICON_CONTROL, 20, 162),
+    ("Level", ui.ICON_LEVEL, 142, 162),
 )
 
 # The print screen's buttons: caption, first icon, x. The middle one turns
@@ -39,7 +39,7 @@ PRINT_BUTTONS = (
     ("Pause", ui.ICON_PAUSE, 96),
     ("Stop", ui.ICON_STOP, 184),
 )
-PRINT_BUTTON_Y, PRINT_BUTTON_W, PRINT_BUTTON_H = 232, 80, 100
+PRINT_BUTTON_Y, PRINT_BUTTON_W = 214, 80
 
 # A heater this many degrees below its target is still heating.
 HEATING_MARGIN = 2
@@ -56,9 +56,14 @@ AXES = ("x", "y", "z")
 AXIS_X, AXIS_STEP, AXIS_Y, AXIS_CHARS = 10, 88, 458, 7
 NOT_HOMED = "--"
 
-HEADER_Y = 60
+# The print page: the file's name, the percentage beside the two times (each
+# padded to TIME_CHARS from TIME_X), the progress bar.
+HEADER_Y = 44
 HEADER_CHARS = 30
-BAR_X, BAR_Y, BAR_W, BAR_H = 15, 93, 240, 20
+PERCENT_X, PERCENT_Y, PERCENT_W = 16, 70, 113
+TIME_CAPTION_X, TIME_X, TIME_CHARS = 130, 188, 6
+TIMES = (("Elapsed", "elapsed_min", 72), ("Left", "remaining_min", 100))
+BAR_X, BAR_Y, BAR_W, BAR_H = 12, 148, 248, 12
 
 
 # A file name in the list is cut here (ProUI MENU_CHAR_LIMIT).
@@ -102,8 +107,9 @@ TRAM_BACK_X, TRAM_BACK_Y = 86, 300
 # failure page, its top and how many lines fit.
 MESSAGE_CHARS, MESSAGE_STEP = 32, 20
 FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES = 130, 6
-# The halted page: the reason, then what to do.
-HALT_REASON_Y, HALT_REASON_LINES, HALT_HINT_Y = 80, 5, 220
+# The halted page: the reason, then what to do, a button where the knob works.
+HALT_REASON_Y, HALT_REASON_LINES = 122, 5
+HALT_BUTTON_X, HALT_BUTTON_Y, HALT_BUTTON_W = 56, 240, 160
 
 # An autotune's pages. The running page's temperature line; the result's value
 # rows (caption at the left, text ending at the right) and its question.
@@ -417,23 +423,19 @@ def _differs(snap, prev, *keys):
 
 def _main_frame(screen, view):
     ui.title_bar(screen, MACHINE_NAME)
-    screen.icon(ui.ICON_LOGO, 71, 52)
     for i in range(len(BUTTONS)):
         _main_button(screen, i, i == view["button"])
 
 
 def _main_button(screen, i, selected):
     caption, icon, x, y = BUTTONS[i]
-    ui.icon_button(screen, icon, x, y, BUTTON_W, BUTTON_H, caption, selected)
+    ui.icon_button(screen, icon, x, y, BUTTON_W, caption, selected)
 
 
 def _print_frame(screen, view):
-    ui.title_bar(screen, "Printing...")
-    screen.icon(ui.ICON_PRINT_TIME, 15, 173)
-    screen.icon(ui.ICON_REMAIN_TIME, 150, 171)
-    screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 46, 173, "Print Time")
-    screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 181, 173, "Remaining")
-    screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 142, 133, "%")
+    ui.title_bar(screen, MACHINE_NAME)
+    for caption, _, y in TIMES:
+        screen.string(ui.MENU_FONT, ui.DIM, ui.BACKGROUND, TIME_CAPTION_X, y + 4, caption)
     for i in range(len(PRINT_BUTTONS)):
         _print_button(screen, i, view, i == view["button"])
 
@@ -442,9 +444,7 @@ def _print_button(screen, i, snap, selected):
     caption, icon, x = PRINT_BUTTONS[i]
     if i == PAUSE_BUTTON and snap["paused"]:
         caption, icon = "Resume", ui.ICON_RESUME
-    ui.icon_button(
-        screen, icon, x, PRINT_BUTTON_Y, PRINT_BUTTON_W, PRINT_BUTTON_H, caption, selected
-    )
+    ui.icon_button(screen, icon, x, PRINT_BUTTON_Y, PRINT_BUTTON_W, caption, selected)
 
 
 def _heating(view, heater):
@@ -515,37 +515,35 @@ def _fields(view):
     return fields
 
 
-def _hhmm(minutes):
-    return "%02d:%02d " % (minutes // 60, minutes % 60)
-
-
 def _print_values(screen, snap, prev):
     if _differs(snap, prev, "filename"):
         name = snap["filename"][:HEADER_CHARS]
-        screen.rectangle(RECT_FILL, ui.BACKGROUND, 0, HEADER_Y, WIDTH, HEADER_Y + 16)
-        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HEADER_Y, name)
+        screen.box(RECT_FILL, ui.BACKGROUND, 0, HEADER_Y, WIDTH, FONT_SIZE[ui.MENU_FONT][1])
+        ui.centered(screen, ui.MENU_FONT, ui.SOFT, 0, WIDTH, HEADER_Y, name)
     if _differs(snap, prev, "percent"):
-        # The bar icon is the full bar; the unfinished part is painted over it.
-        percent = snap["percent"]
-        screen.icon(ui.ICON_BAR, BAR_X, BAR_Y, with_background=True)
-        screen.rectangle(
-            RECT_FILL, ui.BAR_FILL, BAR_X + 1 + percent * BAR_W // 100, BAR_Y,
-            BAR_X + BAR_W + 1, BAR_Y + BAR_H - 1,
-        )
+        # The sign follows the number, so both go when the number changes.
+        text = "%d" % snap["percent"]
+        width, height = FONT_SIZE[ui.HUGE_FONT]
+        screen.box(RECT_FILL, ui.BACKGROUND, PERCENT_X, PERCENT_Y, PERCENT_W, height)
+        screen.string(ui.HUGE_FONT, ui.TEXT, ui.BACKGROUND, PERCENT_X, PERCENT_Y, text)
         screen.string(
-            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 117, 133, "%3d" % percent, show_bg=True
+            ui.UNIT_FONT, ui.DIM, ui.BACKGROUND, PERCENT_X + 4 + len(text) * width,
+            PERCENT_Y + 20, "%",
         )
-    if _differs(snap, prev, "elapsed_min"):
-        screen.string(
-            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 47, 192, _hhmm(snap["elapsed_min"]),
-            show_bg=True,
-        )
-    if _differs(snap, prev, "remaining_min"):
-        left = snap["remaining_min"]
-        screen.string(
-            ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, 181, 192,
-            " " * 6 if left is None else _hhmm(left), show_bg=True,
-        )
+    if _differs(snap, prev, "percent", "paused"):
+        screen.box(RECT_FILL, ui.LINE, BAR_X, BAR_Y, BAR_W, BAR_H)
+        done = round(BAR_W * snap["percent"] / 100)
+        if done:
+            color = ui.AMBER if snap["paused"] else ui.ACCENT
+            screen.box(RECT_FILL, color, BAR_X, BAR_Y, done, BAR_H)
+    for _, key, y in TIMES:
+        if _differs(snap, prev, key):
+            minutes = snap[key]
+            text = "--:--" if minutes is None else "%02d:%02d" % divmod(minutes, 60)
+            screen.string(
+                ui.BIG_FONT, ui.TEXT, ui.BACKGROUND, TIME_X, y, text.rjust(TIME_CHARS),
+                show_bg=True,
+            )
 
 
 def _button_changes(screen, page, view, prev):
@@ -640,14 +638,20 @@ def _wrapped(screen, message, y, max_lines):
         lines = lines[:max_lines]
         lines[-1] = lines[-1][:MESSAGE_CHARS - 3] + "..."
     for i, text in enumerate(lines):
-        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, y + MESSAGE_STEP * i, text)
+        ui.centered(screen, ui.MENU_FONT, ui.SOFT, 0, WIDTH, y + MESSAGE_STEP * i, text)
 
 
 def _halted_frame(screen, view):
-    ui.title_bar(screen, "Printer halted")
+    ui.title_bar(screen, MACHINE_NAME)
+    ui.centered(screen, ui.BIG_FONT, ui.RED_TEXT, 0, WIDTH, 70, "Printer halted")
     _wrapped(screen, view["halt_reason"], HALT_REASON_Y, HALT_REASON_LINES)
-    hint = "Click to restart" if view["can_restart"] else "FIRMWARE_RESTART from Mainsail"
-    ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, HALT_HINT_Y, hint)
+    if view["can_restart"]:
+        ui.button(
+            screen, HALT_BUTTON_X, HALT_BUTTON_Y, HALT_BUTTON_W, "Click to restart", True)
+    else:
+        ui.centered(
+            screen, ui.MENU_FONT, ui.SOFT, 0, WIDTH, HALT_BUTTON_Y + 11,
+            "FIRMWARE_RESTART from Mainsail")
 
 
 def _failed_frame(screen, title, heading, message):

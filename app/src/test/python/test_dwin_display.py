@@ -309,16 +309,16 @@ class MainMenuTests(unittest.TestCase):
         for caption in (b'Print', b'Prepare', b'Control', b'Level'):
             self.assertIn(caption, data)
 
-    def test_only_the_selected_button_is_lit_and_framed(self):
+    def test_only_the_selected_button_is_lit(self):
         for selected, (_, icon, x, y) in enumerate(screens.BUTTONS):
             frames = split_frames(self.draw(selected))
             lit = [f for f in frames if f[:2] == b'\xaa\x23' and f[6] == 0x89]
             self.assertEqual(sorted(f[7] for f in lit),
                              sorted(b[1] + (i == selected) for i, b in enumerate(screens.BUTTONS)))
-            frames_drawn = [f for f in frames if f[:3] == b'\xaa\x05\x00']
-            self.assertEqual(len(frames_drawn), 1)
-            self.assertEqual(int.from_bytes(frames_drawn[0][5:7], 'big'), x)
-            self.assertEqual(int.from_bytes(frames_drawn[0][7:9], 'big'), y)
+            captions = {text: color for _, _, text, color, _, _ in string_frames(self.draw(selected))}
+            self.assertEqual(
+                [captions[b[0]] == ui.TEXT for b in screens.BUTTONS],
+                [i == selected for i in range(len(screens.BUTTONS))])
 
     def test_everything_is_on_the_screen(self):
         for frame in split_frames(self.draw()):
@@ -353,7 +353,7 @@ class MainMenuTests(unittest.TestCase):
 
     def test_long_caption_stays_on_the_screen(self):
         s = screen.Screen()
-        ui.icon_button(s, ui.ICON_PRINT, 0, 0, 20, 100, 'Much too long', False)
+        ui.icon_button(s, ui.ICON_PRINT, 0, 0, 20, 'Much too long', False)
         text = split_frames(s.take())[-1]
         self.assertEqual(int.from_bytes(text[7:9], 'big'), 0)
 
@@ -577,12 +577,13 @@ class PageTests(unittest.TestCase):
     def test_print_page_shows_its_fields(self):
         data = self.draw(screens.PRINT, print_snapshot(percent=42, elapsed_min=75, remaining_min=None))
         shown = {(x, y): text for x, y, text in strings(data)}
-        self.assertEqual(shown[(117, 133)], ' 42')
-        self.assertEqual(shown[(47, 192)], '01:15 ')
-        self.assertEqual(shown[(181, 192)], '      ')
-        names = [t for _, y, t in strings(data) if y == 60]
+        self.assertEqual(shown[(16, 70)], '42')
+        self.assertEqual(shown[(76, 90)], '%')
+        self.assertEqual(shown[(188, 72)], ' 01:15')
+        self.assertEqual(shown[(188, 100)], ' --:--')
+        names = [t for _, y, t in strings(data) if y == screens.HEADER_Y]
         self.assertEqual(names, ['benchy.gcode'])
-        for text in ('Printing...', 'Print Time', 'Remaining', 'Tune', 'Pause', 'Stop'):
+        for text in ('Aquila', 'Elapsed', 'Left', 'Tune', 'Pause', 'Stop'):
             self.assertIn(text.encode(), data)
 
     def test_print_page_does_not_draw_the_main_menu(self):
@@ -593,35 +594,35 @@ class PageTests(unittest.TestCase):
     def test_print_page_buttons_follow_paused(self):
         running = icons(self.draw(screens.PRINT, print_snapshot()))
         paused = icons(self.draw(screens.PRINT, print_snapshot(paused=True)))
-        self.assertIn((96, 232, ui.ICON_PAUSE), running)
-        self.assertIn((96, 232, ui.ICON_RESUME), paused)
-        self.assertIn((8, 232, ui.ICON_TUNE + 1), running)
+        self.assertIn((96, 214, ui.ICON_PAUSE), running)
+        self.assertIn((96, 214, ui.ICON_RESUME), paused)
+        self.assertIn((8, 214, ui.ICON_TUNE + 1), running)
 
     def test_pausing_redraws_only_that_button(self):
         data = self.changes(screens.PRINT, print_snapshot(paused=True), print_snapshot())
-        self.assertEqual(icons(data), [(96, 232, ui.ICON_RESUME)])
+        self.assertEqual(icons(data), [(96, 214, ui.ICON_RESUME)])
         self.assertIn(b'Resume', data)
+        # The bar turns amber with it.
+        self.assertIn(ui.AMBER, [r[1] for r in rects(data)])
 
     def test_progress_redraws_the_bar_and_the_percent(self):
         data = self.changes(screens.PRINT, print_snapshot(percent=50), print_snapshot())
-        self.assertEqual(icons(data), [(15, 93, ui.ICON_BAR)])
-        self.assertEqual(strings(data), [(117, 133, ' 50')])
-        fill = [f for f in split_frames(data) if f[1] == 0x05][0]
-        # ProUI: the unfinished part starts at 16 + percent * 240 / 100.
-        self.assertEqual(int.from_bytes(fill[5:7], 'big'), 16 + 120)
-        self.assertEqual(int.from_bytes(fill[9:11], 'big'), 256)
+        self.assertEqual(icons(data), [])
+        self.assertEqual(strings(data), [(16, 70, '50'), (76, 90, '%')])
+        self.assertEqual(
+            [r[1:] for r in rects(data) if r[3] == 148],
+            [(ui.LINE, 12, 148, 259, 159), (ui.ACCENT, 12, 148, 135, 159)])
 
     def test_bar_at_the_ends(self):
-        for percent in (0, 100):
+        for percent, filled in ((0, []), (100, [(12, 259)])):
             data = self.draw(screens.PRINT, print_snapshot(percent=percent))
-            fill = [f for f in split_frames(data) if f[1] == 0x05 and f[2] == 1
-                    and int.from_bytes(f[7:9], 'big') == 93][0]
-            self.assertLessEqual(int.from_bytes(fill[5:7], 'big'), 256)
+            self.assertEqual(
+                [(r[2], r[4]) for r in rects(data) if r[3] == 148 and r[1] == ui.ACCENT], filled)
 
     def test_elapsed_and_remaining_are_hours_and_minutes(self):
         data = self.changes(screens.PRINT, print_snapshot(elapsed_min=61, remaining_min=125),
                             print_snapshot())
-        self.assertEqual(strings(data), [(47, 192, '01:01 '), (181, 192, '02:05 ')])
+        self.assertEqual(strings(data), [(188, 72, ' 01:01'), (188, 100, ' 02:05')])
 
     def test_long_file_name_is_cut_and_centered(self):
         name = 'a' * 40
@@ -789,13 +790,13 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(split_frames(sent)[:3],
                          [bytes.fromhex('aa345aa501'), bytes.fromhex('aa307f'),
                           bytes.fromhex('aa010841')])
-        self.assertIn(b'Printing...', sent)
+        self.assertIn(b'Elapsed', sent)
         self.assertIn(b'cube.gcode', sent)
         self.set_status('display_status', progress=0.5)
         self.set_status('print_stats', print_duration=600.0)
         sent = self.tick()
-        self.assertIn((117, 133, ' 50'), strings(sent))
-        self.assertNotIn(b'Printing...', sent)
+        self.assertIn((16, 70, '50'), strings(sent))
+        self.assertNotIn(b'Elapsed', sent)
         self.set_status('print_stats', state='complete')
         sent = self.tick()
         self.assertEqual(split_frames(sent)[2], bytes.fromhex('aa010841'))
@@ -807,7 +808,7 @@ class DisplayTests(unittest.TestCase):
         self.tick()
         self.set_status('print_stats', state='paused')
         sent = self.tick()
-        self.assertEqual(icons(sent), [(96, 232, ui.ICON_RESUME)])
+        self.assertEqual(icons(sent), [(96, 214, ui.ICON_RESUME)])
 
     def test_dropped_write_redraws_the_screen(self):
         # The ring reports an overflow at the third query (the handshake
@@ -1839,8 +1840,9 @@ class MenuChangesTests(unittest.TestCase):
             model.turn(1, 0.0)
             after = make_view(page, snap, model=model)
             data = change_view(page, after, before)
-            self.assertEqual(len([i for i in icons(data)]), 2, page)
-            self.assertEqual(sum(1 for r in rects(data) if r[0] == 0), 1, page)
+            # The two tiles and their captions, nothing else.
+            self.assertEqual(len(icons(data)), 2, page)
+            self.assertEqual(len(split_frames(data)), 4, page)
 
     def test_a_popup_toggle_redraws_only_the_highlight(self):
         before, after = self.views('confirm_stop', lambda m: m.turn(-1, 5.0))
