@@ -49,7 +49,7 @@ _FIXED = {
     "motors_off": "M84",
     # Marlin's cooldown() turns off the heaters, not the fan.
     "cooldown": "TURN_OFF_HEATERS",
-    # Leaving Bed Tramming: the mesh the tramming cleared comes back.
+    # Leaving Bed Tramming or a failed mesh: the mesh they cleared comes back.
     "mesh_load": "BED_MESH_PROFILE LOAD=default",
     # The only restart that also clears a shutdown; Klipper's RESTART is host only.
     "restart": "FIRMWARE_RESTART",

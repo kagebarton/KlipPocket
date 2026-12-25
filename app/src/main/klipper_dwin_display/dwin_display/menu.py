@@ -425,6 +425,10 @@ class Ui:
     def _click_wizard(self, wizard):
         if wizard.name == wizard.kind.running:
             return None
+        if wizard.kind is MESH and wizard.name == wizard.kind.failed:
+            # The calibration cleared the active mesh and left none.
+            self._stack.pop()
+            return Effect("mesh_load")
         confirmed = wizard.name == wizard.kind.result and wizard.yes
         if confirmed and wizard.kind.again:
             wizard.name, wizard.result = wizard.kind.running, ()
