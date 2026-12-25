@@ -46,6 +46,12 @@ From the planning interview:
 17. **Voxelab logo:** icon 0 and the power-on picture stay as they are.
 18. **Ken checks** after phase 2 (icon sheet) and phase 4 (virtual screen), then on the printer.
 
+From the phase 4 review (2026-12-25):
+
+19. **An autotune's Confirm names what else it saves,** as the mesh's page does: "Also saves: ...", a pending mesh as
+    "bed mesh", the tune's own section left out. The mesh is named, never removed: `BED_MESH_PROFILE REMOVE` would erase
+    the saved one.
+
 Assumed; Ken can overrule:
 
 - A press longer than 0.5 s is never a click, even where a hold does nothing. The beep sounds when something happens: on
@@ -135,8 +141,10 @@ Review: with phase 4.
 - Press: remember the open page and start a 0.5 s timer. If the screen is dark, wake it and mark the press used up.
 - Timer: mark the press used up, then `Ui.hold()`. It opens the quick menu only from home or a menu, with no edit open and
   the quick menu not already up; anywhere else it does nothing.
-- Release: stop the timer. Click only if the press isn't used up **and the same page is still open**. Otherwise a wizard
-  that finishes between press and release would have its new question answered by a click meant for the old page.
+- Release: it counts once the knob has stayed up 30 ms; a down within that is the same press, its hold too (the switch
+  bounces). No hold while the knob is up. Then: stop the timer. Click only if the press isn't used up **and the same
+  page is still open**. Otherwise a wizard that finishes between press and release would have its new question
+  answered by a click meant for the old page.
 - While the knob is down, turns are dropped, so a twist can't move Cancel to Confirm. Check that on
   entry to the callback, before waiting for the mutex.
 - A base page change forgets the press. In a shutdown the release never comes, and turns would stay dropped.
@@ -159,7 +167,8 @@ Review: with phase 4.
   the restore, and a relative one would leave `G91` behind (`open-issues.md`).
 - **Auto Bed Mesh:** shown when the config has `[bed_mesh]` and `[gcode_macro G29]`. Question "Start bed mesh?", "Bed is
   23 C now". Refused while printing. Runs `G28` only if not all axes are homed, then `G29`. A "Probing..." page ignores
-  the knob, as tramming's does; there is no cancel. A failure shows Kalico's message and Back.
+  the knob, as tramming's does; there is no cancel. A failure shows Kalico's message and Back, which loads the
+  `default` mesh again (`G29` cleared it).
 - **Mesh result:** lowest, highest and range in mm from `bed_mesh`'s `probed_matrix`, then "Save mesh?". Save runs
   `SAVE_CONFIG RESTART=0` and shows "Mesh saved", or the error, on the status line. Both answers return to Level. This
   is the third wizard after tramming and autotune: share the code instead of a third copy.

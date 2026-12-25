@@ -243,3 +243,32 @@ Guessed:
 - **Outside `__init__.py`, `menu.py` and `screens.py`:** `actions.py` (the new scripts, one report for all wizards),
   `state.py` (whether there is a mesh to run), `ui.py` (icons 95 and 203), the new `mesh.py`, and `pretend.py`
   (release, `G29`, `RESTART=0`).
+
+## Phase 4: four review fixes (2026-12-25, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `c4ae6dc` | A release counts after 30 ms up; a down within that continues the press, its hold too |
+| `a8d1109` | Autotune results say "Also saves: ..." (ruling 19) |
+| `a650775` | Closing a failed mesh page loads the `default` mesh |
+| `3dab23b` | A press on a dark screen is used up as it arrives, before the mutex |
+
+This closes "Open, for Ken" above: the autotune page now names the cancelled mesh its Confirm would save.
+
+**Checked (PC):**
+
+- `test_dwin*.py`: 520 run, OK. The whole Python suite here: 738 run, OK, 8 skipped.
+- The browser server in real time: a click draws 42 to 49 ms after the release, a hold opens at 0.52 s. It now re-reads
+  its timers after an input; before that, a release would have waited for the next tick.
+- The MPC result with the note drawn (four rows, the longest page): the line fits between the last rule and the question.
+
+**Not checked:** the real knob. 30 ms is a guess at how long its bounce lasts.
+
+Guessed:
+- **Release delay:** 30 ms by the reactor's clock, not the receive times, so two edges delivered together after a USB
+  stall count as one press. A click lost that way does nothing.
+- **A hold that falls due while the knob is up** waits for the release to count, and is then a click.
+- **The note's width** is 34 characters; a third name (say "probe") is cut at the edge, on either page.
+- **A failed mesh page that a print's start closes** loads nothing; the print's G-code has to.
+- **Virtual screen:** its autotunes now add to the pending list, as Klipper's `configfile` does.
+
