@@ -30,19 +30,26 @@ HOLD_TIME = 0.5
 # A release counts once the knob has stayed up this long (seconds): the switch
 # bounces, and the firmware's two reads 2 ms apart let some of that through.
 RELEASE_TIME = 0.03
+# A knob timer run this much (seconds) after its time may be ahead of edges
+# already received, and waits LATE_WAIT, once, for them: a reactor that stalled
+# runs its overdue timers before the callbacks queued meanwhile.
+LATE = 0.002
+LATE_WAIT = 0.01
 
 
 class Press:
     """The knob held down: the page on the screen as it went down, the time it
     becomes a hold, whether it is used up (it woke a dark screen, or was
-    held), which leaves its release nothing to do, and, while the knob is up
-    but not yet long enough to count, the time it will."""
+    held), which leaves its release nothing to do, while the knob is up but
+    not yet long enough to count, the time it will, and whether a late timer
+    has waited since the last edge. Times are the edges' receive times."""
 
     def __init__(self, page, due):
         self.page = page
         self.due = due
         self.used = False
         self.up = None
+        self.waited = False
 
 
 class DwinDisplay:
@@ -269,39 +276,56 @@ class DwinDisplay:
     def _on_turn(self, eventtime, direction, from_reader=False):
         # Dropped while the knob is down, so a twist cannot move Cancel to
         # Confirm. Asked before the mutex: the release may come while this waits.
-        if self._press is not None:
-            return
+        press = self._press
+        if press is not None:
+            if press.up is None or eventtime < press.up:
+                return
+            # The release counted before this turn; its timer has yet to run.
+            self._forget_press()
+            self._click(press)
         # The receive time, not now: the encoder rate counts detents by it.
         self._on_input(lambda snap: self._ui.turn(direction, eventtime), from_reader=from_reader)
 
-    def _on_button(self, _eventtime, down):
+    def _on_button(self, eventtime, down):
+        # The receive time, not now: edges queued while klippy stalled are
+        # handled late and close together.
         if down:
-            self._on_press()
+            self._on_press(eventtime)
         else:
-            self._on_release()
+            self._on_release(eventtime)
 
-    def _on_press(self):
+    def _on_press(self, eventtime):
         """The knob went down: nothing is clicked yet, but a dark screen is
         woken, and that is all this press does."""
         if not self._accepts_input(False):
             return
-        press = self._press
-        if press is not None and press.up is not None:
-            # Down again before the release counted: a bounce, and the same
-            # press, its hold too.
-            press.up = None
-            self.reactor.update_timer(self._release_timer, self.reactor.NEVER)
-            if not press.used:
-                self.reactor.update_timer(self._hold_timer, press.due)
-            return
-        # Before the mutex: turns are dropped from now, and the page is the one
-        # the user sees, not one a wizard's report is about to draw.
+        last = self._press
+        released = last if last is not None and last.up is not None else None
+        if released is not None:
+            if eventtime < released.up:
+                # Down again before the release counted: a bounce, and the same
+                # press, its hold too.
+                released.up = None
+                released.waited = False
+                self.reactor.update_timer(self._release_timer, self.reactor.NEVER)
+                if not released.used:
+                    self.reactor.update_timer(self._hold_timer, released.due)
+                return
+            # The release counted before this down; its timer has yet to run.
+            self._forget_press()
+        # Before anything that can pause: turns are dropped from now, the next
+        # edge needs this press, and the page is the one the user sees, not one
+        # a wizard's report is about to draw.
         press = self._press = Press(
-            self._page or screens.page_for(self._ui), self.reactor.monotonic() + HOLD_TIME)
+            self._page or screens.page_for(self._ui), eventtime + HOLD_TIME)
         # Also before it: the hold timer can run, and another draw can wake the
         # screen, while this waits.
         press.used = self._dark
         self.reactor.update_timer(self._hold_timer, press.due)
+        if released is not None:
+            self._click(released)
+            # This press is meant for the page that click opened.
+            press.page = self._page or screens.page_for(self._ui)
         with self._mutex:
             if not self._accepts_input(False):
                 return
@@ -317,50 +341,71 @@ class DwinDisplay:
                     return
                 self._draw(now)
 
-    def _on_hold(self, _eventtime):
+    def _on_hold(self, eventtime):
         """The hold timer: the knob is still down HOLD_TIME after its press."""
         press = self._press
         if press is not None and press.up is None and not press.used:
-            press.used = True
-
-            def open_quick(snap):
-                if self._ui.hold():
-                    self._beep()
-
-            self._on_input(open_quick)
+            if self._waits(press, press.due, eventtime):
+                return eventtime + LATE_WAIT
+            self._hold(press)
         # A press made while this one was being handled keeps its time.
         press = self._press
         if press is None or press.used or press.up is not None:
             return self.reactor.NEVER
         return press.due
 
-    def _on_release(self):
+    def _hold(self, press):
+        press.used = True
+
+        def open_quick(snap):
+            if self._ui.hold():
+                self._beep()
+
+        self._on_input(open_quick)
+
+    def _on_release(self, eventtime):
         """The knob came up: it counts if it stays up (_on_release_time)."""
         press = self._press
         if press is None:
             return
-        press.up = self.reactor.monotonic() + RELEASE_TIME
+        press.up = eventtime + RELEASE_TIME
+        press.waited = False
         self.reactor.update_timer(self._release_timer, press.up)
+        # Held long enough, though klippy stalled and the hold timer has yet to
+        # say so.
+        if not press.used and eventtime >= press.due:
+            self._hold(press)
 
-    def _on_release_time(self, _eventtime):
-        """The release timer: the knob has stayed up. A click, unless the press
-        is used up or the page it was made on has gone (a wizard ended
-        meanwhile, and its question must not be answered by a click meant for
-        the page before)."""
+    def _on_release_time(self, eventtime):
+        """The release timer: the knob has stayed up."""
         press = self._press
         if press is not None and press.up is not None:
+            if self._waits(press, press.up, eventtime):
+                return eventtime + LATE_WAIT
             self._forget_press()
-
-            def meant():
-                # Asked under the mutex, which the press's own wake may have held.
-                return not press.used and screens.page_for(self._ui) == press.page
-
-            self._on_input(
-                lambda snap: self._ui.click(snap) if meant() else None,
-                lambda: meant() and not self._ui.on_info)
+            self._click(press)
         # A release made while this one was being handled keeps its time.
         press = self._press
         return self.reactor.NEVER if press is None or press.up is None else press.up
+
+    def _waits(self, press, due, eventtime):
+        """Whether a knob timer due at `due` should wait for queued edges."""
+        if press.waited or eventtime - due <= LATE:
+            return False
+        press.waited = True
+        return True
+
+    def _click(self, press):
+        """A release that stayed up: a click, unless the press is used up or
+        the page it was made on has gone (a wizard ended meanwhile, and its
+        question must not be answered by a click meant for the page before)."""
+        def meant():
+            # Asked under the mutex, which the press's own wake may have held.
+            return not press.used and screens.page_for(self._ui) == press.page
+
+        self._on_input(
+            lambda snap: self._ui.click(snap) if meant() else None,
+            lambda: meant() and not self._ui.on_info)
 
     def _forget_press(self):
         """Drop the knob's press: its release does nothing, and turns count."""

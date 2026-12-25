@@ -1997,13 +1997,13 @@ class KnobCase(unittest.TestCase):
 
     def run_due(self, timer, after):
         """Let `after` seconds pass, then run `timer` if it is due; whether it
-        was."""
+        was. Run as at its own time: late runs are StalledKnobTests'."""
         self.now = max(self.now, self.printer.reactor.now) + after
         self.printer.reactor.now = self.now
         callback, waketime = self.printer.reactor.timers[timer]
         due = waketime <= self.now
         if due:
-            self.printer.reactor.update_timer(timer, callback(self.now))
+            self.printer.reactor.update_timer(timer, callback(waketime))
         return due
 
     def press(self):
@@ -2577,6 +2577,105 @@ class PressTests(KnobCase):
         self.assertIsNone(self.display._press)
 
 
+class StalledKnobTests(KnobCase):
+    """klippy stalls while knob edges arrive. Kalico's reactor then runs its
+    overdue timers before the callbacks queued meanwhile, which it appends
+    after them."""
+
+    def play(self, edges, stall=(0.0, 0.0)):
+        """Deliver `edges`, (seconds, 'down', 'up' or 'turn') received at those
+        times, with nothing run between stall's two times. Returns the clicks
+        and holds the menu got, and the page drawn."""
+        reactor = self.printer.reactor
+        start = self.now + 0.1
+        pending = [(start + at, what) for at, what in edges]
+        begin, end = (start + at for at in stall)
+        timers = (self.display._hold_timer, self.display._release_timer)
+        ui = self.display._ui
+        with mock.patch.object(ui, 'click', wraps=ui.click) as click, \
+                mock.patch.object(ui, 'hold', wraps=ui.hold) as hold:
+            while True:
+                due = [reactor.timers[timer][1] for timer in timers]
+                due += [at for at, _ in pending[:1]]
+                if min(due) == reactor.NEVER:
+                    break
+                now = max(reactor.now, min(due))
+                if begin < now < end:
+                    now = end
+                self.now = reactor.now = now
+                queued = [edge for edge in pending if edge[0] <= now]
+                del pending[:len(queued)]
+                for timer in timers:
+                    callback, waketime = reactor.timers[timer]
+                    if waketime <= now:
+                        reactor.update_timer(timer, callback(now))
+                for received, what in queued:
+                    self.deliver(received, what)
+        return click.call_count, hold.call_count, self.display._page
+
+    def deliver(self, received, what):
+        if what == 'turn':
+            for state_ in (3,) + CLOCKWISE:
+                self.buttons.encoders[0][3](received, state_)
+        else:
+            self.buttons.clicks[0][1](received, what == 'down')
+
+    def test_a_bounce_after_a_hold_waiting_in_a_stall_is_no_click(self):
+        edges = [(0, 'down'), (0.7, 'up'), (0.706, 'down'), (0.709, 'up')]
+        self.assertEqual(self.play(edges, (0.703, 0.745)), (0, 1, 'quick'))
+
+    def test_a_click_that_bounces_into_a_stall_is_one_click(self):
+        edges = [(0, 'down'), (0.1, 'up'), (0.106, 'down'), (0.109, 'up')]
+        self.assertEqual(self.play(edges, (0.103, 0.145)), (1, 0, 'files'))
+
+    def test_a_click_whose_release_waits_past_the_hold_time_is_no_hold(self):
+        edges = [(0, 'down'), (0.1, 'up')]
+        self.assertEqual(self.play(edges, (0.05, 0.52)), (1, 0, 'files'))
+
+    def test_a_hold_is_a_hold_whatever_the_stall(self):
+        # The release comes after klippy resumes, or waited out the stall too.
+        for stall in ((0.05, 0.6), (0.05, 0.75)):
+            with self.subTest(stall=stall):
+                KnobCase.setUp(self)
+                edges = [(0, 'down'), (0.7, 'up')]
+                self.assertEqual(self.play(edges, stall), (0, 1, 'quick'))
+
+    def test_two_clicks_waiting_in_a_stall_are_two_clicks(self):
+        # Into the file list, then its Back.
+        for second_up, stall in ((0.52, (0.05, 0.48)), (0.53, (0.05, 0.52))):
+            with self.subTest(stall=stall):
+                KnobCase.setUp(self)
+                edges = [(0, 'down'), (0.1, 'up'), (0.45, 'down'), (second_up, 'up')]
+                self.assertEqual(self.play(edges, stall), (2, 0, screens.MAIN))
+
+    def test_a_turn_received_after_the_release_is_not_dropped(self):
+        edges = [(0, 'down'), (0.1, 'up'), (0.2, 'turn')]
+        self.assertEqual(self.play(edges, (0.05, 0.48)), (1, 0, 'files'))
+        self.assertEqual(self.display._ui.top.selected, 1)
+
+    def test_a_bounce_across_the_hold_time_is_still_one_hold(self):
+        edges = [(0, 'down'), (0.49, 'up'), (0.505, 'down'), (0.8, 'up')]
+        self.assertEqual(self.play(edges), (0, 1, 'quick'))
+
+    def test_a_release_during_the_draw_of_the_click_before_is_kept(self):
+        flush = self.display.link.flush
+
+        def release_mid_draw(data):
+            self.display.link.flush = flush
+            self.knob_let_go()
+            return flush(data)
+
+        self.knob_down()
+        self.knob_let_go()
+        self.now += dwin_display.RELEASE_TIME
+        self.display.link.flush = release_mid_draw
+        # Down again before the release timer ran: counts the first click, and
+        # the second release arrives while that one draws.
+        self.knob_down()
+        self.run_due(self.display._release_timer, dwin_display.RELEASE_TIME)
+        self.assertEqual((self.display._page, self.display._press), (screens.MAIN, None))
+
+
 class QuickMenuTests(unittest.TestCase):
     """The menu a held knob opens."""
 
@@ -3027,6 +3126,11 @@ class InputRulesTests(KnobCase):
         now = self.printer.reactor.now = self.now + 0.5
         with mock.patch.object(state, 'read', wraps=state.read) as read:
             self.spin((3,) + CLOCKWISE)
+            self.knob_down()
+            self.knob_let_go()
+            # Run at its own time, with the reactor's clock left alone.
+            self.display._on_release_time(self.display._press.up)
+        self.assertEqual(self.display._page, 'prepare')
         self.assertEqual({call.args[1] for call in read.call_args_list}, {now})
 
     def test_a_good_tick_clears_the_count(self):
