@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Writes the redesign's font: DejaVu Sans Mono in the panel's ten cell sizes.
 
-    python3 docs/dev/pc-harness/dwin-screen/assets/font.py
+    python3 docs/dev/pc-harness/dwin-screen/assets/font.py --original ORIGINAL
 
+ORIGINAL is the panel's own 0T5UIC1.HZK: in MriscocProUI, `display assets/
+Aquila Display Firmware/DWIN Font (Original)/0T5UIC1.HZK`.
 Only characters 32 to 126 of each size are replaced, in place in a copy of the
 original 0T5UIC1.HZK: the rest of the file (the other characters, the Chinese
 and large number fonts) has nothing to draw it from. Needs Pillow and the
@@ -14,7 +16,6 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../.."))
-ORIGINAL = os.path.join(ROOT, "firmware/dwin-set/voxelab-red/0T5UIC1.HZK")
 OUTPUT = os.path.join(ROOT, "firmware/dwin-set/DWIN_SET/0T5UIC1.HZK")
 TYPEFACE = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 # Cell widths of fonts 0-9; each cell is twice as high as wide.
@@ -73,7 +74,7 @@ def build(original):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--original", default=ORIGINAL, help="default: %(default)s")
+    parser.add_argument("--original", required=True, help="the panel's own 0T5UIC1.HZK")
     parser.add_argument("--output", default=OUTPUT, help="default: %(default)s")
     args = parser.parse_args()
     with open(args.original, "rb") as f:

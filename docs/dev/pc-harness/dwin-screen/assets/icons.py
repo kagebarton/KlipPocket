@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Writes the redesign's icon library, 9.ICO.
 
-    python3 docs/dev/pc-harness/dwin-screen/assets/icons.py
+    python3 docs/dev/pc-harness/dwin-screen/assets/icons.py --pack PACK
 
+PACK is the Voxelab Red 9.ICO: in MriscocProUI, `display assets/Aquila Display
+Firmware/Firmware Sets/DWIN_SET (Voxelab Red)/9.ICO`.
 Marlin's icons restyled in place: the numbers and pixel sizes of the Voxelab Red
 pack, plus 94 (sound) and 95 (raise Z), which Marlin leaves empty. Line glyphs on
 a 24-unit grid, drawn by a headless Chromium. From the pack itself come the logo
@@ -21,7 +23,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import panel  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../.."))
-PACK = os.path.join(ROOT, "firmware/dwin-set/voxelab-red/9.ICO")
 OUTPUT = os.path.join(ROOT, "firmware/dwin-set/DWIN_SET/9.ICO")
 
 QUALITY = 92
@@ -337,7 +338,7 @@ def build(original):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--pack", default=PACK, help="the Voxelab Red 9.ICO (default: %(default)s)")
+    parser.add_argument("--pack", required=True, help="the Voxelab Red 9.ICO")
     parser.add_argument("--output", default=OUTPUT, help="default: %(default)s")
     args = parser.parse_args()
     original = {number: jpeg for number, (_, jpeg) in panel.read_library(args.pack).items()}

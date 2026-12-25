@@ -1,35 +1,33 @@
-# ProUI look: colors, geometry and the drawing helpers the screens are built from.
-#
-# Values are those of the Aquila's Marlin build (kagebarton/Marlin KT-Oct-2026,
-# Marlin/src/lcd/dwin/proui/: dwin_defines.h, dwinui.h, dwin.cpp). Written
-# fresh in Python, not ported from dwin.cpp.
-from .screen import FONT_10X20, FONT_8X16, FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH
+# The look: colors, geometry and the drawing helpers the screens are built from.
+# Plan: docs/dev/dwin-redesign-plan.md; positions are its mockup's (sim.js).
+from .screen import (
+    FONT_10X20, FONT_12X24, FONT_6X12, FONT_8X16, FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH,
+)
 
-# Colors, RGB565 (Voxelab theme).
-BACKGROUND = 0x0841
-TEXT = WHITE = 0xFFFF
+# Colors, RGB565.
+BACKGROUND, CARD, LINE = 0x0841, 0x1905, 0x2166
+TEXT, SOFT, DIM = 0xFFFF, 0xB619, 0x8CD4
+ACCENT = 0x3DFB
+AMBER, GREEN, RED, RED_TEXT = 0xFDA8, 0x4ED0, 0xD186, 0xFBEF
+WHITE = TEXT
 TITLE_BG = 0xA804
 BAR_FILL = 0x10E4
 BUTTON_FRAME = WHITE
-STATUS_TEXT = 0xFF0F
 CURSOR = SPLIT_LINE = HIGHLIGHT = WHITE
 SELECTED = 0x8430
 POPUP_BG = 0x31E8
 POPUP_TEXT = 0xD6BA
-RED, GREEN = 0xF800, 0x07E0
 
 # Layout.
 TITLE_HEIGHT = 30
-STATUS_Y = 354
-MENU_FONT = FONT_8X16
-HEAD_FONT = STAT_FONT = FONT_10X20
+STATUS_Y = 355
+SMALL_FONT, MENU_FONT, HEAD_FONT, BIG_FONT = FONT_6X12, FONT_8X16, FONT_10X20, FONT_12X24
 
 # Icon IDs in the ICO library (Marlin common/dwin_set.h).
 ICON_LOGO = 0
 ICON_PRINT, ICON_PREPARE, ICON_CONTROL, ICON_LEVEL = 1, 3, 5, 7
 ICON_HOTEND_TEMP, ICON_BED_TEMP = 9, 47
 ICON_SPEED, ICON_FAN_SPEED, ICON_FLOW, ICON_Z_OFFSET = 11, 48, 74, 12
-ICON_X, ICON_Y, ICON_Z = 59, 60, 61
 ICON_PRINT_TIME, ICON_REMAIN_TIME, ICON_BAR = 15, 16, 25
 # Print screen buttons; each is followed by its lit icon.
 ICON_TUNE, ICON_PAUSE, ICON_RESUME, ICON_STOP = 17, 19, 21, 23
@@ -64,26 +62,25 @@ CHECKBOX_X = 234
 BUTTON_W, BUTTON_H = 100, 38
 
 
-def centered_x(text, font):
-    """Left edge that centers text; 0 if it is wider than the screen."""
-    return max(0, (WIDTH - len(text) * FONT_SIZE[font][0]) // 2 - 1)
+def centered(screen, font, color, x, w, y, text):
+    """Text centered in the span x to x + w, from x if it is wider. Painted
+    without a background: what it sits on is already drawn."""
+    left = x + (w - len(text) * FONT_SIZE[font][0]) // 2
+    screen.string(font, color, BACKGROUND, max(x, left), y, text)
 
 
 def title_bar(screen, caption):
-    """ProUI's drawTitle: red bar, caption at the left in the head font."""
-    screen.rectangle(RECT_FILL, TITLE_BG, 0, 0, WIDTH - 1, TITLE_HEIGHT - 1)
-    y = (TITLE_HEIGHT - FONT_SIZE[HEAD_FONT][1]) // 2 - 1
-    screen.string(HEAD_FONT, WHITE, TITLE_BG, 14, y, caption)
+    """The page's title. The state word at its right changes, so it is drawn
+    with the other changing fields."""
+    screen.box(RECT_FILL, CARD, 0, 0, WIDTH, TITLE_HEIGHT)
+    screen.string(HEAD_FONT, TEXT, CARD, 12, 5, caption)
 
 
 def status_line(screen, text=None):
     """Blank the status line, then center text on it if there is any."""
-    screen.rectangle(RECT_FILL, BACKGROUND, 0, STATUS_Y, WIDTH, STATUS_Y + 20)
+    screen.box(RECT_FILL, BACKGROUND, 0, STATUS_Y, WIDTH, FONT_SIZE[MENU_FONT][1])
     if text:
-        screen.string(
-            MENU_FONT, STATUS_TEXT, BACKGROUND,
-            centered_x(text, MENU_FONT), STATUS_Y + 2, text,
-        )
+        centered(screen, MENU_FONT, AMBER, 0, WIDTH, STATUS_Y, text)
 
 
 def icon_button(screen, icon_id, x, y, w, h, caption, selected):

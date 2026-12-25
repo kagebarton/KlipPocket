@@ -18,8 +18,9 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "docs", "dev", "pc-harness", "dwin-screen"))
 import panel  # noqa: E402
 import pretend  # noqa: E402
+from dwin_display import screen, screens  # noqa: E402
 
-CARD = os.path.join(ROOT, "firmware", "dwin-set", "voxelab-red")
+CARD = os.path.join(ROOT, "firmware", "dwin-set", "DWIN_SET")
 PICTURES = os.path.join(HERE, "dwin_screens")
 WRITE = os.environ.get("DWIN_SCREENS_WRITE") == "1"
 # Per colour channel: what two JPEG decoders may differ by.
@@ -243,6 +244,43 @@ PAGES = {
 WORLDS = {"halted_old_firmware": dict(knob_firmware=False)}
 
 
+def two_views(view):
+    """Two views of the view's page that differ in all that can change on it: one
+    with long texts, one with short or none. What a page draws only when it
+    comes up (its title, a wizard's results) is the view's."""
+    def rows(value, checked, editing, order):
+        return tuple(
+            (icon, caption, more,
+             checked if isinstance(old, bool) else None if old is None else value,
+             editing and isinstance(old, str))
+            for icon, caption, more, old, _ in view["rows"][::order]
+        )
+
+    long = dict(
+        view, hotend=188, hotend_target=285, bed=108, bed_target=110, speed=999, flow=999,
+        fan=100, z_offset=-10.25, x=-100.25, y=235.0, z=250.0, paused=True,
+        message="Error, see klippy.log and more", filename="w" * 40, percent=100,
+        elapsed_min=6000, remaining_min=6000, rows=rows("1234567", True, True, -1),
+        info_lines=tuple("w" * 30 for _ in view["info_lines"]),
+    )
+    short = dict(
+        view, hotend=7, hotend_target=0, bed=5, bed_target=0, speed=10, flow=10, fan=0,
+        z_offset=0.0, x=None, y=None, z=None, paused=False, message="", filename="a",
+        percent=5, elapsed_min=0, remaining_min=None, rows=rows("0", False, False, 1),
+        info_lines=tuple(" " * 30 for _ in view["info_lines"]),
+    )
+    for changed, last in ((long, True), (short, False)):
+        if view["button"] is not None:
+            changed["button"] = 2 if last else 0
+        if view["cursor"] is not None:
+            changed["cursor"] = len(view["rows"]) - 1 if last else 0
+        if view["popup_yes"] is not None:
+            changed["popup_yes"] = last
+        if view["tune_temp"] is not None:
+            changed["tune_temp"], changed["tune_target"] = (188, 215) if last else (7, 0)
+    return long, short
+
+
 def differences(got, want):
     """A mask of the pixels further apart than the tolerance, or None."""
     red, green, blue = ImageChops.difference(got, want).split()
@@ -268,6 +306,30 @@ class ScreenPictureTests(unittest.TestCase):
                     got = knob.picture()
                 self.assertEqual(knob.world.display._page, page)
                 self._compare(name, got)
+
+    def test_drawing_only_what_changed_gives_the_whole_page(self):
+        card = panel.Panel(CARD)
+
+        def painted(page, view, after=None):
+            frames = screen.Screen()
+            screens.draw_page(frames, page, view)
+            if after is not None:
+                screens.changes(frames, page, after, view)
+                frames.update()
+            card.feed(frames.take())
+            return card.shown.copy()
+
+        for name, (reach, page) in PAGES.items():
+            knob = Knob(**WORLDS.get(name, {}))
+            reach(knob)
+            view = knob.world.display._view
+            long, short = two_views(view)
+            for label, before, after in (("shorter", long, short), ("longer", short, long)):
+                with self.subTest(name, to=label):
+                    got, want = painted(page, before, after), painted(page, after)
+                    self.assertIsNone(
+                        ImageChops.difference(got, want).getbbox(),
+                        "%s differs when drawn over" % name)
 
     def test_no_picture_is_left_over(self):
         saved = {f[:-4] for f in os.listdir(PICTURES) if f.endswith(".png")}
