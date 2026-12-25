@@ -2,7 +2,7 @@
 # Plan: docs/dev/dwin-redesign-plan.md; positions are its mockup's (sim.js).
 from .screen import (
     FONT_10X20, FONT_12X24, FONT_16X32, FONT_28X56, FONT_6X12, FONT_8X16, FONT_SIZE, RECT_FILL,
-    RECT_FRAME, WIDTH,
+    WIDTH,
 )
 
 # Colors, RGB565.
@@ -10,11 +10,6 @@ BACKGROUND, CARD, LINE = 0x0841, 0x1905, 0x2166
 TEXT, SOFT, DIM = 0xFFFF, 0xB619, 0x8CD4
 ACCENT, ACCENT_FILL, IDLE_FILL = 0x3DFB, 0x0B70, 0x29C8
 AMBER, GREEN, RED, RED_TEXT = 0xFDA8, 0x4ED0, 0xD186, 0xFBEF
-WHITE = TEXT
-TITLE_BG = 0xA804
-HIGHLIGHT = WHITE
-POPUP_BG = 0x31E8
-POPUP_TEXT = 0xD6BA
 
 # Layout.
 TITLE_HEIGHT = 30
@@ -22,29 +17,28 @@ STATUS_Y = 355
 SMALL_FONT, MENU_FONT, HEAD_FONT, BIG_FONT = FONT_6X12, FONT_8X16, FONT_10X20, FONT_12X24
 UNIT_FONT, HUGE_FONT = FONT_16X32, FONT_28X56
 
-# Icon IDs in the ICO library (Marlin common/dwin_set.h).
+# Icon IDs in the ICO library: Marlin's numbers (common/dwin_set.h), plus 94
+# (sound), which it leaves empty. Every number named here is on the card in
+# firmware/dwin-set/.
 ICON_PRINT, ICON_PREPARE, ICON_CONTROL, ICON_LEVEL = 1, 3, 5, 7
 ICON_HOTEND_TEMP, ICON_BED_TEMP = 9, 47
 ICON_SPEED, ICON_FAN_SPEED, ICON_FLOW, ICON_Z_OFFSET = 11, 48, 74, 12
 # Print screen buttons; each is followed by its lit icon.
 ICON_TUNE, ICON_PAUSE, ICON_RESUME, ICON_STOP = 17, 19, 21, 23
-# Menu rows and popups.
+# Menu rows.
 ICON_BACK, ICON_FILE, ICON_MORE, ICON_AXIS = 13, 14, 26, 27
 ICON_CLOSE_MOTOR, ICON_HOMING, ICON_COOL = 28, 29, 33
 ICON_MOVE_X, ICON_MOVE_Y, ICON_MOVE_Z, ICON_EXTRUDER = 35, 36, 37, 38
-ICON_BLTOUCH, ICON_INFO = 78, 90
 # The Control menus (ProUI: ICON_Temperature, ICON_Reboot, ICON_Contact, which
 # its PID and MPC value rows use).
 ICON_TEMPERATURE, ICON_REBOOT, ICON_CONTACT = 40, 44, 57
-# Standard-set icons only: the custom ones (Marlin's ICON_AxisBL and the like)
-# may not be on the screen's card.
-ICON_LEVELING, ICON_STEP = 8, 54
+# Bed Tramming.
+ICON_STEP = 54
 # Advanced Settings and its rows (ProUI: ICON_AdvSet, ICON_RemainTime,
-# ICON_Sound, ICON_Motion). ICON_Brightness is a custom icon, the exception
-# to the above: ProUI has no standard one for it.
+# ICON_Motion, and its custom ICON_Brightness).
 ICON_ADVANCED, ICON_SCREEN_TIMEOUT, ICON_SOUND, ICON_REVERSE = 34, 16, 94, 41
 ICON_BRIGHTNESS = 205
-# Control > Info (ProUI: ICON_Info; ICON_INFO above is its ICON_Info_0).
+# Control > Info (ProUI: ICON_Info).
 ICON_ABOUT = 45
 
 # Lists: rows under the title bar. A row's fill stops short of the scroll bar.
@@ -57,7 +51,7 @@ VALUE_CELLS, VALUE_END_X, VALUE_PAD = 7, 260, 6
 SWITCH_X, SWITCH_W = 226, 34
 SCROLL_X, SCROLL_W = 269, 3
 
-# Popup buttons (ProUI DWINUI::drawButton).
+# Text buttons.
 BUTTON_W, BUTTON_H = 100, 38
 
 
@@ -158,18 +152,3 @@ def scroll_bar(screen, top, count, rows):
     screen.box(
         RECT_FILL, DIM, SCROLL_X, ROW_Y + round((height - thumb) * top / (count - rows)),
         SCROLL_W, thumb)
-
-
-def popup_button(screen, x, y, caption):
-    screen.box(RECT_FILL, TITLE_BG, x, y, BUTTON_W, BUTTON_H)
-    cx = x + (BUTTON_W - len(caption) * FONT_SIZE[MENU_FONT][0]) // 2
-    cy = y + (BUTTON_H - FONT_SIZE[MENU_FONT][1]) // 2
-    screen.string(MENU_FONT, WHITE, TITLE_BG, cx, cy, caption)
-
-
-def select_highlight(screen, x, y, selected, background):
-    """ProUI's drawSelectHighlight: two frames around a popup button, white
-    when selected, else in the color it sits on."""
-    color = HIGHLIGHT if selected else background
-    screen.rectangle(RECT_FRAME, color, x - 1, y - 1, x + BUTTON_W, y + BUTTON_H)
-    screen.rectangle(RECT_FRAME, color, x - 2, y - 2, x + BUTTON_W + 1, y + BUTTON_H + 1)

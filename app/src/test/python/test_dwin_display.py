@@ -1677,7 +1677,7 @@ class MenuPageTests(unittest.TestCase):
     def test_title_bar_names_the_menu(self):
         for name, title in (('files', 'Print a file'), ('prepare', 'Prepare'),
                             ('move', 'Move Axis'), ('tune', 'Tune'),
-                            ('confirm_stop', 'Printing...')):
+                            ('confirm_stop', 'Aquila')):
             self.assertEqual(string_frames(self.draw(name))[0][2], title)
 
     def test_a_list_shows_eight_rows_and_a_bar_where_it_is_longer(self):
@@ -1844,10 +1844,11 @@ class MenuChangesTests(unittest.TestCase):
             self.assertEqual(len(icons(data)), 2, page)
             self.assertEqual(len(split_frames(data)), 4, page)
 
-    def test_a_popup_toggle_redraws_only_the_highlight(self):
+    def test_a_popup_toggle_redraws_only_the_buttons(self):
         before, after = self.views('confirm_stop', lambda m: m.turn(-1, 5.0))
         data = change_view('confirm_stop', after, before)
-        self.assertEqual(len(rects(data)), 4)
+        # The two fills and their captions.
+        self.assertEqual(len(rects(data)), 2)
         self.assertEqual(len(split_frames(data)), 4)
 
 
@@ -1856,56 +1857,54 @@ class PopupTests(unittest.TestCase):
         model = open_page(name)
         return draw_view(name, make_view(name, ui_snapshot(**snap), model=model))
 
-    def test_confirm_stop_is_at_prouis_coordinates(self):
-        data = self.draw('confirm_stop')
-        self.assertIn((1, ui.POPUP_BG, 14, 60, 258, 330), rects(data))
-        self.assertIn((0, ui.WHITE, 14, 60, 258, 330), rects(data))
-        self.assertIn((100, 107, ui.ICON_BLTOUCH), icons(data))
-        text = {s[2]: s for s in string_frames(data)}
-        self.assertEqual((text['Please confirm'][1], text['Stop Print'][1]), (210, 240))
-        self.assertEqual({text['Please confirm'][3], text['Stop Print'][3]}, {ui.POPUP_TEXT})
-        self.assertEqual(text['Stop Print'][0], (272 - 10 * 8) // 2)
-        for x, caption in ((26, 'Confirm'), (146, 'Cancel')):
-            self.assertIn((1, ui.TITLE_BG, x, 280, x + 99, 317), rects(data))
-            self.assertEqual((text[caption][1], text[caption][3]), (280 + 11, ui.WHITE))
+    def card(self, data, top):
+        """A question's card, `top` the colour of the bar along its top."""
+        self.assertIn((1, ui.CARD, 14, 84, 257, 283), rects(data))
+        self.assertIn((1, top, 14, 84, 257, 86), rects(data))
 
-    def test_confirm_print_is_at_prouis_coordinates(self):
+    def buttons(self, data, y=226):
+        """(caption, fill, text colour) of the pair of buttons at `y`, left first."""
+        captions = {s[0] < 146: (s[2], s[3]) for s in string_frames(data) if s[1] == y + 11}
+        fills = {r[2]: r[1] for r in rects(data) if r[3] == y and r[5] == y + 37}
+        return [(captions[True][0], fills[26], captions[True][1]),
+                (captions[False][0], fills[146], captions[False][1])]
+
+    def test_the_stop_question_says_how_far_the_print_is(self):
+        data = self.draw('confirm_stop', percent=68)
+        self.card(data, ui.RED)
+        drawn = {s[2]: s for s in string_frames(data)}
+        # Centered in the card: 11 characters of 12 pixels, then 8 of 8.
+        self.assertEqual(drawn['Stop print?'][:2], (14 + (244 - 11 * 12) // 2, 124))
+        self.assertEqual(drawn['68% done'][:2], (14 + (244 - 8 * 8) // 2, 168))
+        self.assertEqual(drawn['68% done'][3], ui.SOFT)
+
+    def test_the_print_question_names_the_file_without_its_extension(self):
         data = self.draw('confirm_print')
-        self.assertIn((81, 115, ui.ICON_INFO), icons(data))
-        path = [s for s in string_frames(data) if s[1] == 240]
-        self.assertEqual([(s[2], s[0]) for s in path], [('benchy.gcode', (272 - 12 * 8) // 2)])
-        for x in (26, 146):
-            self.assertIn((1, ui.TITLE_BG, x, 290, x + 99, 327), rects(data))
-        self.assertEqual({s[2] for s in string_frames(data) if s[1] == 290 + 11}, {'Print', 'Cancel'})
+        self.card(data, ui.ACCENT)
+        drawn = {s[2]: s for s in string_frames(data)}
+        self.assertEqual((drawn['Print this file?'][1], drawn['benchy'][1]), (124, 168))
+        self.assertEqual([b[0] for b in self.buttons(data)], ['Print', 'Cancel'])
 
-    def highlight(self, data, y, background):
-        """(left color, right color) of the highlight frames around the buttons."""
-        frames = [r for r in rects(data) if r[0] == 0 and r[3] in (y - 1, y - 2)]
-        colors = {}
-        for r in frames:
-            colors.setdefault('left' if r[2] < 100 else 'right', set()).add(r[1])
-        return colors
+    def test_a_long_file_name_is_cut_to_the_card(self):
+        model = open_page('confirm_print', paths=('n' * 40 + '.gcode',))
+        data = draw_view('confirm_print', make_view('confirm_print', ui_snapshot(), model=model))
+        self.assertIn('n' * 28, [s[2] for s in string_frames(data)])
 
-    def test_cancel_is_highlighted_at_first(self):
-        for name, y, background in (('confirm_stop', 280, ui.POPUP_BG),
-                                    ('confirm_print', 290, ui.BACKGROUND)):
-            colors = self.highlight(self.draw(name), y, background)
-            self.assertEqual(colors, {'left': {background}, 'right': {ui.HIGHLIGHT}}, name)
+    def test_cancel_is_selected_at_first(self):
+        for name, yes in (('confirm_stop', 'Stop'), ('confirm_print', 'Print')):
+            self.assertEqual(
+                self.buttons(self.draw(name)),
+                [(yes, ui.IDLE_FILL, ui.SOFT), ('Cancel', ui.ACCENT_FILL, ui.TEXT)], name)
 
-    def test_the_highlight_frames_are_prouis(self):
-        data = self.draw('confirm_stop')
-        self.assertEqual(
-            [r for r in rects(data) if r[0] == 0 and r[1] == ui.HIGHLIGHT],
-            [(0, ui.WHITE, 14, 60, 258, 330), (0, ui.WHITE, 145, 279, 246, 318),
-             (0, ui.WHITE, 144, 278, 247, 319)])
-
-    def test_confirm_selected_lights_the_left_button(self):
-        model = open_page('confirm_stop')
-        model.turn(-1, 5.0)
-        colors = self.highlight(
-            draw_view('confirm_stop', make_view('confirm_stop', ui_snapshot(), model=model)),
-            280, ui.POPUP_BG)
-        self.assertEqual(colors, {'left': {ui.HIGHLIGHT}, 'right': {ui.POPUP_BG}})
+    def test_only_a_selected_stop_is_red(self):
+        for name, yes, fill in (('confirm_stop', 'Stop', ui.RED),
+                                ('confirm_print', 'Print', ui.ACCENT_FILL)):
+            model = open_page(name)
+            model.turn(-1, 5.0)
+            data = draw_view(name, make_view(name, ui_snapshot(), model=model))
+            self.assertEqual(
+                self.buttons(data),
+                [(yes, fill, ui.TEXT), ('Cancel', ui.IDLE_FILL, ui.SOFT)], name)
 
     def test_another_files_confirm_replaces_the_path(self):
         model = open_page('confirm_print')
@@ -1915,8 +1914,8 @@ class PopupTests(unittest.TestCase):
         model.click(ui_snapshot())
         after = make_view('confirm_print', ui_snapshot(), model=model)
         data = change_view('confirm_print', after, before)
-        self.assertEqual([s[2] for s in string_frames(data)], ['dir/cube.gcode'])
-        self.assertEqual([r[1] for r in rects(data) if r[0] == 1], [ui.BACKGROUND])
+        self.assertEqual([s[2] for s in string_frames(data)], ['dir/cube'])
+        self.assertEqual([r[1] for r in rects(data)], [ui.CARD])
 
     def test_the_dashboard_still_updates_under_popups_and_menus(self):
         for name in ('confirm_stop', 'confirm_print', 'tune', 'prepare', 'files'):
@@ -3038,7 +3037,7 @@ class TramWizardTests(unittest.TestCase):
         self.assertIsNone(self.ui.click(self.snap))
         self.assertEqual(screens.page_for(self.ui), 'confirm_tram')
         self.assertFalse(self.ui.top.yes)
-        self.assertEqual(self.ui.top.text, 'Start Tramming Wizard?')
+        self.assertEqual(self.ui.top.text, 'Start tramming?')
 
     def test_cancel_goes_back_to_the_menu(self):
         self.ui.turn(1, 10.0)
@@ -3131,17 +3130,16 @@ class TramPageTests(unittest.TestCase):
                 'cut to fit the page, however long Kalico makes it, and then some more')
         return self.view(model)
 
-    def test_the_confirm_page_is_the_stop_popups_with_its_own_words(self):
+    def test_the_confirm_page_is_a_question_with_what_the_wizard_does(self):
         model = tram_ui()
         model.turn(1, 10.0)
         model.click(ui_snapshot())
         page, view = self.view(model)
         data = draw_view(page, view)
-        self.assertEqual(string_frames(data)[0][2], 'Bed Tramming')
-        self.assertIn((100, 107, ui.ICON_LEVELING), icons(data))
-        self.assertEqual({(s[1], s[2]) for s in string_frames(data) if s[1] in (210, 240)},
-                         {(210, 'Please confirm'), (240, 'Start Tramming Wizard?')})
-        self.assertIn((1, ui.TITLE_BG, 26, 280, 125, 317), rects(data))
+        self.assertEqual(
+            [(s[1], s[2]) for s in string_frames(data) if s[1] in (124, 168)],
+            [(124, 'Start tramming?'), (168, 'Homes, then probes 4 corners')])
+        self.assertIn((1, ui.CARD, 14, 84, 257, 283), rects(data))
 
     def test_the_probing_page_says_so(self):
         page, view = self.wizard_at('probing')
@@ -3164,34 +3162,45 @@ class TramPageTests(unittest.TestCase):
 
     def test_each_block_says_what_to_do_in_its_color(self):
         page, view = self.wizard_at('result')
-        words = [(s[2], s[3]) for s in string_frames(draw_view(page, view))
-                 if s[4] == ui.BACKGROUND and s[2] not in tram.CORNERS]
-        self.assertIn(('base', ui.TEXT), words)
-        self.assertIn(('Lower', ui.RED), words)
-        self.assertIn(('00:15', ui.RED), words)
-        self.assertIn(('Raise', ui.RED), words)
-        self.assertIn(('00:30', ui.RED), words)
+        data = draw_view(page, view)
+        words = [(s[2], s[3]) for s in string_frames(data) if s[1] < ui.STATUS_Y]
+        self.assertIn(('Base', ui.TEXT), words)
+        self.assertIn(('Lower', ui.AMBER), words)
+        self.assertIn(('1/4 turn', ui.TEXT), words)
+        self.assertIn(('Raise', ui.AMBER), words)
+        self.assertIn(('1/2 turn', ui.TEXT), words)
         self.assertIn(('OK', ui.GREEN), words)
-        self.assertNotIn('00:45', [w[0] for w in words])
+        self.assertNotIn('3/4 turn', [w[0] for w in words])
+        self.assertIn(('Turn the screws, then Again', ui.SOFT), words)
+        self.assertNotIn(ui.RED, [r[1] for r in rects(data)])
+
+    def test_a_turn_is_a_fraction_to_the_nearest_eighth(self):
+        for turn, text in (
+            ('00:15', '1/4 turn'), ('00:45', '3/4 turn'), ('01:23', '1 3/8 turn'),
+            ('01:00', '1 turn'), ('02:00', '2 turn'), ('00:56', '7/8 turn'),
+            ('00:57', '1 turn'), ('00:04', '1/8 turn'), ('00:01', '1/8 turn'),
+        ):
+            self.assertEqual(tram.fraction(turn), text, turn)
 
     def test_leveled_corners_say_so_and_remind_about_the_mesh(self):
         page, view = self.wizard_at('level')
         texts = [s[2] for s in string_frames(draw_view(page, view))]
-        for line in ('Corners leveled', 'Tolerance achieved!', 'Re-run bed mesh'):
+        for line in ('Corners leveled', 'Now run Auto Bed Mesh'):
             self.assertIn(line, texts)
         self.assertEqual(texts.count('OK'), 3)
         page, view = self.wizard_at('result')
         self.assertNotIn('Corners leveled', [s[2] for s in string_frames(draw_view(page, view))])
 
     def test_again_and_done_are_the_buttons_with_the_selection_lit(self):
-        page, view = self.wizard_at('result')
-        data = draw_view(page, view)
-        texts = {s[2] for s in string_frames(data) if s[1] == 300 + 11}
-        self.assertEqual(texts, {'Again', 'Done'})
-        lit = [r for r in rects(data) if r[0] == 0 and r[1] == ui.HIGHLIGHT and r[3] in (299, 298)]
-        self.assertEqual({r[2] for r in lit}, {25, 24})
+        for phase, lit in (('result', 26), ('level', 146)):
+            page, view = self.wizard_at(phase)
+            data = draw_view(page, view)
+            self.assertEqual(
+                {s[2] for s in string_frames(data) if s[1] == 302 + 11}, {'Again', 'Done'})
+            self.assertEqual(
+                [r[2] for r in rects(data) if r[1] == ui.ACCENT_FILL and r[3] == 302], [lit])
 
-    def test_the_selection_change_redraws_only_the_highlight(self):
+    def test_the_selection_change_redraws_only_the_buttons(self):
         model = tram_ui()
         start_wizard(model)
         model.tram_done(OFF_CORNERS)
@@ -3199,8 +3208,8 @@ class TramPageTests(unittest.TestCase):
         model.turn(1, 30.0)
         _, after = self.view(model)
         data = change_view(page, after, before)
-        self.assertEqual(len(rects(data)), 4)
-        self.assertLess(len(data), 80)
+        self.assertEqual(len(rects(data)), 2)
+        self.assertEqual(len(split_frames(data)), 4)
 
     def test_a_failure_shows_the_message_cut_to_fit(self):
         page, view = self.wizard_at('failed')
@@ -3571,7 +3580,7 @@ class AutotuneFlowTests(unittest.TestCase):
     def test_the_popup_asks_first_with_cancel_selected(self):
         go(self.model, self.snap, 1)
         self.assertEqual(screens.page_for(self.model), 'confirm_bedpid')
-        self.assertEqual(self.model.top.text, 'Start bed PID autotune?')
+        self.assertEqual(self.model.top.text, 'Start bed PID tune?')
         self.assertFalse(self.model.top.yes)
 
     def test_cancel_goes_back_to_the_menu(self):
@@ -3765,21 +3774,21 @@ class ControlPageTests(unittest.TestCase):
         start_tune(model)
         return model
 
-    def test_the_restart_popup_is_the_stop_popups_with_its_own_words(self):
+    def test_the_restart_question_asks_on_an_accent_card(self):
         model = control_ui()
         go(model, ui_snapshot(), 2)
         data = draw_view(*self.page(model))
-        self.assertEqual(string_frames(data)[0][2], 'Restart Printer')
-        self.assertEqual({(s[1], s[2]) for s in string_frames(data) if s[1] in (210, 240)},
-                         {(210, 'Please confirm'), (240, 'Restart printer?')})
-        self.assertIn((1, ui.TITLE_BG, 26, 280, 125, 317), rects(data))
+        self.assertEqual(string_frames(data)[0][2], 'Aquila')
+        self.assertEqual(
+            [s[2] for s in string_frames(data) if s[1] in (124, 168)], ['Restart printer?'])
+        self.assertIn((1, ui.ACCENT, 14, 84, 257, 86), rects(data))
+        self.assertIn((1, ui.ACCENT_FILL, 146, 226, 245, 263), rects(data))
 
     def test_the_autotune_popup_names_the_tune(self):
         model = tune_ui()
         go(model, ui_snapshot(), 1)
         data = draw_view(*self.page(model))
-        self.assertEqual(string_frames(data)[0][2], 'Bed PID')
-        self.assertIn('Start bed PID autotune?', [s[2] for s in string_frames(data)])
+        self.assertIn('Start bed PID tune?', [s[2] for s in string_frames(data)])
 
     def test_the_running_page_shows_the_live_temperature_and_target(self):
         model = self.tuning()
@@ -3811,17 +3820,18 @@ class ControlPageTests(unittest.TestCase):
         model.tune_done((('Kp', '22.865'), ('Ki', '1.2'), ('Kd', '300')))
         data = draw_view(*self.page(model))
         frames = string_frames(data)
-        self.assertEqual(frames[0][2], 'Bed PID autotune')
-        self.assertEqual([f[2] for f in frames if f[1] in (50, 78, 106)],
+        self.assertEqual(frames[0][2], 'Bed PID')
+        # A caption sits two pixels below its value's larger type.
+        self.assertEqual([f[2] for f in frames if f[1] in (54, 56, 88, 90, 122, 124)],
                          ['Kp', '22.865', 'Ki', '1.2', 'Kd', '300'])
         self.assertIn('Save and restart?', [f[2] for f in frames])
-        self.assertIn((1, ui.TITLE_BG, 26, 300, 125, 337), rects(data))
+        self.assertIn((1, ui.IDLE_FILL, 26, 268, 125, 305), rects(data))
 
     def test_the_result_values_end_at_the_same_column(self):
         model = self.tuning()
         model.tune_done((('Kp', '22.865'), ('Ki', '1.2')))
         frames = string_frames(draw_view(*self.page(model)))
-        ends = [f[0] + 8 * len(f[2]) for f in frames if f[2] in ('22.865', '1.2')]
+        ends = [f[0] + 10 * len(f[2]) for f in frames if f[2] in ('22.865', '1.2')]
         self.assertEqual(ends, [252, 252])
 
     def test_the_mpc_values_start_after_their_captions(self):
@@ -3834,7 +3844,7 @@ class ControlPageTests(unittest.TestCase):
         frames = string_frames(draw_view(*self.page(model)))
         for caption, text in model.top.rows:
             left = next(f for f in frames if f[2] == caption)
-            right = next(f for f in frames if f[2] == text and f[1] == left[1])
+            right = next(f for f in frames if f[2] == text and f[1] == left[1] - 2)
             self.assertGreaterEqual(right[0], left[0] + 8 * len(caption))
 
     def test_the_selected_button_follows_the_knob(self):

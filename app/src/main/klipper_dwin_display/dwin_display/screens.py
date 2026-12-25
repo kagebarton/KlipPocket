@@ -11,16 +11,11 @@ from .menu import (
     PRINT, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE,
     TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
 )
-from .screen import FONT_SIZE, RECT_FILL, RECT_FRAME, WIDTH
+from .screen import FONT_SIZE, RECT_FILL, WIDTH
 
 MACHINE_NAME = "Aquila"
 
 # Pages: the base pages, then one per menu and popup (their names in menu.py).
-# POPUPS are the pages with a pair of buttons to highlight.
-POPUPS = (
-    CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, CONFIRM_RESTART, CONFIRM_BEDPID, CONFIRM_MPC,
-    TRAM_RESULT, TUNE_RESULT,
-)
 
 # The four main menu buttons: caption, first icon (the lit one follows it),
 # position. The icons are 110x100 tiles.
@@ -70,39 +65,39 @@ BAR_X, BAR_Y, BAR_W, BAR_H = 12, 148, 248, 12
 FILE_CHARS = 24
 NO_VALUE = "---"
 
-# Popup geometry (ProUI dwinPopupConfirmCancel, Preview::drawFromSD).
-STOP_WINDOW = (14, 60, 258, 330)
-CONFIRM_X, CANCEL_X = 26, 146
-PRINT_NAME_Y = 240
-# The confirm pages in the stop popup's style: title and icon.
-WINDOW_POPUPS = {
-    CONFIRM_STOP: ("Printing...", ui.ICON_BLTOUCH),
-    CONFIRM_TRAM: ("Bed Tramming", ui.ICON_LEVELING),
-    CONFIRM_RESTART: ("Restart Printer", ui.ICON_BLTOUCH),
-    CONFIRM_BEDPID: ("Bed PID", ui.ICON_BLTOUCH),
-    CONFIRM_MPC: ("MPC", ui.ICON_BLTOUCH),
-}
-# Each page's pair of buttons: their top and the color around them.
-BUTTON_ROWS = {
-    CONFIRM_STOP: (280, ui.POPUP_BG),
-    CONFIRM_TRAM: (280, ui.POPUP_BG),
-    CONFIRM_RESTART: (280, ui.POPUP_BG),
-    CONFIRM_BEDPID: (280, ui.POPUP_BG),
-    CONFIRM_MPC: (280, ui.POPUP_BG),
-    CONFIRM_PRINT: (290, ui.BACKGROUND),
-    TRAM_RESULT: (300, ui.BACKGROUND),
-    TUNE_RESULT: (300, ui.BACKGROUND),
+# A question: a card with the question, a line under it where the page has one,
+# and its pair of buttons. A file's name is cut to NAME_CHARS.
+CARD_X, CARD_Y, CARD_W, CARD_H = 14, 84, 244, 200
+QUESTION_Y, DETAIL_Y, NAME_CHARS = 124, 168, 28
+# A longer question takes the smaller font.
+BIG_QUESTION_CHARS = 18
+QUESTIONS = (
+    CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, CONFIRM_RESTART, CONFIRM_BEDPID, CONFIRM_MPC,
+)
+# The pages with a pair of buttons: their top and the two captions. The left
+# one is "yes".
+YES_X, NO_X = 26, 146
+BUTTON_PAIRS = {
+    CONFIRM_STOP: (226, "Stop", "Cancel"),
+    CONFIRM_PRINT: (226, "Print", "Cancel"),
+    CONFIRM_TRAM: (226, "Confirm", "Cancel"),
+    CONFIRM_RESTART: (226, "Confirm", "Cancel"),
+    CONFIRM_BEDPID: (226, "Confirm", "Cancel"),
+    CONFIRM_MPC: (226, "Confirm", "Cancel"),
+    TRAM_RESULT: (302, "Again", "Done"),
+    TUNE_RESULT: (268, "Confirm", "Cancel"),
 }
 
-# The tramming result: a block per screw where it sits on the bed (column,
-# row; the back row is the top one), then the verdict below.
+# The tramming result: a card per screw where it sits on the bed (column,
+# row; the back row is the top one), then what to do next, a line or two
+# around TRAM_VERDICT_Y.
 TRAM_TITLE = "Bed Tramming"
 TRAM_SLOTS = ((0, 1), (1, 1), (1, 0), (0, 0))
 TRAM_BLOCK_X, TRAM_BLOCK_W = (12, 140), 120
-TRAM_BLOCK_Y = (44, 128)
-TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 222, 20
-# A single centered button, as ProUI's Continue.
-TRAM_BACK_X, TRAM_BACK_Y = 86, 300
+TRAM_BLOCK_Y, TRAM_BLOCK_H = (44, 156), 104
+TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 274, 16
+# A failure page's single button.
+BACK_X, BACK_Y = 86, 300
 # A wrapped message from Klipper or Kalico: the line's width and step, and, on a
 # failure page, its top and how many lines fit.
 MESSAGE_CHARS, MESSAGE_STEP = 32, 20
@@ -112,11 +107,13 @@ HALT_REASON_Y, HALT_REASON_LINES = 122, 5
 HALT_BUTTON_X, HALT_BUTTON_Y, HALT_BUTTON_W = 56, 240, 160
 
 # An autotune's pages. The running page's temperature line; the result's value
-# rows (caption at the left, text ending at the right) and its question.
+# rows (caption at the left, text ending at the right, a rule under each), its
+# question and its title.
 TUNE_TEMP_Y = 180
-TUNE_ROW_Y, TUNE_ROW_STEP = 50, 28
+TUNE_ROW_Y, TUNE_ROW_STEP = 54, 34
 TUNE_ROW_X, TUNE_ROW_END_X = 20, 252
-TUNE_QUESTION_Y = 240
+TUNE_QUESTION_Y = 218
+TUNE_RESULT_TITLES = {tune.BED: "Bed PID", tune.MPC: "MPC"}
 
 # The Info page's lines, under its Back row: a caption at the left of each and
 # its value ending where a row's does, cut to what the caption leaves of
@@ -213,7 +210,7 @@ def build_menu(name, limits, list_files):
         return menu.Menu(name, TRAM_TITLE, [
             back(),
             menu.Item(menu.ACTION, "Tramming Wizard", ui.ICON_STEP, effect="tram",
-                      confirm=CONFIRM_TRAM, arg="Start Tramming Wizard?"),
+                      confirm=CONFIRM_TRAM, arg="Start tramming?"),
         ] + [
             menu.Item(menu.ACTION, caption, ui.ICON_AXIS, effect="tram_move", arg=point)
             for caption, point in zip(tram.CORNERS + (tram.CENTER,), limits["tram"])
@@ -280,7 +277,7 @@ def build_menu(name, limits, list_files):
         return menu.Menu(name, "Bed PID Settings", [
             back(),
             confirmed("Bed PID Autotune", ui.ICON_BED_TEMP, "autotune_bed", CONFIRM_BEDPID,
-                      "Start bed PID autotune?"),
+                      "Start bed PID tune?"),
             value("Temperature", ui.ICON_TEMPERATURE, menu.BED_PID_KEY, None,
                   lo=40, hi=limits["bed"], accel=True),
             info("Kp", "bed_kp", 3),
@@ -337,6 +334,7 @@ def view(page, snap, model, info_lines=(), can_restart=False):
         shown["tune_rows"] = top.rows
         shown["popup_text"] = top.message
         if top.name == TUNE_RESULT:
+            shown["title"] = TUNE_RESULT_TITLES[top.kind]
             shown["popup_yes"] = top.yes
         elif top.name == TUNE_RUNNING:
             key = "bed" if top.kind == tune.BED else "hotend"
@@ -366,10 +364,8 @@ def draw_page(screen, page, view):
         _print_frame(screen, view)
     elif page == HALTED:
         _halted_frame(screen, view)
-    elif page in WINDOW_POPUPS:
-        _window_popup_frame(screen, page, view)
-    elif page == CONFIRM_PRINT:
-        _confirm_print_frame(screen)
+    elif page in QUESTIONS:
+        _question_frame(screen, page, view)
     elif page == TRAM_PROBING:
         ui.title_bar(screen, TRAM_TITLE)
         ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 150, "Probing...")
@@ -408,7 +404,7 @@ def changes(screen, page, view, prev):
         if page == PRINT:
             _print_values(screen, view, prev)
         _button_changes(screen, page, view, prev)
-    elif page in POPUPS:
+    elif page in BUTTON_PAIRS:
         _popup_changes(screen, page, view, prev)
     elif page == TUNE_RUNNING:
         _tune_running_changes(screen, view, prev)
@@ -587,20 +583,27 @@ def _menu_changes(screen, view, prev):
         ui.scroll_bar(screen, *view["scroll"], menu.ROWS)
 
 
-def _window_popup_frame(screen, page, view):
-    title, icon = WINDOW_POPUPS[page]
-    ui.title_bar(screen, title)
-    screen.rectangle(RECT_FILL, ui.POPUP_BG, *STOP_WINDOW)
-    screen.rectangle(RECT_FRAME, ui.WHITE, *STOP_WINDOW)
-    screen.icon(icon, 100, 107)
-    for text, y in (("Please confirm", 210), (view["popup_text"], 240)):
-        ui.centered(screen, ui.MENU_FONT, ui.POPUP_TEXT, 0, WIDTH, y, text)
-    _confirm_buttons(screen, BUTTON_ROWS[page][0], "Confirm")
+def _question_frame(screen, page, view):
+    """The card with its question; Stop print's has a red top."""
+    ui.title_bar(screen, MACHINE_NAME)
+    screen.box(RECT_FILL, ui.CARD, CARD_X, CARD_Y, CARD_W, CARD_H)
+    color = ui.RED if page == CONFIRM_STOP else ui.ACCENT
+    screen.box(RECT_FILL, color, CARD_X, CARD_Y, CARD_W, 3)
+    # The print question's popup text is the file, shown under it.
+    question = "Print this file?" if page == CONFIRM_PRINT else view["popup_text"]
+    font = ui.BIG_FONT if len(question) <= BIG_QUESTION_CHARS else ui.HEAD_FONT
+    ui.centered(screen, font, ui.TEXT, CARD_X, CARD_W, QUESTION_Y, question)
 
 
-def _confirm_buttons(screen, y, confirm, cancel="Cancel"):
-    ui.popup_button(screen, CONFIRM_X, y, confirm)
-    ui.popup_button(screen, CANCEL_X, y, cancel)
+def _detail(page, view):
+    """The line under a question, or "" where there is none."""
+    if page == CONFIRM_PRINT:
+        return os.path.splitext(view["popup_text"])[0][:NAME_CHARS]
+    if page == CONFIRM_STOP:
+        return "%d%% done" % view["percent"]
+    if page == CONFIRM_TRAM:
+        return "Homes, then probes 4 corners"
+    return ""
 
 
 def _tram_result_frame(screen, view):
@@ -609,26 +612,27 @@ def _tram_result_frame(screen, view):
     for corner, (col, row) in zip(corners, TRAM_SLOTS):
         _tram_block(screen, corner, TRAM_BLOCK_X[col], TRAM_BLOCK_Y[row])
     lines = (
-        ("Corners leveled", "Tolerance achieved!", "Re-run bed mesh")
-        if tram.leveled(corners) else ()
+        ("Corners leveled", "Now run Auto Bed Mesh") if tram.leveled(corners)
+        else ("Turn the screws, then Again",)
     )
+    top = TRAM_VERDICT_Y - (len(lines) - 1) * TRAM_VERDICT_STEP // 2
     for i, text in enumerate(lines):
-        ui.centered(
-            screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, TRAM_VERDICT_Y + i * TRAM_VERDICT_STEP, text)
-    _confirm_buttons(screen, BUTTON_ROWS[TRAM_RESULT][0], "Again", "Done")
+        ui.centered(screen, ui.MENU_FONT, ui.SOFT, 0, WIDTH, top + i * TRAM_VERDICT_STEP, text)
 
 
 def _tram_block(screen, corner, x, y):
     """A corner's name, then what to do to its screw."""
     verdict = corner.verdict
     word, color = {
-        tram.BASE: ("base", ui.TEXT), tram.OK: ("OK", ui.GREEN),
-        tram.RAISE: ("Raise", ui.RED), tram.LOWER: ("Lower", ui.RED),
+        tram.BASE: ("Base", ui.TEXT), tram.OK: ("OK", ui.GREEN),
+        tram.RAISE: ("Raise", ui.AMBER), tram.LOWER: ("Lower", ui.AMBER),
     }[verdict]
-    ui.centered(screen, ui.MENU_FONT, ui.TEXT, x, TRAM_BLOCK_W, y, corner.name)
-    ui.centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 22, word)
+    screen.box(RECT_FILL, ui.CARD, x, y, TRAM_BLOCK_W, TRAM_BLOCK_H)
+    ui.centered(screen, ui.MENU_FONT, ui.DIM, x, TRAM_BLOCK_W, y + 10, corner.name)
+    ui.centered(screen, ui.BIG_FONT, color, x, TRAM_BLOCK_W, y + 36, word)
     if verdict in (tram.RAISE, tram.LOWER):
-        ui.centered(screen, ui.HEAD_FONT, color, x, TRAM_BLOCK_W, y + 46, corner.turn)
+        ui.centered(
+            screen, ui.MENU_FONT, ui.TEXT, x, TRAM_BLOCK_W, y + 72, tram.fraction(corner.turn))
 
 
 def _wrapped(screen, message, y, max_lines):
@@ -659,19 +663,18 @@ def _failed_frame(screen, title, heading, message):
     ui.title_bar(screen, title)
     ui.centered(screen, ui.HEAD_FONT, ui.RED_TEXT, 0, WIDTH, 90, heading)
     _wrapped(screen, message, FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES)
-    ui.popup_button(screen, TRAM_BACK_X, TRAM_BACK_Y, "Back")
-    ui.select_highlight(screen, TRAM_BACK_X, TRAM_BACK_Y, True, ui.BACKGROUND)
+    ui.button(screen, BACK_X, BACK_Y, ui.BUTTON_W, "Back", True)
 
 
 def _tune_result_frame(screen, view):
     ui.title_bar(screen, view["title"])
     for i, (caption, text) in enumerate(view["tune_rows"]):
         y = TUNE_ROW_Y + TUNE_ROW_STEP * i
-        screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, TUNE_ROW_X, y, caption)
-        x = TUNE_ROW_END_X - len(text) * FONT_SIZE[ui.MENU_FONT][0]
-        screen.string(ui.MENU_FONT, ui.TEXT, ui.BACKGROUND, x, y, text)
+        screen.string(ui.MENU_FONT, ui.DIM, ui.BACKGROUND, TUNE_ROW_X, y + 2, caption)
+        x = TUNE_ROW_END_X - len(text) * FONT_SIZE[ui.HEAD_FONT][0]
+        screen.string(ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, x, y, text)
+        screen.box(RECT_FILL, ui.LINE, TUNE_ROW_X, y + 28, TUNE_ROW_END_X - TUNE_ROW_X, 1)
     ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, TUNE_QUESTION_Y, "Save and restart?")
-    _confirm_buttons(screen, BUTTON_ROWS[TUNE_RESULT][0], "Confirm")
 
 
 def _tune_running_changes(screen, view, prev):
@@ -683,22 +686,20 @@ def _tune_running_changes(screen, view, prev):
             ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, x, TUNE_TEMP_Y, text, show_bg=True)
 
 
-def _confirm_print_frame(screen):
-    screen.icon(ui.ICON_INFO, 81, 115)
-    _confirm_buttons(screen, BUTTON_ROWS[CONFIRM_PRINT][0], "Print")
-
-
 def _popup_changes(screen, page, view, prev):
-    if page == CONFIRM_PRINT and _differs(view, prev, "popup_text"):
-        # The path is not part of the frame: another file's confirm can take
-        # this one's place between two draws.
-        name = view["popup_text"]
-        if prev is not None:
-            screen.rectangle(
-                RECT_FILL, ui.BACKGROUND, 0, PRINT_NAME_Y, WIDTH, PRINT_NAME_Y + 16
-            )
-        ui.centered(screen, ui.MENU_FONT, ui.TEXT, 0, WIDTH, PRINT_NAME_Y, name)
+    if page in QUESTIONS:
+        # The line under the question can change while it is up: the print's
+        # progress, or another file's confirm taking this one's place.
+        detail = _detail(page, view)
+        old = None if prev is None else _detail(page, prev)
+        if detail != old:
+            if old:
+                screen.box(
+                    RECT_FILL, ui.CARD, CARD_X, DETAIL_Y, CARD_W, FONT_SIZE[ui.MENU_FONT][1])
+            if detail:
+                ui.centered(screen, ui.MENU_FONT, ui.SOFT, CARD_X, CARD_W, DETAIL_Y, detail)
     if _differs(view, prev, "popup_yes"):
-        y, background = BUTTON_ROWS[page]
-        ui.select_highlight(screen, CONFIRM_X, y, view["popup_yes"], background)
-        ui.select_highlight(screen, CANCEL_X, y, not view["popup_yes"], background)
+        y, yes_caption, no_caption = BUTTON_PAIRS[page]
+        yes_color = ui.RED if page == CONFIRM_STOP else ui.ACCENT_FILL
+        ui.button(screen, YES_X, y, ui.BUTTON_W, yes_caption, view["popup_yes"], yes_color)
+        ui.button(screen, NO_X, y, ui.BUTTON_W, no_caption, not view["popup_yes"])
