@@ -1,0 +1,28 @@
+# Bytes sent to the DWIN screen, pretend printer on the PC, 2026-12-25.
+# python3 -B docs/dev/pc-harness/dwin-screen/tickbytes.py TREE
+
+## before: 1f8ccf5 (before phase 3)
+idle, nothing changed: 0
+idle, hotend 1 degree: 24
+idle, both heaters 1 degree: 42
+printing, X and Y moved: 50
+printing, percent and hotend 1 degree: 92
+whole page, home: 682
+whole page, files: 894
+whole page, prepare: 915
+whole page, info: 1169
+cursor down one row in Prepare: 40
+file list scrolled one row: 346
+
+## after: 4a1a43e (phase 3)
+idle, nothing changed: 0
+idle, hotend 1 degree: 24
+idle, both heaters 1 degree: 42
+printing, X and Y moved: 50
+printing, percent and hotend 1 degree: 129
+whole page, home: 658
+whole page, files: 1173
+whole page, prepare: 1083
+whole page, info: 1196
+cursor down one row in Prepare: 124
+file list scrolled one row: 517

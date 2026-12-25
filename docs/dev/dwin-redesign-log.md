@@ -146,3 +146,60 @@ Reverse Encoder and 34 for Advanced Settings: the new pictures match those.
 two icons apart. CI run 51666393161 green: Kotlin 588 tests, 0 failed, 4 skipped; Python 685 run, OK, 43 skipped. The
 sheet is republished at the same link with its notes corrected. The shared numbers are left as they are. Not run on
 a Marlin build.
+
+## Phase 3: layouts (2026-12-25, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `a02b340` | Theme, title bar with the state word, dashboard, status line; `voxelab-red/` removed, pictures drawn with `DWIN_SET` |
+| `1e433cc` | Lists: 8 rows, switch, scroll bar, captions, Info page |
+| `f480936` | Home, print and halted pages |
+| `a9e9124` | Question card, tramming result, autotune result and failure pages |
+| `1f17378` | The question pages listed once |
+| `4a1a43e` | `addons_version` 40 (it was still 27) |
+
+**Bytes to the screen** (`test-data/2026-12-25-dwin-screen-bytes.log`, `dwin-screen/tickbytes.py`; PC, pretend
+printer):
+
+| Tick or input | Before | After |
+|---|---|---|
+| Idle tick: nothing changed / hotend 1 degree / both 1 degree | 0 / 24 / 42 | 0 / 24 / 42 |
+| Printing tick: X and Y moved | 50 | 50 |
+| Printing tick: percentage and hotend changed | 92 | 129 |
+| Cursor down one row | 40 | 124 |
+| File list scrolled one row | 346 | 517 |
+| Whole page: home / files / Prepare / Info | 682 / 894 / 915 / 1169 | 658 / 1173 / 1083 / 1196 |
+
+A cursor move costs more because the selected row is filled, so both rows are redrawn whole.
+
+**Checked:**
+
+- CI run 51802467063 green on `4a1a43e`: Kotlin 588 tests, 0 failed, 4 skipped; Python 688 run, OK, 43 skipped.
+  Here: 688 run, OK, 8 skipped.
+- Every page the mockup has was compared by eye with `screens.png`. What differs is phase 4's: home's hint, the quick
+  menu, Level, and the order of the Prepare, Control and Tune menus.
+- A new test draws each of the 30 pages, then only what changes to a second view, both ways, and compares with the
+  second view drawn whole. On its first run it found the old progress bar painting one row past its picture.
+- The browser page starts from this checkout and draws.
+
+**Not checked:** nothing was on the real panel. Icons drawn over a card or an accent fill rest on the painter's
+near-black guess (plan, Risks). How long a redraw takes on the panel is not measured.
+
+For phase 4: `two_views` in `test_dwin_screens.py` makes the two views, so a page whose new fields change in place
+needs them added there.
+
+Review: with phase 4.
+
+Guessed:
+- **Home has no "Hold knob: quick menu"** and no rule above it: the plan puts them in phase 4.
+- **Titles:** the file list is "Print a file"; an autotune's result is "Bed PID" or "MPC" as the mockup, while its
+  running and failed pages keep "... autotune". Questions are titled "Aquila".
+- **Question texts from `sim.js`:** "Start tramming?" over "Homes, then probes 4 corners", "Start bed PID tune?",
+  "Stop print?" over the percentage done.
+- **Screw names lose their hyphen** ("Front Left"), in the Bed Tramming menu too.
+- **Turns:** at least 1/8, whatever `tramming_tolerance` lets through; more than one whole turn is still "turn".
+- **The halted page keeps the status line** "Shut down - FIRMWARE_RESTART", which the mockup does not show.
+- **An unhomed axis in the Move menu stays "---"**; "--" is the dashboard's.
+- **Outside `ui.py` and `screens.py`:** eight rows in `menu.py`, and its stop question; the Info pairs in `info.py`;
+  the screw names and the fractions in `tram.py`; font numbers in `screen.py`.
+- **The asset generators** now require `--pack` and `--original`, pointing at MriscocProUI's copies.
