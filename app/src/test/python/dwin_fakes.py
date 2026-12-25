@@ -201,7 +201,7 @@ def idle_objects():
         'fan': FakeObject(speed=0.0),
         'gcode_move': FakeObject(
             speed_factor=1.0, extrude_factor=1.0,
-            homing_origin=(0.0, 0.0, 0.0, 0.0)),
+            homing_origin=(0.0, 0.0, 0.0, 0.0), gcode_position=(0.0, 0.0, 0.0, 0.0)),
         'toolhead': FakeObject(
             homed_axes='', position=(0.0, 0.0, 0.0, 0.0),
             axis_minimum=(0.0, 0.0, -2.0, 0.0), axis_maximum=(220.0, 220.0, 250.0, 0.0)),

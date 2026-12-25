@@ -2420,6 +2420,8 @@ class PressTests(KnobCase):
         self.assertEqual(len(self.pins.pin.calls), 2)
 
     def test_a_knob_held_down_is_never_a_click(self):
+        self.set_status('print_stats', state='printing')
+        self.tick()
         mark = len(self.mcu.screen_bytes)
         self.knob_down()
         self.printer.reactor.now = self.now + dwin_display.HOLD_TIME - 0.1
@@ -2428,9 +2430,9 @@ class PressTests(KnobCase):
         self.keep_down()
         self.knob_up()
         self.assertEqual((self.display._page, self.pins.pin.calls, self.sent_since(mark)),
-                         (screens.MAIN, [], b''))
+                         (screens.PRINT, [], b''))
         self.press()
-        self.assertEqual(self.display._page, 'files')
+        self.assertEqual(self.display._page, 'tune')
 
     def test_turns_are_dropped_while_the_knob_is_down(self):
         self.spin((3,) + CLOCKWISE)
@@ -2499,6 +2501,172 @@ class PressTests(KnobCase):
         self.display._snap = None
         self.knob_down()
         self.assertIsNone(self.display._press)
+
+
+class QuickMenuTests(unittest.TestCase):
+    """The menu a held knob opens."""
+
+    def setUp(self):
+        self.snap = ui_snapshot()
+        self.ui = menu.Ui(real_build())
+
+    def test_it_opens_over_home_on_auto_home(self):
+        self.assertTrue(self.ui.hold())
+        self.assertEqual(self.ui.top.title, 'Quick menu')
+        self.assertEqual(captions(self.ui.top), [
+            'Back', 'Auto Home', 'Cooldown', 'Raise Z 20 mm', 'Hotend Temp', 'Extrude',
+            'Restart Printer'])
+        self.assertEqual(self.ui.top.selected, 1)
+        go(self.ui, self.snap, 0)
+        self.assertIsNone(self.ui.top)
+
+    def test_back_returns_to_the_menu_it_opened_over(self):
+        self.ui.turn(1, next_time(self.ui))
+        go_from_main = self.ui.click(self.snap)         # Prepare
+        self.assertIsNone(go_from_main)
+        self.ui.turn(1, next_time(self.ui))
+        self.ui.turn(1, next_time(self.ui))
+        self.assertTrue(self.ui.hold())
+        go(self.ui, self.snap, 0)
+        self.assertEqual((self.ui.top.name, self.ui.top.selected), ('prepare', 2))
+
+    def test_a_hold_does_nothing_elsewhere(self):
+        def printing(ui_):
+            ui_.reset(menu.PRINT)
+
+        def halted(ui_):
+            ui_.reset(menu.HALTED)
+
+        def tune(ui_):
+            ui_.reset(menu.PRINT)
+            ui_.click(self.snap)
+
+        def editing(ui_):
+            ui_.hold()
+            go(ui_, self.snap, 4)                       # Hotend Temp
+
+        def question(ui_):
+            ui_.hold()
+            go(ui_, self.snap, 6)                       # Restart Printer
+
+        def wizard(ui_):
+            start_wizard(tram_ui(ui_))
+
+        def quick(ui_):
+            ui_.hold()
+
+        for scene in (printing, halted, tune, editing, question, wizard, quick):
+            with self.subTest(scene.__name__):
+                model = menu.Ui(real_build())
+                scene(model)
+                before = list(model._stack), model.editing
+                self.assertFalse(model.hold())
+                self.assertEqual((model._stack, model.editing), before)
+
+    def test_each_row_gives_its_effect(self):
+        for row, effect in ((1, menu.Effect('home')), (2, menu.Effect('cooldown')),
+                            (3, menu.Effect('raise_z'))):
+            with self.subTest(row=row):
+                model = menu.Ui(real_build())
+                model.hold()
+                if row != 1:
+                    model.turn(row - 1, next_time(model))
+                self.assertEqual(model.click(self.snap), effect)
+
+    def test_restart_asks_first_and_cancel_returns_to_the_quick_menu(self):
+        self.ui.hold()
+        go(self.ui, self.snap, 6)
+        self.assertEqual(screens.page_for(self.ui), 'confirm_restart')
+        self.ui.click(self.snap)
+        self.assertEqual(screens.page_for(self.ui), 'quick')
+
+    def test_raise_z_needs_z_homed(self):
+        self.ui.hold()
+        self.ui.turn(1, next_time(self.ui))
+        self.ui.turn(1, next_time(self.ui))
+        self.assertIsNone(self.ui.click(ui_snapshot(z=None)))
+        self.assertEqual(self.ui.status(''), menu.NOT_HOMED)
+
+    def test_the_hotend_is_set_from_it(self):
+        self.ui.hold()
+        go(self.ui, self.snap, 4)
+        self.ui.turn(1, next_time(self.ui))
+        self.assertEqual(self.ui.click(self.snap), menu.Effect('hotend', 1))
+
+    def test_opening_it_zeroes_the_extruder_row(self):
+        self.ui.hold()
+        go(self.ui, self.snap, 5)
+        self.ui.turn(1, next_time(self.ui))
+        move = self.ui.click(self.snap)
+        self.assertEqual((move, self.ui.e), (menu.Effect('move_e', 0.1), 0.1))
+        go(self.ui, self.snap, 0)
+        self.ui.hold()
+        self.assertEqual(self.ui.e, 0.0)
+        # The earlier move is no longer counted, so refusing it takes nothing.
+        self.ui.refused(move)
+        self.assertEqual(self.ui.e, 0.0)
+
+
+class QuickDisplayTests(KnobCase):
+    def test_a_hold_opens_it_with_one_beep_and_the_release_does_nothing(self):
+        self.knob_down()
+        self.keep_down()
+        self.assertEqual(self.display._page, 'quick')
+        self.assertEqual(len(self.pins.pin.calls), 2)
+        self.knob_up()
+        self.assertEqual(self.display._page, 'quick')
+        self.assertEqual(self.display._ui.top.selected, 1)
+        self.assertEqual(len(self.pins.pin.calls), 2)
+
+    def test_a_hold_that_opens_nothing_does_not_beep(self):
+        self.set_status('print_stats', state='paused')
+        self.tick()
+        self.hold()
+        self.assertEqual((self.display._page, self.pins.pin.calls), (screens.PRINT, []))
+
+    def test_a_print_starting_closes_it(self):
+        self.hold()
+        self.set_status('print_stats', state='printing')
+        self.tick()
+        self.assertEqual(self.display._page, screens.PRINT)
+        self.assertIsNone(self.display._ui.top)
+
+    def raise_z(self, z, gcode_z, homed='xyz'):
+        self.set_status('toolhead', homed_axes=homed, position=(0.0, 0.0, z, 0.0))
+        self.set_status('gcode_move', gcode_position=(0.0, 0.0, gcode_z, 0.0))
+        self.set_status('motion_report', live_position=(0.0, 0.0, z, 0.0))
+        self.tick()
+        self.hold()
+        self.spin((3,) + CLOCKWISE * 2)
+        self.press()
+        self.printer.reactor.run_callbacks()
+
+    def raised_to(self, height):
+        return ['SAVE_GCODE_STATE NAME=dwin_move\nG90\nG1 Z%s F600\n'
+                'RESTORE_GCODE_STATE NAME=dwin_move' % height]
+
+    def test_raise_z_goes_20_mm_up_in_gcode_terms(self):
+        # The G-code height differs from the toolhead's by the offsets.
+        self.raise_z(10.0, 11.42)
+        self.assertEqual(self.gcode.scripts, self.raised_to('31.420'))
+
+    def test_raise_z_stops_short_of_the_top_of_travel(self):
+        self.raise_z(240.0, 241.0)
+        self.assertEqual(self.gcode.scripts, self.raised_to('250.999'))
+
+    def test_raise_z_at_the_top_stays(self):
+        self.raise_z(250.0, 250.0)
+        self.assertEqual(self.gcode.scripts, self.raised_to('250.000'))
+
+    def test_motors_off_since_the_click_is_kalicos_refusal(self):
+        self.set_status('toolhead', homed_axes='xyz', position=(0.0, 0.0, 10.0, 0.0))
+        self.set_status('gcode_move', gcode_position=(0.0, 0.0, 10.0, 0.0))
+        self.set_status('motion_report', live_position=(0.0, 0.0, 10.0, 0.0))
+        self.gcode.fail[self.raised_to('30.000')[0]] = CommandError('Must home axis first')
+        with self.assertLogs(level='INFO'):
+            self.raise_z(10.0, 10.0)
+        # The script ended short of its restore.
+        self.assertEqual(self.gcode.scripts[1:], [actions.RESTORE_MOVE])
 
 
 class InputRulesTests(KnobCase):

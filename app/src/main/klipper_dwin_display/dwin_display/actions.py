@@ -16,6 +16,9 @@ FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
 TRAM_Z_FEED, TRAM_XY_FEED, TRAM_CLEAR_Z = 300, 5000, 5
 # Effects that need the axes homed first, as ProUI's "G28 O".
 NEEDS_HOME = ("tram", "tram_move")
+# Raise Z goes this far up (mm), or to this far short of the top of travel, so
+# that rounding the target cannot put it past the limit.
+RAISE_Z, RAISE_MARGIN = 20, 0.001
 # The autotune effects; the kind (tune.BED or tune.MPC) is the rest of the name.
 TUNE_PREFIX = "autotune_"
 
@@ -50,6 +53,19 @@ _FIXED = {
 def printable(path):
     """Whether a file path can go into SDCARD_PRINT_FILE unchanged."""
     return not any(c in _UNSAFE_NAME or ord(c) < 0x20 for c in path)
+
+
+def raise_z_script(z, gcode_z, top):
+    """Raise Z. `z` is the toolhead's height, `gcode_z` the same in G-code
+    terms and `top` the axis maximum. Absolute: a refused relative move would
+    leave G91 behind."""
+    rise = max(0.0, min(RAISE_Z, top - z - RAISE_MARGIN))
+    return "\n".join((
+        "SAVE_GCODE_STATE NAME=dwin_move",
+        "G90",
+        "G1 Z%.3f F%d" % (gcode_z + rise, FEEDS["z"]),
+        RESTORE_MOVE,
+    ))
 
 
 def script(effect, homed=True, z=0.0):
@@ -170,6 +186,15 @@ class Actions:
         status = self.printer.lookup_object("toolhead").get_status(self.reactor.monotonic())
         return all(axis in status["homed_axes"] for axis in "xyz"), status["position"][2]
 
+    def _heights(self):
+        """Z as raise_z_script takes it: the commanded height, the same in
+        G-code terms, and the top of travel."""
+        now = self.reactor.monotonic()
+        toolhead = self.printer.lookup_object("toolhead").get_status(now)
+        gcode_move = self.printer.lookup_object("gcode_move").get_status(now)
+        return (toolhead["position"][2], gcode_move["gcode_position"][2],
+                toolhead["axis_maximum"][2])
+
     def _base(self):
         """The base page the printer is on now. An active virtual_sdcard counts
         as a print: print_stats only says so a moment after SDCARD_PRINT_FILE
@@ -195,7 +220,7 @@ class Actions:
         try:
             gcode.run_script_from_command(text)
         except self.printer.command_error:
-            if effect.name.startswith("move_"):
+            if effect.name == "raise_z" or effect.name.startswith("move_"):
                 # The script ended at the refused move, short of its restore.
                 # Still under the mutex: no G-code runs in the mode it left.
                 gcode.run_script_from_command(RESTORE_MOVE)
@@ -218,6 +243,8 @@ class Actions:
                 if not dropped:
                     if effect.name in NEEDS_HOME:
                         text = script(effect, *self._toolhead())
+                    elif effect.name == "raise_z":
+                        text = raise_z_script(*self._heights())
                     else:
                         text = script(effect)
                     self._run_script(gcode, effect, text)

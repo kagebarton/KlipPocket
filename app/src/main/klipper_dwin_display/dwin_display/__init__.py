@@ -300,8 +300,14 @@ class DwinDisplay:
     def _on_hold(self, _eventtime):
         """The hold timer: the knob is still down HOLD_TIME after its press."""
         press = self._press
-        if press is not None:
+        if press is not None and not press.used:
             press.used = True
+
+            def open_quick(snap):
+                if self._ui.hold():
+                    self._beep()
+
+            self._on_input(open_quick)
         # A press made while this one was being handled keeps its time.
         press = self._press
         return self.reactor.NEVER if press is None or press.used else press.due

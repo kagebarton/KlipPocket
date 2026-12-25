@@ -45,6 +45,12 @@ class Knob:
         self.world.press()
         self.world.release()
 
+    def hold(self):
+        self.world.run(1)
+        self.world.press()
+        self.world.run(1)
+        self.world.release()
+
     def pick(self, row):
         """Click the row (or button) `row` below the selected one."""
         self.turn(row)
@@ -181,6 +187,10 @@ def files(knob):
     knob.click()
 
 
+def quick(knob):
+    knob.hold()
+
+
 def confirm_print(knob):
     files(knob)
     knob.pick(1)
@@ -215,6 +225,7 @@ PAGES = {
     "print_paused": (paused, "print"),
     "halted": (halted, "halted"),
     "halted_old_firmware": (halted, "halted"),
+    "quick": (quick, "quick"),
     "files": (files, "files"),
     "confirm_print": (confirm_print, "confirm_print"),
     "prepare": (prepare, "prepare"),

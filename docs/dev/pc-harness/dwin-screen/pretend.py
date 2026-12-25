@@ -164,6 +164,9 @@ class Printer(fakes.FakePrinter):
         self._go(x, y, 10.0 + self.status("gcode_move")["homing_origin"][2])
 
     def _go(self, x, y, z):
+        gcode = self.status("gcode_move")
+        gcode["gcode_position"] = tuple(
+            at - origin for at, origin in zip((x, y, z, 0.0), gcode["homing_origin"]))
         self.status("toolhead")["position"] = (x, y, z, 0.0)
         self.status("motion_report")["live_position"] = (x, y, z, 0.0)
 
