@@ -6,10 +6,11 @@ import textwrap
 
 from . import menu, tram, tune, ui
 from .menu import (
-    ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
-    CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, LEVEL, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE,
-    PRINT, QUICK, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING,
-    TUNE, TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
+    ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MESH, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART,
+    CONFIRM_STOP, CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, LEVEL, MAIN, MESH_FAILED,
+    MESH_PROBING, MESH_RESULT, MOVE, MPC, PAUSE_BUTTON, PREPARE, PRINT, QUICK, RESTART_QUESTION,
+    TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING, TUNE, TUNE_FAILED, TUNE_RESULT,
+    TUNE_RUNNING,
 )
 from .screen import FONT_SIZE, RECT_FILL, WIDTH
 
@@ -74,7 +75,8 @@ QUESTION_Y, DETAIL_Y, NAME_CHARS = 124, 168, 28
 # A longer question takes the smaller font.
 BIG_QUESTION_CHARS = 18
 QUESTIONS = (
-    CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, CONFIRM_RESTART, CONFIRM_BEDPID, CONFIRM_MPC,
+    CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM, CONFIRM_MESH, CONFIRM_RESTART, CONFIRM_BEDPID,
+    CONFIRM_MPC,
 )
 # The pages with a pair of buttons: their top and the two captions. The left
 # one is "yes".
@@ -84,6 +86,7 @@ BUTTON_PAIRS = {
     CONFIRM_STOP: (226, "Stop", "Cancel"),
     CONFIRM_PRINT: (226, "Print", "Cancel"),
     TRAM_RESULT: (302, "Again", "Done"),
+    MESH_RESULT: (268, "Save", "Cancel"),
     TUNE_RESULT: (268, "Confirm", "Cancel"),
 }
 
@@ -95,6 +98,7 @@ TRAM_SLOTS = ((0, 1), (1, 1), (1, 0), (0, 0))
 TRAM_BLOCK_X, TRAM_BLOCK_W = (12, 140), 120
 TRAM_BLOCK_Y, TRAM_BLOCK_H = (44, 156), 104
 TRAM_VERDICT_Y, TRAM_VERDICT_STEP = 274, 16
+MESH_TITLE = "Auto Bed Mesh"
 # A failure page's single button.
 BACK_X, BACK_Y = 86, 300
 # A wrapped message from Klipper or Kalico: the line's width and step, and, on a
@@ -105,13 +109,13 @@ FAILED_MESSAGE_Y, FAILED_MESSAGE_LINES = 130, 6
 HALT_REASON_Y, HALT_REASON_LINES = 122, 5
 HALT_BUTTON_X, HALT_BUTTON_Y, HALT_BUTTON_W = 56, 240, 160
 
-# An autotune's pages. The running page's temperature line; the result's value
-# rows (caption at the left, text ending at the right, a rule under each), its
-# question and its title.
+# A running autotune's temperature line. A result of values, an autotune's or
+# the mesh's: rows (caption at the left, text ending at the right, a rule under
+# each), a note where there is one, and the question.
 TUNE_TEMP_Y = 180
-TUNE_ROW_Y, TUNE_ROW_STEP = 54, 34
-TUNE_ROW_X, TUNE_ROW_END_X = 20, 252
-TUNE_QUESTION_Y = 218
+RESULT_ROW_Y, RESULT_ROW_STEP = 54, 34
+RESULT_ROW_X, RESULT_ROW_END_X = 20, 252
+RESULT_NOTE_Y, RESULT_QUESTION_Y = 186, 218
 TUNE_RESULT_TITLES = {tune.BED: "Bed PID", tune.MPC: "MPC"}
 
 # The Info page's lines, under its Back row: a caption at the left of each and
@@ -226,6 +230,9 @@ def build_menu(name, limits, list_files):
         items = [back()]
         if limits["tram"]:
             items.append(submenu("Bed Tramming", ui.ICON_STEP, TRAMMING))
+        if limits["mesh"]:
+            items.append(confirmed("Auto Bed Mesh", ui.ICON_MESH, "mesh", CONFIRM_MESH,
+                                   "Start bed mesh?"))
         return menu.Menu(name, "Level", items + [babystep()])
     if name == TRAMMING:
         # Each corner's item is a paper-test move to its screw.
@@ -315,10 +322,10 @@ def view(page, snap, model, info_lines=(), can_restart=False):
     visible menu row (icon, caption, has submenu, value, editing; the value is
     its text, a checkbox's bool or None), `cursor`, the visible row selected,
     and `scroll`, (first row, rows in all) of a list longer than the screen;
-    `popup_yes` and `popup_text`; the tramming wizard's `corners`
-    (its failure message is the `popup_text`); an
-    autotune's `tune_rows` (the new values), `tune_temp` and `tune_target` (the
-    heater it runs, live; its failure message is the `popup_text`); the Info
+    `popup_yes` and `popup_text`; a wizard's result, the tramming's `corners` or
+    the `result_rows` (mesh and autotune values) with a `note` under them (its
+    failure message is the `popup_text`); a running autotune's `tune_temp` and
+    `tune_target` (the heater it runs, live); the Info
     page's `info_lines`, (caption, value) pairs; `can_restart`, whether the knob
     works after a shutdown; and `message`, the status line, which may be a notice.
     Every key is always present, so two views of any pages compare key by key.
@@ -329,7 +336,7 @@ def view(page, snap, model, info_lines=(), can_restart=False):
         message=model.status(snap["message"]),
         button=model.button if page in (MAIN, PRINT) else None,
         title=None, rows=(), cursor=None, scroll=None, popup_yes=None, popup_text=None, corners=(),
-        tune_rows=(), tune_temp=None, tune_target=None, info_lines=info_lines,
+        result_rows=(), note="", tune_temp=None, tune_target=None, info_lines=info_lines,
         can_restart=can_restart,
     )
     if isinstance(top, menu.Menu):
@@ -346,20 +353,17 @@ def view(page, snap, model, info_lines=(), can_restart=False):
     elif isinstance(top, menu.Popup):
         shown["popup_yes"], shown["popup_text"] = top.yes, top.text
     elif isinstance(top, menu.Wizard):
-        shown["corners"] = top.corners
         shown["popup_text"] = top.message
-        if top.name == TRAM_RESULT:
-            shown["popup_yes"] = top.again
-    elif isinstance(top, menu.Autotune):
-        shown["title"] = tune.KINDS[top.kind].title
-        shown["tune_rows"] = top.rows
-        shown["popup_text"] = top.message
-        if top.name == TUNE_RESULT:
-            shown["title"] = TUNE_RESULT_TITLES[top.kind]
-            shown["popup_yes"] = top.yes
-        elif top.name == TUNE_RUNNING:
-            key = "bed" if top.kind == tune.BED else "hotend"
-            shown["tune_temp"], shown["tune_target"] = snap[key], snap[key + "_target"]
+        if top.name == top.kind.result:
+            shown["popup_yes"], shown["note"] = top.yes, top.note
+            shown["corners" if top.kind is menu.TRAM else "result_rows"] = top.result
+        if top.kind.tune:
+            shown["title"] = tune.KINDS[top.kind.tune].title
+            if top.name == TUNE_RESULT:
+                shown["title"] = TUNE_RESULT_TITLES[top.kind.tune]
+            elif top.name == TUNE_RUNNING:
+                key = "bed" if top.kind.tune == tune.BED else "hotend"
+                shown["tune_temp"], shown["tune_target"] = snap[key], snap[key + "_target"]
     return shown
 
 
@@ -387,18 +391,22 @@ def draw_page(screen, page, view):
         _halted_frame(screen, view)
     elif page in QUESTIONS:
         _question_frame(screen, page, view)
-    elif page == TRAM_PROBING:
-        ui.title_bar(screen, TRAM_TITLE)
+    elif page in (TRAM_PROBING, MESH_PROBING):
+        ui.title_bar(screen, TRAM_TITLE if page == TRAM_PROBING else MESH_TITLE)
         ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 150, "Probing...")
     elif page == TRAM_RESULT:
         _tram_result_frame(screen, view)
     elif page == TRAM_FAILED:
         _failed_frame(screen, TRAM_TITLE, "Tramming failed", view["popup_text"])
+    elif page == MESH_RESULT:
+        _values_frame(screen, MESH_TITLE, view, "Save mesh?")
+    elif page == MESH_FAILED:
+        _failed_frame(screen, MESH_TITLE, "Mesh failed", view["popup_text"])
     elif page == TUNE_RUNNING:
         ui.title_bar(screen, view["title"])
         ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, 120, "Tuning...")
     elif page == TUNE_RESULT:
-        _tune_result_frame(screen, view)
+        _values_frame(screen, view["title"], view, "Save and restart?")
     elif page == TUNE_FAILED:
         _failed_frame(screen, view["title"], "Autotune failed", view["popup_text"])
     else:
@@ -429,7 +437,7 @@ def changes(screen, page, view, prev):
         _popup_changes(screen, page, view, prev)
     elif page == TUNE_RUNNING:
         _tune_running_changes(screen, view, prev)
-    elif page not in (HALTED, TRAM_PROBING, TRAM_FAILED, TUNE_FAILED):
+    elif page not in (HALTED, TRAM_PROBING, TRAM_FAILED, MESH_PROBING, MESH_FAILED, TUNE_FAILED):
         # Those are drawn whole and have nothing that changes.
         _menu_changes(screen, view, prev)
 
@@ -626,6 +634,8 @@ def _detail(page, view):
         return "%d%% done" % view["percent"]
     if page == CONFIRM_TRAM:
         return "Homes, then probes 4 corners"
+    if page == CONFIRM_MESH:
+        return "Bed is %d C now" % view["bed"]
     return ""
 
 
@@ -689,15 +699,19 @@ def _failed_frame(screen, title, heading, message):
     ui.button(screen, BACK_X, BACK_Y, ui.BUTTON_W, "Back", True)
 
 
-def _tune_result_frame(screen, view):
-    ui.title_bar(screen, view["title"])
-    for i, (caption, text) in enumerate(view["tune_rows"]):
-        y = TUNE_ROW_Y + TUNE_ROW_STEP * i
-        screen.string(ui.MENU_FONT, ui.DIM, ui.BACKGROUND, TUNE_ROW_X, y + 2, caption)
-        x = TUNE_ROW_END_X - len(text) * FONT_SIZE[ui.HEAD_FONT][0]
+def _values_frame(screen, title, view, question):
+    """A result of values, and the question about saving them."""
+    ui.title_bar(screen, title)
+    for i, (caption, text) in enumerate(view["result_rows"]):
+        y = RESULT_ROW_Y + RESULT_ROW_STEP * i
+        screen.string(ui.MENU_FONT, ui.DIM, ui.BACKGROUND, RESULT_ROW_X, y + 2, caption)
+        x = RESULT_ROW_END_X - len(text) * FONT_SIZE[ui.HEAD_FONT][0]
         screen.string(ui.HEAD_FONT, ui.TEXT, ui.BACKGROUND, x, y, text)
-        screen.box(RECT_FILL, ui.LINE, TUNE_ROW_X, y + 28, TUNE_ROW_END_X - TUNE_ROW_X, 1)
-    ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, TUNE_QUESTION_Y, "Save and restart?")
+        screen.box(
+            RECT_FILL, ui.LINE, RESULT_ROW_X, y + 28, RESULT_ROW_END_X - RESULT_ROW_X, 1)
+    if view["note"]:
+        ui.centered(screen, ui.MENU_FONT, ui.SOFT, 0, WIDTH, RESULT_NOTE_Y, view["note"])
+    ui.centered(screen, ui.HEAD_FONT, ui.TEXT, 0, WIDTH, RESULT_QUESTION_Y, question)
 
 
 def _tune_running_changes(screen, view, prev):

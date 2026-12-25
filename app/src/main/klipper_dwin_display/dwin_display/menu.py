@@ -21,11 +21,39 @@ CONTROL, TEMP, MPC, BEDPID, ADV = "control", "temp", "mpc", "bedpid", "adv"
 # The page, not the row kind INFO.
 INFO_PAGE = "info"
 CONFIRM_STOP, CONFIRM_PRINT, CONFIRM_TRAM = "confirm_stop", "confirm_print", "confirm_tram"
+CONFIRM_MESH = "confirm_mesh"
 CONFIRM_RESTART, CONFIRM_MPC, CONFIRM_BEDPID = "confirm_restart", "confirm_mpc", "confirm_bedpid"
 # The tramming wizard's pages, in the order it passes through them.
 TRAM_PROBING, TRAM_RESULT, TRAM_FAILED = "tram_probing", "tram_result", "tram_failed"
+# Auto Bed Mesh's pages, likewise.
+MESH_PROBING, MESH_RESULT, MESH_FAILED = "mesh_probing", "mesh_result", "mesh_failed"
 # An autotune's pages: running, then its result or its failure.
 TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED = "tune_running", "tune_result", "tune_failed"
+
+# A wizard is a question, a page that ignores the knob while its job runs, then
+# a result or a failure. `start` is the effect that runs the job, and `running`,
+# `result` and `failed` its pages. `confirm` is the effect of the result's left
+# button, which with `again` runs the job once more on the same page;
+# `opens_yes(result)` says whether that button is selected first. `tune` is the
+# autotune's kind (tune.BED or tune.MPC).
+WizardKind = collections.namedtuple(
+    "WizardKind", "start running result failed confirm again opens_yes tune",
+    defaults=(False, lambda result: False, None))
+# Done is the likely click once the corners are level.
+TRAM = WizardKind("tram", TRAM_PROBING, TRAM_RESULT, TRAM_FAILED, "tram", again=True,
+                  opens_yes=lambda corners: not tram.leveled(corners))
+# Saving costs nothing, so the mesh's question opens on Save.
+MESH = WizardKind("mesh", MESH_PROBING, MESH_RESULT, MESH_FAILED, "save_mesh",
+                  opens_yes=lambda rows: True)
+BED_TUNE = WizardKind("autotune_bed", TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED, "save_config",
+                      tune=tune.BED)
+MPC_TUNE = WizardKind("autotune_mpc", TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED, "save_config",
+                      tune=tune.MPC)
+# By the effect that starts each, and by the question before it.
+WIZARDS = {kind.start: kind for kind in (TRAM, MESH, BED_TUNE, MPC_TUNE)}
+WIZARD_QUESTIONS = {
+    CONFIRM_TRAM: TRAM, CONFIRM_MESH: MESH, CONFIRM_BEDPID: BED_TUNE, CONFIRM_MPC: MPC_TUNE,
+}
 # Buttons per base page, in ProUI's order: Print, Prepare, Control, Level, and
 # Tune, Pause/Resume, Stop. The halted page is one button: a click offers the
 # restart.
@@ -146,26 +174,15 @@ class Popup:
 
 
 class Wizard:
-    """The tramming wizard's page. `name` is the page it is on: probing (the
-    knob does nothing), the result (`corners`, with Again or Done selected by
-    `again`), or the failure (`message`)."""
-
-    def __init__(self):
-        self.name = TRAM_PROBING
-        self.corners = ()
-        self.message = ""
-        self.again = False
-
-
-class Autotune:
-    """An autotune's page of kind `kind` (tune.BED or tune.MPC): running (the
-    knob does nothing), the result (`rows`, with Confirm or Cancel to saving
-    selected by `yes`) or the failure (`message`)."""
+    """A wizard's page, of `kind`. `name` is the page it is on: running (the
+    knob does nothing), the result (`result`, with `note` under it and its left
+    button selected by `yes`) or the failure (`message`)."""
 
     def __init__(self, kind):
         self.kind = kind
-        self.name = TUNE_RUNNING
-        self.rows = ()
+        self.name = kind.running
+        self.result = ()
+        self.note = ""
         self.message = ""
         self.yes = False
 
@@ -285,13 +302,10 @@ class Ui:
         elif isinstance(top, Popup):
             # ProUI hmiPopup: clockwise is Cancel, the other way is Confirm.
             top.yes = direction < 0
-        elif isinstance(top, Autotune):
-            if top.name == TUNE_RESULT:
-                top.yes = direction < 0
         elif isinstance(top, Wizard):
-            if top.name == TRAM_RESULT:
-                # Again is on the left, as a popup's Confirm.
-                top.again = direction < 0
+            if top.name == top.kind.result:
+                # Its left button, as a popup's Confirm.
+                top.yes = direction < 0
         elif self._edit:
             return self._turn_edit(direction, eventtime)
         else:
@@ -317,8 +331,6 @@ class Ui:
             return self._click_base(snap)
         if isinstance(top, Popup):
             return self._click_popup(top, snap)
-        if isinstance(top, Autotune):
-            return self._click_autotune(top)
         if isinstance(top, Wizard):
             return self._click_wizard(top)
         if self._edit:
@@ -330,33 +342,26 @@ class Ui:
         message changes from the one in snap."""
         self.set_notice(text, snap["message"])
 
-    def tram_done(self, corners):
-        """The wizard's probing finished with `corners`. Ignored if the
-        wizard is gone (a print started) or not probing."""
-        wizard = self.top
-        if isinstance(wizard, Wizard) and wizard.name == TRAM_PROBING:
-            wizard.name, wizard.corners = TRAM_RESULT, corners
-            # Done is the likely click once the corners are level.
-            wizard.again = not tram.leveled(corners)
+    def wizard_done(self, kind, result, note=""):
+        """The job of a `kind` wizard ended with `result`. Ignored if its page
+        is gone (a print started) or not running."""
+        page = self._running(kind)
+        if page:
+            page.name, page.result, page.note = kind.result, result, note
+            page.yes = kind.opens_yes(result)
 
-    def tram_failed(self, message):
-        """The wizard's probing failed with `message`; see tram_done."""
-        wizard = self.top
-        if isinstance(wizard, Wizard) and wizard.name == TRAM_PROBING:
-            wizard.name, wizard.message = TRAM_FAILED, message
+    def wizard_failed(self, kind, message):
+        """The wizard's job failed with `message`; see wizard_done."""
+        page = self._running(kind)
+        if page:
+            page.name, page.message = kind.failed, message
 
-    def tune_done(self, rows):
-        """The autotune finished with `rows`, (caption, text) pairs. Ignored if
-        its page is gone (a print started) or not running."""
+    def _running(self, kind):
+        """The open page of a `kind` wizard whose job is running, or None."""
         page = self.top
-        if isinstance(page, Autotune) and page.name == TUNE_RUNNING:
-            page.name, page.rows = TUNE_RESULT, rows
-
-    def tune_failed(self, message):
-        """The autotune failed with `message`; see tune_done."""
-        page = self.top
-        if isinstance(page, Autotune) and page.name == TUNE_RUNNING:
-            page.name, page.message = TUNE_FAILED, message
+        if isinstance(page, Wizard) and page.kind is kind and page.name == kind.running:
+            return page
+        return None
 
     def refused(self, effect):
         """`effect` could not be run: E must not count it. Ignored for a move
@@ -408,37 +413,24 @@ class Ui:
             return Effect("cancel")
         if popup.name == CONFIRM_RESTART:
             return Effect("restart")
-        if popup.name == CONFIRM_TRAM:
-            self._stack.append(Wizard())
-            self._tramming = True
-            return Effect("tram")
-        if popup.name in (CONFIRM_BEDPID, CONFIRM_MPC):
-            if snap["printing"]:
-                self.notify(NOT_WHILE_PRINTING, snap)
-                return None
-            if popup.name == CONFIRM_MPC:
-                self._stack.append(Autotune(tune.MPC))
-                return Effect("autotune_mpc")
-            self._stack.append(Autotune(tune.BED))
-            return Effect("autotune_bed", self.bed_pid_temp)
-        return None
-
-    def _click_autotune(self, page):
-        if page.name == TUNE_RUNNING:
+        kind = WIZARD_QUESTIONS[popup.name]
+        if snap["printing"]:
+            self.notify(NOT_WHILE_PRINTING, snap)
             return None
-        self._stack.pop()
-        if page.name == TUNE_RESULT and page.yes:
-            return Effect("save_config")
-        return None
+        self._stack.append(Wizard(kind))
+        # Tramming clears the active mesh; leaving its menu brings it back.
+        self._tramming = self._tramming or kind is TRAM
+        return Effect(kind.start, self.bed_pid_temp if kind is BED_TUNE else None)
 
     def _click_wizard(self, wizard):
-        if wizard.name == TRAM_PROBING:
+        if wizard.name == wizard.kind.running:
             return None
-        if wizard.name == TRAM_RESULT and wizard.again:
-            wizard.name, wizard.corners = TRAM_PROBING, ()
-            return Effect("tram")
-        self._stack.pop()
-        return None
+        confirmed = wizard.name == wizard.kind.result and wizard.yes
+        if confirmed and wizard.kind.again:
+            wizard.name, wizard.result = wizard.kind.running, ()
+        else:
+            self._stack.pop()
+        return Effect(wizard.kind.confirm) if confirmed else None
 
     def _click_item(self, item, snap):
         if item.kind == BACK:

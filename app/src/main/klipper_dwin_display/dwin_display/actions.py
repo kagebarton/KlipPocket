@@ -6,16 +6,18 @@
 import collections
 import logging
 
-from . import state, tune
-from .menu import HALTED, MAIN, PRINT, VARIABLE_PREFIX, Effect
+from . import mesh, state, tram, tune
+from .menu import HALTED, MAIN, PRINT, VARIABLE_PREFIX, WIZARDS, Effect
 
 # Manual feeds, mm/min: ProUI's MANUAL_FEEDRATE. Klipper caps Z at max_z_velocity.
 FEEDS = {"x": 3600, "y": 3600, "z": 600, "e": 120}
 # A tramming move's feeds, mm/min (ProUI tram()): Z slowly, so the nozzle
 # meets the bed gently; XY quickly, at a height clear of it.
 TRAM_Z_FEED, TRAM_XY_FEED, TRAM_CLEAR_Z = 300, 5000, 5
-# Effects that need the axes homed first, as ProUI's "G28 O".
-NEEDS_HOME = ("tram", "tram_move")
+# The tramming effects, and all that need the axes homed first, as ProUI's
+# "G28 O".
+TRAM_EFFECTS = ("tram", "tram_move")
+NEEDS_HOME = TRAM_EFFECTS + ("mesh",)
 # Raise Z goes this far up (mm), or to this far short of the top of travel, so
 # that rounding the target cannot put it past the limit.
 RAISE_Z, RAISE_MARGIN = 20, 0.001
@@ -23,6 +25,7 @@ RAISE_Z, RAISE_MARGIN = 20, 0.001
 TUNE_PREFIX = "autotune_"
 
 NAME_REFUSED = "File name not supported"
+MESH_SAVED = "Mesh saved"
 SCRIPT_FAILED = "Error, see klippy.log"
 # A wizard's job, dropped because a print was on by its turn.
 DROPPED = "Not run: a print started"
@@ -47,6 +50,8 @@ _FIXED = {
     # The only restart that also clears a shutdown; Klipper's RESTART is host only.
     "restart": "FIRMWARE_RESTART",
     "save_config": "SAVE_CONFIG",
+    # Kalico's: stock Klipper would restart.
+    "save_mesh": "SAVE_CONFIG RESTART=0",
 }
 
 
@@ -69,9 +74,10 @@ def raise_z_script(z, gcode_z, top):
 
 
 def script(effect, homed=True, z=0.0):
-    """The G-code script for an effect. `homed`: all of X, Y and Z are, and
-    `z` the toolhead's height, which the tramming effects check (their G28 is
-    only if not homed; a move rises to the clearance height only if below it)."""
+    """The G-code script for an effect. `homed`: all of X, Y and Z are, which
+    the tramming and mesh effects check (their G28 is only if not), and `z` the
+    toolhead's height (a tramming move rises to the clearance height only if
+    below it)."""
     name, arg = effect
     if name in _FIXED:
         return _FIXED[name]
@@ -93,7 +99,10 @@ def script(effect, homed=True, z=0.0):
     if name == "fan":
         # The part fan is [fan], so M106, not SET_FAN_SPEED. Half rounds up.
         return "M106 S%d" % int(arg * 255 / 100 + 0.5) if arg else "M107"
-    if name in NEEDS_HOME:
+    if name == "mesh":
+        # BED_MESH_CALIBRATE clears the active mesh itself.
+        return "\n".join(([] if homed else ["G28"]) + [mesh.MACRO])
+    if name in TRAM_EFFECTS:
         # The active mesh would bend what the probe and the paper feel; the
         # saved profile is untouched (plan, step E ruling 10).
         lines = ["BED_MESH_CLEAR"] + ([] if homed else ["G28"])
@@ -134,19 +143,20 @@ def script(effect, homed=True, z=0.0):
 class Actions:
     """A queue of effects run in order, one at a time, from a reactor callback.
 
-    `notify(text, effect)` shows that `effect` failed. The tramming wizard's
-    run reports to `on_tram(results, message)` instead: Kalico's results, or
-    None and the failure; an autotune's to `on_tune(rows, message)` likewise.
-    Each job takes the gcode mutex, so a Tune change during a print slots in
-    between file lines.
+    `notify(text, effect)` puts `text` on the status line: why `effect` failed,
+    or that the mesh is saved. A wizard's run reports to
+    `on_report(kind, result, note, message)` instead: its WizardKind, then the
+    result and the line under it, or the failure in `message`. `tolerance` is
+    the tramming's (tram.evaluate). Each job takes the gcode mutex, so a Tune
+    change during a print slots in between file lines.
     """
 
-    def __init__(self, printer, notify, on_tram, on_tune):
+    def __init__(self, printer, notify, on_report, tolerance):
         self.printer = printer
         self.reactor = printer.get_reactor()
         self._notify = notify
-        self._on_tram = on_tram
-        self._on_tune = on_tune
+        self._on_report = on_report
+        self._tolerance = tolerance
         self._jobs = collections.deque()
         self._dispatching = False
 
@@ -216,6 +226,20 @@ class Actions:
             return now_on == HALTED
         return now_on != base
 
+    def _result(self, name):
+        """What the wizard's run of effect `name` left: its result and the line under
+        it. Raises ValueError if it left none."""
+        now = self.reactor.monotonic()
+        if name == "tram":
+            screws = self.printer.lookup_object("screws_tilt_adjust").get_status(now)
+            return tram.evaluate(screws["results"], self._tolerance), ""
+        config = self.printer.lookup_object("configfile").get_status(now)
+        pending = config["save_config_pending_items"]
+        if name == "mesh":
+            matrix = self.printer.lookup_object("bed_mesh").get_status(now)["probed_matrix"]
+            return mesh.results(matrix), mesh.also_saves(pending)
+        return tune.results(name[len(TUNE_PREFIX):], pending), ""
+
     def _run_script(self, gcode, effect, text):
         try:
             gcode.run_script_from_command(text)
@@ -230,9 +254,10 @@ class Actions:
         # Inside the try: this runs from a reactor callback, where any
         # exception would shut klippy down.
         text = effect
-        results = failure = None
+        result = failure = None
+        note = ""
         dropped = False
-        tuning = effect.name.startswith(TUNE_PREFIX)
+        wizard = WIZARDS.get(effect.name)
         try:
             gcode = self.printer.lookup_object("gcode")
             # Looked at with the mutex held: a print started from the web UI
@@ -254,14 +279,9 @@ class Actions:
                 # A wizard's page waits for a report, and stays up if the print
                 # ends before a tick sees it.
                 failure = DROPPED
-            elif effect.name == "tram":
-                results = self.printer.lookup_object("screws_tilt_adjust").get_status(
-                    self.reactor.monotonic())["results"]
-            elif tuning:
-                pending = self.printer.lookup_object("configfile").get_status(
-                    self.reactor.monotonic())["save_config_pending_items"]
+            elif wizard:
                 try:
-                    results = tune.results(effect.name[len(TUNE_PREFIX):], pending)
+                    result, note = self._result(effect.name)
                 except ValueError as e:
                     # The run ended but left no values.
                     failure = str(e)
@@ -272,10 +292,11 @@ class Actions:
         except Exception:
             logging.exception("dwin_display: %r raised", text)
             failure = SCRIPT_FAILED
-        if effect.name == "tram":
-            self._on_tram(results, failure)
-        elif tuning:
-            self._on_tune(results, failure)
-        elif failure and not dropped:
+        if wizard:
+            self._on_report(wizard, result, note, failure)
+        elif not dropped:
             # A dropped job says nothing: the page it was asked on has gone.
-            self._notify(failure, effect)
+            if failure:
+                self._notify(failure, effect)
+            elif effect.name == "save_mesh":
+                self._notify(MESH_SAVED, effect)
