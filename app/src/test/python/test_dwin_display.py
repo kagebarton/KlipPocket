@@ -2750,13 +2750,18 @@ class MeshTextTests(unittest.TestCase):
             mesh.results([[]])
 
     def test_what_else_saving_would_save(self):
-        self.assertEqual(mesh.also_saves({'bed_mesh default': {}}), '')
-        self.assertEqual(
-            mesh.also_saves({'heater_bed': {}, 'bed_mesh default': {}}), 'Also saves: bed PID')
-        self.assertEqual(
-            mesh.also_saves({'extruder': {}, 'heater_bed': {}}),
-            'Also saves: hotend MPC, bed PID')
-        self.assertEqual(mesh.also_saves({'probe': {}}), 'Also saves: probe')
+        for own, pending, line in (
+                ('bed_mesh', ('bed_mesh default',), ''),
+                ('bed_mesh', ('heater_bed', 'bed_mesh default'), 'Also saves: bed PID'),
+                ('bed_mesh', ('extruder', 'heater_bed'), 'Also saves: hotend MPC, bed PID'),
+                ('bed_mesh', ('probe',), 'Also saves: probe'),
+                ('heater_bed', ('heater_bed',), ''),
+                ('heater_bed', ('bed_mesh default', 'heater_bed', 'bed_mesh b'),
+                 'Also saves: bed mesh'),
+                ('extruder', ('bed_mesh default', 'heater_bed', 'extruder'),
+                 'Also saves: bed mesh, bed PID')):
+            with self.subTest(own=own, pending=pending):
+                self.assertEqual(actions.also_saves(dict.fromkeys(pending, {}), own), line)
 
 
 class MeshWizardTests(unittest.TestCase):
@@ -4455,6 +4460,16 @@ class ControlDisplayTests(KnobCase):
         self.assertEqual(self.gcode.scripts, ['PID_CALIBRATE HEATER=heater_bed TARGET=60'])
         self.assertEqual(self.display._page, 'tune_result')
         self.assertIn('22.865', [s[2] for s in string_frames(self.sent_since(mark))])
+
+    def test_the_result_names_what_else_confirm_saves(self):
+        # A mesh cancelled earlier is still pending.
+        self.printer.objects['configfile'] = FakeObject(save_config_pending_items={
+            'heater_bed': {'pid_kp': '22.865'}, 'bed_mesh default': {}})
+        self.start_autotune()
+        mark = len(self.mcu.screen_bytes)
+        self.printer.reactor.run_callbacks()
+        self.assertIn(
+            'Also saves: bed mesh', [s[2] for s in string_frames(self.sent_since(mark))])
 
     def test_confirm_on_the_result_saves(self):
         self.set_pending(pid_kp='22.865')

@@ -312,20 +312,24 @@ class Printer(fakes.FakePrinter):
             self.screw_heights, adjusts)
         self.screw_heights = tuple(round((z + base) / 2, 3) for z in self.screw_heights)
 
+    def _leave_pending(self, sections):
+        """Add to what SAVE_CONFIG would write, as Klipper's configfile does."""
+        config = self.status("configfile")
+        config["save_config_pending_items"] = dict(
+            config["save_config_pending_items"], **sections)
+
     def cmd_G29(self, params):
         self._take(MESH_SECONDS)
         self._probe()
         self.status("bed_mesh")["probed_matrix"] = MESH
-        pending = self.status("configfile")["save_config_pending_items"]
-        self.status("configfile")["save_config_pending_items"] = dict(
-            pending, **{"bed_mesh default": {"version": "1"}})
+        self._leave_pending({"bed_mesh default": {"version": "1"}})
 
     def cmd_PID_CALIBRATE(self, params):
         bed = self.status("heater_bed")
         bed["target"] = float(params["TARGET"])
         self._take(TUNE_SECONDS)
         bed["target"] = 0.0
-        self.status("configfile")["save_config_pending_items"] = PENDING["PID_CALIBRATE"]
+        self._leave_pending(PENDING["PID_CALIBRATE"])
 
     def cmd_MPC_TUNE_HOTEND(self, params):
         # The macro homes and parks first.
@@ -334,7 +338,7 @@ class Printer(fakes.FakePrinter):
         hotend["target"] = PRINT_HOTEND
         self._take(TUNE_SECONDS)
         hotend["target"] = 0.0
-        self.status("configfile")["save_config_pending_items"] = PENDING["MPC_TUNE_HOTEND"]
+        self._leave_pending(PENDING["MPC_TUNE_HOTEND"])
 
     def cmd_SAVE_VARIABLE(self, params):
         self.objects["save_variables"].allVariables[params["VARIABLE"]] = (

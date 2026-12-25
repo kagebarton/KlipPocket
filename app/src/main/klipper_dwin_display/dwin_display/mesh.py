@@ -6,9 +6,6 @@
 # mesh only where it is defined.
 MACRO = "G29"
 NO_MESH = "No mesh from Kalico"
-# SAVE_CONFIG writes everything pending, not just the mesh. An autotune's
-# sections by the name the result page gives them; any other goes by its own.
-PENDING_NAMES = {"heater_bed": "bed PID", "extruder": "hotend MPC"}
 
 
 def results(matrix):
@@ -24,11 +21,3 @@ def results(matrix):
         (caption, "%.3f mm" % (round(value, 3) + 0.0))
         for caption, value in (("Lowest", low), ("Highest", high), ("Range", high - low))
     )
-
-
-def also_saves(pending):
-    """The line naming what saving the mesh would save with it, or "" if the
-    mesh is all that is pending (configfile's save_config_pending_items)."""
-    names = [PENDING_NAMES.get(section, section)
-             for section in pending if not section.startswith("bed_mesh")]
-    return "Also saves: " + ", ".join(names) if names else ""
