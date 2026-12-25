@@ -341,3 +341,37 @@ Guessed:
 
 CI run 51845654440 green on `b780109`: Kotlin 588 tests, 0 failed, 4 skipped; Python 749 run, OK, 43 skipped. All eleven
 `StalledKnobTests` ran.
+
+## GATE walk, and the kit for phase 5 (2026-12-25, Claude Opus 5.6)
+
+**GATE walk (Ken, on the virtual screen): good, no changes.** Phase 4 is done. The feel of the real knob is phase 5's.
+
+**Kit** in `~/projects/KlipPocket/.local/dwin-phase5/` (this PC only). Nothing has touched the phone or the printer.
+
+| Folder | What | From |
+|---|---|---|
+| `apk-dwin-control/` | GATE 2's APK, `addons_version` 27 | CI run 51659921828, `073fb64` |
+| `apk-redesign/` | the redesign's APK, `addons_version` 40 | CI run 51845654440, `b780109` (only the log changed since) |
+| `mcu-new/` | step J's firmware, 18196 B, sha256 `5219f1de` | built today from this branch |
+| `mcu-old/` | the way back: the build of 2026-12-06, 17600 B | `firmware/output/` of the main checkout |
+| `display-new/` | our `DWIN_SET`, two files | this branch |
+| `display-old/` | the way back: Voxelab Red and the original font | MriscocProUI, `display assets/Aquila Display Firmware/` |
+| `pictures/` | the 37 saved pages, to hold beside the screen | `app/src/test/python/dwin_screens/` |
+
+**Checked (PC):**
+
+- Both APKs are signed with Ken's key (the digest in each run's log).
+- The firmware sources here and on `feat/dwin-control` are the same, so one flash serves both builds. Today's build has
+  the same config and, but for the version, the same dictionary as the one of 2026-12-24.
+- `display-old/` has the hashes of the pack this repo held until phase 3. **MriscocProUI has a second "Voxelab Red"**
+  under `.kilo/worktrees/`, with a smaller `9.ICO` (156,047 bytes): not the set the screen runs.
+
+**Found while preparing** (read in the code, not run):
+
+- **The phone's `printer.cfg` needs `[save_variables]`** from `feat/dwin-control`; without it no screen setting is saved.
+  It is the only config change on either branch.
+- **An unplugged thermistor halts the MCU by itself, cold.** `dwin-ui-plan.md` (step J) lists it as a host-side shutdown
+  that needs a target set. `adccmds.c` shuts down on "ADC out of range" whatever the target; `M112` is the host-side one.
+  So `M112` and one cold unplug cover both kinds with no heat.
+
+Guessed: none; no code changed.

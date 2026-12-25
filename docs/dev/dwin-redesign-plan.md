@@ -192,12 +192,14 @@ Commits: press and release; the quick menu; Level and the other menus; Auto Bed 
 
 ## Phase 5: the printer session
 
-One checklist, in this order, so each fault has one cause. Prepare: the APK of
-`feat/dwin-control` and of this branch; step J's MCU firmware; a card of 8 GB or less, FAT32 with 4096-byte clusters,
-with our `DWIN_SET`; and a way back: the full Voxelab Red `DWIN_SET` plus the original font, in a folder off the card.
+One checklist, in this order, so each fault has one cause. The kit is ready (log, "GATE walk, and the kit for phase 5"):
+both APKs, step J's MCU firmware, our `DWIN_SET`, the saved pictures, and a way back for the firmware and the display.
+Ken brings a card of 8 GB or less, FAT32 with 4096-byte clusters, holding `DWIN_SET` alone.
 
-1. **GATE 2 first,** on the `feat/dwin-control` build and today's display, as `dwin-ui-plan.md` has it, step J's
-   printer checks and firmware included. Result and any fix go on that branch, then merge here.
+1. **GATE 2 first,** on the `feat/dwin-control` build and today's display, as `dwin-ui-plan.md` has it, step I's phone
+   check and step J's printer checks included. Before it, the phone's `printer.cfg` gets `[save_variables]`. The APK goes
+   on before the firmware: the old firmware's halted page can only be seen then. Result and any fix go on that branch,
+   then merge here; a merged fix means a new APK for step 4.
 2. **Flash the display:** printer off, back cover off, card in, power on, wait for blue to turn orange, power off, card
    out, power on.
 3. **Old build, new card:** the ProUI layout shows the new font and icons, all in place. This is the Marlin check.
