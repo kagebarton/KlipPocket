@@ -69,10 +69,12 @@ class DwinDisplay:
         # base (mm) needs no turn.
         self._tolerance = config.getfloat("tramming_tolerance", 0.05, above=0.0)
         # Dark once the screen_timeout setting has passed since _awake_at, the
-        # monotonic time of the last wake. _level_sent is the backlight level the
-        # screen was last given.
+        # monotonic time of the last wake. _lit_at is when it last woke from
+        # dark: a knob press received before then was made on a dark screen.
+        # _level_sent is the backlight level the screen was last given.
         self._dark = False
         self._awake_at = None
+        self._lit_at = 0.0
         self._level_sent = None
         self._greeted = False
         self._stopped = False
@@ -319,13 +321,12 @@ class DwinDisplay:
         press = self._press = Press(
             self._page or screens.page_for(self._ui), eventtime + HOLD_TIME)
         # Also before it: the hold timer can run, and another draw can wake the
-        # screen, while this waits.
-        press.used = self._dark
+        # screen, while this waits. And a stall can bring the down here after
+        # the screen woke.
+        press.used = self._dark or eventtime < self._lit_at
         self.reactor.update_timer(self._hold_timer, press.due)
         if released is not None:
             self._click(released)
-            # This press is meant for the page that click opened.
-            press.page = self._page or screens.page_for(self._ui)
         with self._mutex:
             if not self._accepts_input(False):
                 return
@@ -499,6 +500,7 @@ class DwinDisplay:
         """Light the screen if dark and restart the countdown to dark."""
         if self._dark:
             self._dark = False
+            self._lit_at = now
             logging.info("dwin_display: screen awake")
         self._awake_at = now
 

@@ -14,6 +14,11 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    import greenlet
+except ImportError:
+    greenlet = None
+
 from dwin_fakes import (
     CLOCKWISE, COUNTER_CLOCKWISE, KNOB, CommandError, ConfigError, FakeButtons, FakeConfig,
     FakeGcode, FakeMcu, FakeMutex, FakeObject, FakePins, FakePrinter, FakeProbe, FakeReactor, FakeScrews,
@@ -2577,10 +2582,34 @@ class PressTests(KnobCase):
         self.assertIsNone(self.display._press)
 
 
+class PausingMutex(FakeMutex):
+    """Kalico's mutex: a greenlet that finds it held waits its turn, and is
+    handed it, still held, in `ready`."""
+
+    def __init__(self, ready):
+        super().__init__()
+        self.ready = ready
+        self.waiting = []
+
+    def __enter__(self):
+        if self.held:
+            me = greenlet.getcurrent()
+            self.waiting.append(me)
+            me.parent.switch()
+        self.held = True
+
+    def __exit__(self, *exc):
+        if self.waiting:
+            self.ready.append(self.waiting.pop(0))
+        else:
+            self.held = False
+
+
+@unittest.skipUnless(greenlet, 'greenlet is not installed')
 class StalledKnobTests(KnobCase):
     """klippy stalls while knob edges arrive. Kalico's reactor then runs its
     overdue timers before the callbacks queued meanwhile, which it appends
-    after them."""
+    after them. A draw pauses on the MCU, so those run in the middle of it."""
 
     def play(self, edges, stall=(0.0, 0.0)):
         """Deliver `edges`, (seconds, 'down', 'up' or 'turn') received at those
@@ -2592,11 +2621,33 @@ class StalledKnobTests(KnobCase):
         begin, end = (start + at for at in stall)
         timers = (self.display._hold_timer, self.display._release_timer)
         ui = self.display._ui
+        # Greenlets the mutex was handed to, and those paused in a draw.
+        ready, drawing = [], []
+        self.display._mutex = PausingMutex(ready)
+        flush = self.display.link.flush
+
+        def pausing_flush(data):
+            me = greenlet.getcurrent()
+            drawing.append(me)
+            me.parent.switch()
+            return flush(data)
+
+        def run_timer(timer, callback, now):
+            reactor.update_timer(timer, reactor.NEVER)
+            reactor.update_timer(timer, callback(now))
+
         with mock.patch.object(ui, 'click', wraps=ui.click) as click, \
-                mock.patch.object(ui, 'hold', wraps=ui.hold) as hold:
+                mock.patch.object(ui, 'hold', wraps=ui.hold) as hold, \
+                mock.patch.object(self.display.link, 'flush', pausing_flush):
             while True:
+                while ready:
+                    ready.pop(0).switch()
                 due = [reactor.timers[timer][1] for timer in timers]
                 due += [at for at, _ in pending[:1]]
+                # Nothing else to run: the MCU's reply is in.
+                if drawing and min(due) > reactor.now:
+                    drawing.pop(0).switch()
+                    continue
                 if min(due) == reactor.NEVER:
                     break
                 now = max(reactor.now, min(due))
@@ -2608,9 +2659,9 @@ class StalledKnobTests(KnobCase):
                 for timer in timers:
                     callback, waketime = reactor.timers[timer]
                     if waketime <= now:
-                        reactor.update_timer(timer, callback(now))
-                for received, what in queued:
-                    self.deliver(received, what)
+                        greenlet.greenlet(run_timer).switch(timer, callback, now)
+                for edge in queued:
+                    greenlet.greenlet(self.deliver).switch(*edge)
         return click.call_count, hold.call_count, self.display._page
 
     def deliver(self, received, what):
@@ -2641,12 +2692,40 @@ class StalledKnobTests(KnobCase):
                 self.assertEqual(self.play(edges, stall), (0, 1, 'quick'))
 
     def test_two_clicks_waiting_in_a_stall_are_two_clicks(self):
-        # Into the file list, then its Back.
+        # In Prepare, on a row whose click leaves the menu open.
+        self.spin((3,) + CLOCKWISE)
+        self.press()
+        self.spin((3,) + CLOCKWISE * 3)
+        for second_up, stall in ((0.52, (0.05, 0.48)), (0.53, (0.05, 0.52))):
+            with self.subTest(stall=stall):
+                edges = [(0, 'down'), (0.1, 'up'), (0.45, 'down'), (second_up, 'up')]
+                self.assertEqual(self.play(edges, stall), (2, 0, 'prepare'))
+
+    def test_a_second_click_in_a_stall_is_lost_if_the_first_changes_the_page(self):
         for second_up, stall in ((0.52, (0.05, 0.48)), (0.53, (0.05, 0.52))):
             with self.subTest(stall=stall):
                 KnobCase.setUp(self)
                 edges = [(0, 'down'), (0.1, 'up'), (0.45, 'down'), (second_up, 'up')]
-                self.assertEqual(self.play(edges, stall), (2, 0, screens.MAIN))
+                self.assertEqual(self.play(edges, stall), (1, 0, 'files'))
+
+    def test_a_click_after_a_hold_waiting_in_a_stall_is_not_on_the_quick_menu(self):
+        edges = [(0, 'down'), (0.7, 'up'), (0.8, 'down'), (0.9, 'up')]
+        self.assertEqual(self.play(edges, (0.05, 1.0)), (0, 1, 'quick'))
+        self.printer.reactor.run_callbacks()
+        self.assertEqual(self.gcode.scripts, [])
+
+    def test_two_presses_on_a_dark_screen_in_a_stall_only_wake_it(self):
+        self.options = dict(KNOB, screen_timeout=1)
+        KnobCase.setUp(self)
+        self.printer.reactor.now = self.now = self.now + 61
+        self.callback(self.now)
+        self.assertTrue(self.display._dark)
+        edges = [(0, 'down'), (0.1, 'up'), (0.3, 'down'), (0.4, 'up')]
+        self.assertEqual(self.play(edges, (-0.05, 0.5)), (0, 0, screens.MAIN))
+        self.assertFalse(self.display._dark)
+        # A press made on the lit screen clicks.
+        self.press()
+        self.assertEqual(self.display._page, 'files')
 
     def test_a_turn_received_after_the_release_is_not_dropped(self):
         edges = [(0, 'down'), (0.1, 'up'), (0.2, 'turn')]
@@ -2672,8 +2751,9 @@ class StalledKnobTests(KnobCase):
         # Down again before the release timer ran: counts the first click, and
         # the second release arrives while that one draws.
         self.knob_down()
-        self.run_due(self.display._release_timer, dwin_display.RELEASE_TIME)
-        self.assertEqual((self.display._page, self.display._press), (screens.MAIN, None))
+        self.assertTrue(self.run_due(self.display._release_timer, dwin_display.RELEASE_TIME))
+        # That press was made on the main menu, so it clicks nothing on the list.
+        self.assertEqual((self.display._page, self.display._press), ('files', None))
 
 
 class QuickMenuTests(unittest.TestCase):
