@@ -258,6 +258,7 @@ This closes "Open, for Ken" above: the autotune page now names the cancelled mes
 **Checked (PC):**
 
 - `test_dwin*.py`: 520 run, OK. The whole Python suite here: 738 run, OK, 8 skipped.
+- CI run 51835890090 green on `3f76f24`: Kotlin 588 tests, 0 failed, 4 skipped; Python 738 run, OK, 43 skipped.
 - The browser server in real time: a click draws 42 to 49 ms after the release, a hold opens at 0.52 s. It now re-reads
   its timers after an input; before that, a release would have waited for the next tick.
 - The MPC result with the note drawn (four rows, the longest page): the line fits between the last rule and the question.
