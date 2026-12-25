@@ -1,0 +1,26 @@
+# Step H PC walk (2026-12-21): the screen settings changed from the knob, then Restart Printer.
+# Kit .local/step-h-kit (Kalico, Aquila config), commit ce40c62. Lines trimmed from klippy.log;
+# the last block is the kit's variables.cfg after the walk.
+dwin_display: handshake ok
+dwin_display: main: 682 bytes, built in 2 ms, sent in 51 ms
+dwin_display: control: 786 bytes, built in 0 ms, sent in 56 ms
+dwin_display: adv: 936 bytes, built in 0 ms, sent in 70 ms
+dwin_display: control: 786 bytes, built in 0 ms, sent in 61 ms
+dwin_display: control update: 40 bytes, built in 0 ms, sent in 10 ms
+dwin_display: confirm_restart: 781 bytes, built in 0 ms, sent in 66 ms
+dwin_display: confirm_restart update: 74 bytes, built in 0 ms, sent in 13 ms
+dwin_display: control: 786 bytes, built in 0 ms, sent in 58 ms
+Attempting MCU 'mcu' reset command
+Unfreezing garbage collection
+Restarting printer
+Start printer at Mon Dec 21 21:56:29 2026 (1797908189.9 17445.2)
+dwin_display: handshake ok
+dwin_display: main: 682 bytes, built in 0 ms, sent in 50 ms
+dwin_display: control: 786 bytes, built in 0 ms, sent in 58 ms
+dwin_display: adv: 936 bytes, built in 0 ms, sent in 75 ms
+
+[Variables]
+dwin_brightness = 50
+dwin_reverse_encoder = False
+dwin_screen_timeout = 5
+dwin_sound = False

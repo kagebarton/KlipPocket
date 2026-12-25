@@ -5,7 +5,8 @@ name: CI
 # re-signs it with Ken's own key, so the phone takes it with `adb install -r`.
 # A test failure skips the build.
 #
-# Runs on every push to aquila, feat/** and fix/** (not for docs-only pushes),
+# Runs on every push to aquila, feat/** and fix/** (not for docs-only pushes;
+# the DWIN virtual screen under docs/ counts, its picture test imports it),
 # so a phase ends on a green run and that run's artifact `KlipPocket-apk` is the
 # phone build of the branch. Read a failure with
 #   gh run view <id> -R kagebarton/KlipPocket --log-failed | tail -40
@@ -24,7 +25,7 @@ run-name: CI (${{ inputs.ref || github.ref_name }})
 on:
   push:
     branches: [aquila, 'feat/**', 'fix/**']
-    paths-ignore: ['docs/**', '**.md']
+    paths: ['**', '!docs/**', '!**.md', 'docs/dev/pc-harness/dwin-screen/**']
   workflow_dispatch:
     inputs:
       ref:
@@ -99,6 +100,12 @@ jobs:
             echo "sdk.dir=$ANDROID_HOME"
             echo "chaquopy.python=${{ steps.py.outputs.python-path }}"
           } > local.properties
+
+      # Pillow: the DWIN screen's picture test. Pinned: another version may decode
+      # or draw the pictures differently. greenlet: its stalled-knob tests, at the
+      # version the APK installs.
+      - name: Python test packages
+        run: python3 -m pip install Pillow==12.1.1 greenlet==3.0.1
 
       # The Python tests share no tools with Gradle, so they run alongside the
       # Kotlin tests. bundleKlipper goes first because test_beam_ext checks the

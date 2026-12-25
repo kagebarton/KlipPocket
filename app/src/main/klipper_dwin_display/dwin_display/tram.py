@@ -3,9 +3,10 @@
 #
 # Plan: docs/dev/dwin-ui-plan.md, "Tramming wizard: step E design".
 import collections
+import fractions
 
 # In the order of the [screws_tilt_adjust] entries (screw1 is the base).
-CORNERS = ("Front-Left", "Front-Right", "Back-Right", "Back-Left")
+CORNERS = ("Front Left", "Front Right", "Back Right", "Back Left")
 CENTER = "Center"
 
 # What a corner needs: nothing (it is the base, or within tolerance), or a
@@ -46,6 +47,17 @@ def evaluate(results, tolerance):
             verdict = LOWER if delta > 0 else RAISE
         corners.append(Corner(name, verdict, row["adjust"]))
     return tuple(corners)
+
+
+def fraction(turn):
+    """Kalico's "HH:MM" as turns to the nearest eighth ("1 3/8 turn"), and at
+    least one eighth: a screw that needs turning is never told none."""
+    turns, minutes = map(int, turn.split(":"))
+    whole, eighths = divmod(max(1, round((turns * 60 + minutes) * 8 / 60)), 8)
+    parts = [str(whole)] if whole else []
+    if eighths:
+        parts.append(str(fractions.Fraction(eighths, 8)))
+    return " ".join(parts) + " turn"
 
 
 def leveled(corners):
