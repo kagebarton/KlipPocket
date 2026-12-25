@@ -1,6 +1,8 @@
 import logging
 import math
 
+from .mpc_lag import MpcLag
+
 AMBIENT_TEMP = 25.0
 PIN_MIN_TIME = 0.100
 
@@ -54,6 +56,12 @@ class ControlMPC:
     cmd_MPC_SET_help = "Set MPC parameter"
 
     def cmd_MPC_SET(self, gcmd):
+        lag_values = self.lag.parse_gcmd(
+            gcmd,
+            gcmd.get_float(
+                "BLOCK_HEAT_CAPACITY", self.const_block_heat_capacity
+            ),
+        )
         self.const_filament_diameter = gcmd.get_float(
             "FILAMENT_DIAMETER", self.const_filament_diameter
         )
@@ -104,6 +112,7 @@ class ControlMPC:
                 self.filament_temp_src = (FILAMENT_TEMP_SRC_FIXED, value)
 
         self._update_filament_const()
+        self.lag.configure(*lag_values)
 
     cmd_MPC_CALIBRATE_help = "Run MPC calibration"
 
@@ -136,6 +145,11 @@ class ControlMPC:
         self.ambient_sensor = self.profile["ambient_temp_sensor"]
         self.cooling_fan = self.profile["cooling_fan"]
         self.const_fan_ambient_transfer = self.profile["fan_ambient_transfer"]
+        self.lag = MpcLag(
+            self.profile.get("dead_time", 0.0),
+            self.profile.get("side_heat_capacity", 0.0),
+            self.profile.get("side_transfer", 0.0),
+        )
 
     def is_valid(self):
         return (
@@ -174,6 +188,13 @@ class ControlMPC:
         dt = read_time - self.last_temp_time
         if self.last_temp_time == 0.0 or dt < 0.0 or dt > 1.0:
             dt = 0.1
+
+        if not self.lag.seeded:
+            self.lag.seed(
+                getattr(self.heater, "last_pwm_value", 0.0)
+                * self.const_heater_power,
+                temp,
+            )
 
         # Extruder position
         extrude_speed_prev = 0.0
@@ -215,7 +236,9 @@ class ControlMPC:
         # Simulate
 
         # Expected power by heating at last power setting
-        expected_heating = self.last_power
+        expected_heating = self.lag.delayed_power(
+            read_time, dt, self.last_power
+        )
         # Expected power from block to ambient
         block_ambient_delta = self.state_block_temp - self.state_ambient_temp
         expected_ambient_transfer = block_ambient_delta * ambient_transfer
@@ -225,17 +248,22 @@ class ControlMPC:
             * self.const_filament_cross_section_heat_capacity
         )
 
+        # Expected power from block to the side mass
+        expected_side_flow = self.lag.side_flow(self.state_block_temp)
+
         # Expected block dT since last period
         expected_block_dT = (
             (
                 expected_heating
                 - expected_ambient_transfer
                 - expected_filament_transfer
+                - expected_side_flow
             )
             * dt
             / self.const_block_heat_capacity
         )
         self.state_block_temp += expected_block_dT
+        self.lag.advance_side(expected_side_flow, dt, self.state_block_temp)
 
         # Expected sensor dT since last period
         expected_sensor_dT = (
@@ -272,17 +300,26 @@ class ControlMPC:
 
         # Output
 
+        # The block temperature once the heat already on its way has arrived
+        planned_block_temp = self.lag.planned_block(
+            read_time,
+            self.state_block_temp,
+            (self.state_block_temp - self.state_ambient_temp) * ambient_transfer,
+            expected_side_flow,
+            self.const_block_heat_capacity,
+        )
+
         # Amount of power needed to reach the target temperature in the desired time
 
         heating_power = (
-            (target_temp - self.state_block_temp)
+            (target_temp - planned_block_temp)
             * self.const_block_heat_capacity
             / self.const_target_reach_time
         )
         # Losses (+ = lost from block, - = gained to block)
-        block_ambient_delta = self.state_block_temp - self.state_ambient_temp
+        block_ambient_delta = planned_block_temp - self.state_ambient_temp
         loss_ambient = block_ambient_delta * ambient_transfer
-        block_filament_delta = self.state_block_temp - self.filament_temp(
+        block_filament_delta = planned_block_temp - self.filament_temp(
             read_time, self.state_ambient_temp
         )
         loss_filament = (
@@ -297,7 +334,10 @@ class ControlMPC:
                 0.0,
                 min(
                     self.heater_max_power,
-                    heating_power + loss_ambient + loss_filament,
+                    heating_power
+                    + loss_ambient
+                    + loss_filament
+                    + self.lag.plan_extra(planned_block_temp),
                 ),
             )
         else:
@@ -324,6 +364,7 @@ class ControlMPC:
         # )
 
         self.last_power = power
+        self.lag.record(read_time, power)
         self.last_loss_ambient = loss_ambient
         self.last_loss_filament = loss_filament
         self.last_temp_time = read_time
@@ -356,6 +397,7 @@ class ControlMPC:
     def get_status(self, eventtime):
         return {
             "temp_block": self.state_block_temp,
+            "temp_side": self.lag.side_temp(self.state_block_temp),
             "temp_sensor": self.state_sensor_temp,
             "temp_ambient": self.state_ambient_temp,
             "power": self.last_power,
@@ -405,6 +447,10 @@ class MpcCalibrate:
             logging.info("First pass: %s", first_res)
 
             profile = dict(self.orig_control.profile)
+            # The calibration fits a lumped model, so it runs without the lag
+            profile["dead_time"] = 0.0
+            profile["side_heat_capacity"] = 0.0
+            profile["side_transfer"] = 0.0
             for key in [
                 "block_heat_capacity",
                 "ambient_transfer",
@@ -475,12 +521,25 @@ class MpcCalibrate:
                 "fan_ambient_transfer",
                 fan_ambient_transfer,
             )
+            lag = self.orig_control.lag
+            if lag.dead_time > 0.0 or lag.side_heat_capacity > 0.0:
+                # These values are a lumped model that already includes the
+                # dead time and side mass
+                for key in ["dead_time", "side_heat_capacity", "side_transfer"]:
+                    configfile.set(cfgname, key, "0")
+                gcmd.respond_info(
+                    "dead_time, side_heat_capacity and side_transfer are set "
+                    "to 0 in the saved config: the values above are a lumped "
+                    "model that already includes them."
+                )
 
         except self.printer.command_error as e:
             raise gcmd.error("%s failed: %s" % (gcmd.get_command(), e))
         finally:
             self.heater.set_control(old_control)
             self.heater.alter_target(0.0)
+            # It sat out the calibration, so its side mass and history are old
+            self.orig_control.lag.reset()
 
     def wait_stable(self, cycles=5):
         """

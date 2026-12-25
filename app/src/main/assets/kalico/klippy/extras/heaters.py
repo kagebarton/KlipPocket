@@ -14,6 +14,7 @@ from .control_mpc import (
     FILAMENT_TEMP_SRC_SENSOR,
     ControlMPC,
 )
+from .mpc_lag import DEAD_TIME_MAX, PARAM_MAX, check_params
 
 ######################################################################
 # Heater
@@ -464,6 +465,28 @@ class Heater:
                 temp_profile["maximum_retract"] = config_section.getfloat(
                     "maximum_retract", above=0.0, default=2.0
                 )
+                temp_profile["dead_time"] = config_section.getfloat(
+                    "dead_time", minval=0.0, maxval=DEAD_TIME_MAX, default=0.0
+                )
+                temp_profile["side_heat_capacity"] = config_section.getfloat(
+                    "side_heat_capacity",
+                    minval=0.0,
+                    maxval=PARAM_MAX,
+                    default=0.0,
+                )
+                temp_profile["side_transfer"] = config_section.getfloat(
+                    "side_transfer", minval=0.0, maxval=PARAM_MAX, default=0.0
+                )
+                lag_error = check_params(
+                    temp_profile["dead_time"],
+                    temp_profile["side_heat_capacity"],
+                    temp_profile["side_transfer"],
+                    temp_profile["block_heat_capacity"],
+                )
+                if lag_error is not None:
+                    raise config_section.error(
+                        f"{lag_error} in section '{config_section.get_name()}'"
+                    )
 
                 filament_temp_src_raw = config_section.get(
                     "filament_temperature_source", "ambient"

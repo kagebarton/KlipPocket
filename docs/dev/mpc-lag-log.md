@@ -1,0 +1,504 @@
+# Results log: MPC dead time and side mass
+
+Append-only. Spec: `mpc-lag-plan.md`. Each entry: step, date, commit, raw numbers, provenance, and a
+**Guessed** line. No verdicts.
+
+## L0. Harness baseline (2026-12-21)
+
+Harness: `docs/dev/pc-harness/mpc/setup.sh` (this commit). Kit: `mpc-tuning/` from
+`kagebarton/MriscocProUI` branch `KT-Sep-2026-MPC-side`, pinned to `0fa1a6e69b3e0dc9989f9478e83d73e7308c54c3`
+(the branch tip is `b8660be6d`; `mpc-tuning/` was last changed at `0fa1a6e69`). Fetched over SSH into
+`.local/mpc/` (git-ignored). Venv: Python 3.11.15 (conda `pik`, no `uv` on this machine), numpy 2.4.6,
+scipy 1.17.1, numba 0.68.1, pytest 9.2.0.
+
+Command: `.local/mpc/venv/bin/python .local/mpc/mpc-tuning/validate.py <fit>.npy`, 1-3 s per fit. Closed-loop rms of
+the D-only firmware logs replayed through `closedloop.py` (kit README: 0.45 K and 0.54 K):
+
+| Fit | `cold1.log` | `steps1.log` |
+|---|---|---|
+| `p6_L3.0.npy` | 0.45 K | 0.54 K |
+| `p6_L2.0.npy` | 0.53 K | 0.56 K |
+
+The L3.0 numbers equal the README's. The per-step overshoots printed (real vs sim) are the same as the kit's
+own output; for example the 376 s step to 240 on `cold1.log`: real +2.0 K, sim +0.6 K (L3.0).
+
+**Guessed:**
+- The kit is pinned to `0fa1a6e69`, not the branch tip, so the baseline can't drift. The plan says "the branch".
+- numba is installed because `closedloop.py` imports it; §3.2 lists only numpy, scipy and pytest.
+- `validate.py` takes the bare fit name (`p6_L3.0.npy`). The README's `fits/p6_L3.0.npy` fails from outside
+  `mpc-tuning/` because the kit's `fit_path` only searches `fits/` for bare names.
+- The kit runs without `python -I` (it imports its own `common.py` from its directory). It is Ken's own code,
+  not downloaded data.
+
+## L1. Model MPC dead time and side mass (2026-12-21)
+
+Code: `mpc_lag.py` (new, no Klipper imports), hooks in `control_mpc.py` (`temperature_update`, `cmd_MPC_SET`,
+`get_status`, `_load_profile`, `MpcCalibrate.run`), options in `heaters.py`. Both klippy copies
+(`app/src/main/kalico/` and `app/src/main/assets/kalico/`) carry the same three files. New options in
+`[extruder]`: `dead_time` (0-8 s), `side_heat_capacity` (M, J/K), `side_transfer` (K, W/K), all default 0.
+`MPC_SET`: `DEAD_TIME=`, `SIDE_HEAT_CAPACITY=`, `SIDE_TRANSFER=`. Status: `temp_side`.
+
+Tests (`.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc/test_mpc_lag.py`): 33 passed in 0.5 s.
+- D, M, K = 0: all 1600 ticks of `stock_golden.scenario` (0.3 s ticks with jitter, a 1.7 s gap, 931 ticks in
+  the linear range) equal the record captured from the unmodified `control_mpc.py`
+  (`docs/dev/test-data/mpc-stock-golden.json`), bit for bit.
+- Against a reference written from Marlin's equations (whole 0.25 s ticks, toy plant with a heater delay),
+  `rel 1e-6`: (D0 M0), (D5.5), (M2 K0.05), (D5.5 M2 K0.05) and (D3 M8 K0.4) all match tick by tick.
+- Toy plant, heater acting 5.5 s late, step 150 to 170 C: overshoot 1.25 K stock, 0.03 K with D5.5.
+- Mutations of `mpc_lag.py` all fail the suite: loss sign flipped (6 tests fail), no side term in the plan (4),
+  seed overwritten by the first record (3), `delayed_power` returns `last_power` (7), side mass never advanced (5).
+- Config load, through Kalico's real `ConfigWrapper` and `heaters.py`: defaults 0; `dead_time` 8.5, -1, nan,
+  `side_heat_capacity` -2, `side_transfer` -0.05 and a K above the step limit are rejected.
+- Real klippy (`docs/dev/pc-harness/setup.sh` kit, no MCU attached) on `voxelab-aquila-kalico.cfg`: loads as it is,
+  and with `dead_time: 5.5 / side_heat_capacity: 2 / side_transfer: 0.05` (stops at the missing serial port,
+  after the config). `dead_time: 9` gives `Option 'dead_time' in section 'extruder' must have maximum of 8.0`.
+  `side_transfer: 5` with M2 gives `side_transfer must be under 1.8260 for block_heat_capacity=20.99 and
+  side_heat_capacity=2`.
+- `python3 -m unittest discover -s app/src/test/python`: 535 tests, OK, 8 skipped (137 s).
+- **Gradle unit suite: not run.** This machine has no Android SDK and no `~/.gradle`. The Kotlin tests that read
+  klippy sources (`BundleRulesTest`) check other files and strings.
+
+**Guessed:**
+- `PID_PROFILE SAVE` isn't hooked. §3.1 lists it, but this Kalico refuses to save MPC profiles ("Saving [mpc]
+  profiles with PID_PROFILE SAVE is not supported"), so there is nothing to extend. Only the profile parsing
+  has the new options.
+- `delayed_power(now, dt, last_power)` averages the history over the model step's window `[now-D-dt, now-D]`
+  instead of sampling one instant, because Kalico's ticks are irregular. It equals Marlin's sample when D is a
+  whole number of ticks (the reference test relies on that). With D = 0 it returns `last_power` untouched.
+- The first record of a swapped-in control seeds the history at minus infinity: the heater's `last_pwm_value`
+  times `heater_power` acts for all time before the first update. (A first version seeded at the first tick
+  and the first `record` overwrote it; found while writing the reference test.)
+- The plan's losses use `planned_block` for the filament loss as well as the ambient loss. The in-flight heat
+  leaves out the filament loss, as Marlin does (open question 4).
+- `side_transfer` stability limit is `K * dt * (1/C + 1/M) < 1` at dt = 1 s, the longest step
+  `temperature_update` allows, because Kalico's ticks vary. Marlin checks at its fixed 0.16 s, so this is
+  stricter (K < 1.83 at C20.99 M2; Marlin's would be 6.2). Checked at config load (skipped if
+  `block_heat_capacity` isn't set yet) and in `MPC_SET`, which checks against the C the same command sets.
+  It rejects, never clamps, as `9df7e90b3` does.
+- Stock `MPC_CALIBRATE` zeroes the lag in its own internal model and, if the config has dead time or side
+  mass, prints a note that the saved C and R are lumped values and the three options should go back to 0.
+  Not in the plan. Without it, a stock calibration with D/M/K set would mix the lumped fit with the lag terms.
+- `temp_side` in the status equals the block when M = 0.
+- A new golden file, `mpc-stock-golden.json`, so "identical to stock" is checked against what stock produced
+  rather than against a reimplementation. After a vendor merge that changes the model on purpose, regenerate
+  it with `stock_golden.py --write` on a tree whose `control_mpc.py` is stock.
+- `docs/dev/pc-harness/setup.sh` (the existing kit) got the same `python3 -m venv` fallback as the new
+  `mpc/setup.sh`, and its serial directory was patched in a scratch copy only, for the klippy config loads above.
+
+## L1 review: `/code-review high` on 39f6d91 (2026-12-21)
+
+Six findings; five fixed in the follow-up commit, one declined.
+
+Fixed (tests `test_mpc_lag.py`, now 37 passed in 0.5 s):
+- **Stale lag state after `MPC_CALIBRATE`** (reviewer: important). The original control sat out the calibration
+  with its side mass and power history from before it. `MpcCalibrate.run` now calls `lag.reset()` on it when it
+  restores it, and the lag seeds the side mass from the sensor reading at the first update (as Marlin does),
+  not from the model block. The model block itself is as stale as stock leaves it for one tick: in the test the
+  side mass takes about 1.3 K of phantom flow in that tick, against 170 K of staleness without the reset.
+- **Stock calibrate left D, M and K in the saved config**, so `SAVE_CONFIG` plus a restart counted the lag twice.
+  It now also saves `dead_time`, `side_heat_capacity` and `side_transfer` as 0 when any lag was set, and says
+  so. Its own C and R overwrite the tuned lumped model anyway. Without lag set it saves the same five options
+  as stock and prints only the "Finished" message (tested).
+- **`MPC_SET` half-applied** when a later option failed to parse: the lag values are now read and checked first
+  (`parse_gcmd`) and applied at the end (`configure`). Stock's own constants are still assigned one by one, as
+  upstream does.
+- **`check_params` divided by zero** for a negative `BLOCK_HEAT_CAPACITY` that cancels M (1/-10 + 1/10).
+  The K check now needs a positive C. `MPC_SET` still doesn't validate C itself: that is stock's.
+- `seed(now, ...)` had an unused argument. It is `seed(power, sensor_temp)` now.
+
+Declined:
+- **The history records the power asked for, not the power `Heater.set_pwm` delivers** (it drops changes under 5%
+  inside its cycle time, and zeroes the output at the main-thread timeout). Stock's `last_power` makes the same
+  assumption, a target of 0 is recorded as 0 W on the next tick, and the main-thread cut-off is a fault state.
+
+Mutations of the new code, all caught: `reset()` doing nothing (16 tests fail), calibrate not zeroing its
+internal lag (2), calibrate not resetting the original control (1).
+
+**Guessed:**
+- The decision to save 0 for the three options rather than only warn. Ken may prefer the warning alone, or
+  refusing a stock calibration while lag is set; the plan says only that a run without `LAG=1` behaves as stock.
+
+## L2. Re-rank on the PC: harness built, Kalico ranking NOT finished (2026-12-21)
+
+Code: `docs/dev/pc-harness/mpc/` `kalico_loop.py` (real `ControlMPC`, `MpcLag` and `Heater.set_pwm` against the kit's
+plant fits), `rank.py`, `compare_kit.py`, `test_kalico_loop.py`. Tests: `test_kalico_loop.py` 6 passed,
+`test_mpc_lag.py` 37 passed (43 together, 2 s).
+
+Harness checks:
+- Plant: at the kit's 0.08 s step my numba plant equals the kit's `plant.simj` to 1e-9 (both fits). **At 0.06 s the
+  L3.0 fit is a different plant (up to 78 K off)**: its 0.05 s heater node only works with the kit's Euler step. So the
+  plant stays at 0.08 s and Kalico's 0.3 s ticks are interleaved with it (sensor interpolated to the tick time, a
+  PWM change lands on the first plant step at or after its time, 0.04 s late on average).
+- Marlin mode (real ControlMPC, 0.16 s ticks, PWM lands at once, steady_state_rate 1.0) vs the kit's `closedloop.run`,
+  PETG start, Marlin values, no noise: sensor rms difference under 0.5 K, wait at the wiper 26.6 s (printer: 27.0 s),
+  peak +0.8 K (printer +1.5 K; the kit says the simulator reads 0.6-1.3 K low).
+- Marlin mode on the kit's whole `sweep.py` grid (3528 settings, `rank.py --mode marlin --grid kit`, `compare_kit.py`):
+  per setting, median |difference| to the kit's scorer: cold release 0.16 s, cold max 0.04 K, up release 0.08 s,
+  up max 0.06 K, down under 0.05 K (cold release 99th percentile 14.8 s: threshold flips). Within the caps: kit 578,
+  mine 543, both 537. Top 10 overlap 6, top 30 overlap 18, top 100 overlap 75, Spearman 0.849 over the 537.
+  Both top-30 lists span C 13-19, M 1-3, K 0.05-0.15, D 4-6. The Marlin values C16 M2 K0.05 D5.5 rank 63 of 543 (mine)
+  and 78 of 578 (kit); my #1 is C19 M2 K0.05 D5.5, the kit's #1 is C18 M3 K0.05 D5.5. This is the plan's "lands near
+  C16 D5.5 M2 K0.05" check.
+- Informational, not a gate: `M104 S80` from cold on the old lumped values (C20.99 R0.1397 A0.0821) in Kalico mode
+  peaks +4.4 to +4.8 K on the two fits; the printer peaked +7.4 K (from a 40 C start, 80 C is outside the 150-240 C the
+  fits cover).
+
+First Kalico-mode numbers (worse of L3.0 and L2.0, `rank.py --mode kalico --one 16 2 0.05 5.5`): cold release 19.8 s,
+cold max +1.0 K, 220-to-240 release 21.0 s, up max +0.8 K, down under 0.7 K, **PETG wait at the wiper 24.0 s, peak
++1.4 K**. The same values in Marlin mode peak +0.8 K, so Kalico's one-tick PWM delay and 5% hold cost about 0.6 K, and
+the Marlin values break the 1.0 K margin (decision 13) in Kalico mode.
+
+**Not done:** the Kalico-mode ranking (`--mode kalico --grid kit`, then `--grid near`), picking the seeds, and their
+predicted releases. A run of `--grid kit --mode kalico` was started in the background writing
+`.local/mpc/out/rank-kalico-kit.{txt,json}` (git-ignored); if the session was cleared it may or may not have finished
+(about 12 min on 10 cores). Re-run it if the files are missing. Then: `--grid near`, check the top choices for noise
+seeds 1-5 and for neighbours that also pass (not a cliff edge), log the seed with predicted wait, peaks and
+the Marlin values as fallback. Then L3 needs A0 first (Ken's push).
+
+**Guessed:**
+- Caps in Kalico mode: cold max 1.5, step max 1.0, down under 1.0 as the kit, plus PETG-start peak 1.0 K (a 120 to 240
+  step, so the step cap), ranked by PETG wait + 0.2 x up-step release. Decision 13 names only 1.0/1.5.
+- Kalico's M109 release is a 1 s poll of `check_busy` (smoothed reading within 1 K, 1 s smoothing), first poll at the
+  M109 send. The PETG scenario soaks from cold at 120 C from t=0.5 s, M104 S240 at 210.5 s and M109 30 s later, as in
+  `real_petg_k05.log` (wiper 29-30 s after M104).
+- No fan, no filament, sensor noise 0.2 K (the kit's), seed 1. A and R are the Marlin A 0.0654 and R in {0.2673, 0.35...}.
+- The 5% PWM hold uses the real `Heater.set_pwm` with `min_pwm_change` 0.05 and `lost_update_tolerance` 3; Marlin mode
+  has neither and does not round the PWM to 1/127.
+
+## L2 (finish). Kalico-mode ranking and seed values (2026-12-21)
+
+Code: `docs/dev/pc-harness/mpc/robust.py` (new: a candidate and its neighbours, noise seeds 1-5). Commands:
+`rank.py --mode kalico --grid kit` (3528 settings, 126 within the caps), `--grid near` (780 settings, 73 within the
+caps), `robust.py --cands ...`. Raw output in `.local/mpc/out/rank-kalico-{kit,near}.{txt,json}` (git-ignored).
+Caps as before: cold max 1.5 K, step max 1.0 K, down under 1.0 K, PETG-start peak 1.0 K. Worse of the two plant fits
+(L3.0, L2.0). The ranking key is PETG wait + 0.2 x 220-to-240 release.
+
+**Seed (L3): `C17 M1 K0.03 D6`, R 0.2673, A 0.0654** (`dead_time: 6`, `side_heat_capacity: 1`, `side_transfer: 0.03`;
+C and R only matter if `block_heat_capacity` and `sensor_responsiveness` are not already tuned to them).
+Predicted, Kalico mode, worst of both fits and noise seeds 1-5:
+
+| | Seed `C17 M1 K0.03 D6` | Marlin values `C16 M2 K0.05 D5.5` (fallback) |
+|---|---|---|
+| PETG wait at the wiper | 26-27 s (seeds 1-5: 26 26 26 27 26) | 24 s |
+| PETG peak over 240 | +0.8 K (0.40-0.81) | **+1.6 K** (1.25-1.56) |
+| Cold start: release after 200 C | 28.8 s | 20.8 s |
+| Cold start: peak | +0.6 K | +1.0 K |
+| 220 to 240: release / peak | 22 s / +0.7 K | 21 s / +1.1 K |
+| 240 to 220: dip under 220 | 0.7 K | 1.0 K |
+| Within the caps | 5 of 5 seeds | 0 of 5 (PETG peak, up max 1.1, down 1.0 at the cap) |
+
+Seed 1 alone, Marlin values: wait 24.0 s, peak +1.4 K (as the entry above). The Marlin values stay the fallback
+(plan: GATE 1 failing means Marlin values, then a re-rank), but in Kalico mode they exceed the 1.0 K margin and the
+2 K cap is 0.4 K away on the worst seed, after allowing for the simulator reading overshoot 0.6-1.3 K low.
+
+Robustness: the seed and all six neighbours (C +-1, D +-0.5, K one grid step: C16/C18, D5.5/D6.5, K0.05, M and R
+fixed) pass the caps on all five seeds (C16 M1 K0.03 and C16 M1 K0.05 at D6 do too; 35 of 35 runs each). Only 5 of the
+780 near-grid settings with M above 0 have all neighbours passing (seed 1); these three were checked on 5 seeds.
+**D is the cliff.** At D5.5 the C18, C19 and C17 K0.05-0.07 settings fail their own D-0.5 neighbour: `C18 M1 K0.05 D5.5`
+is the top of both rankings (wait 23 s, peak 1.0 K) but at D5 it peaks 2.0 K, and at C19 1.7 K. An underestimate of D
+is the failure, an overestimate only costs time (D6.5 of the seed: wait up to 30 s, cold release 38.6 s). So the
+seed takes D6, not the first-ranked D5.5.
+
+Other observations:
+- **M1, not the Marlin M2**, wins in Kalico mode: M2 settings that pass the caps rank behind M1 ones (`C15 M2 K0.03 D5.5`
+  wait 26 s, peak 1.0). The M0 (no side mass) settings pass too, but their cold release is 46-54 s (the 1 K release
+  window against slow ringing), against 20-30 s with M1.
+- The cold-start release (28.8 s on the seed) is not in the ranking key and jumps in steps of about 25 s with the
+  K and D (e.g. `C17 M1 K0.07 D6`: 42.6 s, `C17 M1 K0.1 D6`: 51.6 s), so K0.03 was also picked to stay low there.
+- **The margin on the goal is thin.** Decision 1 asks for no worse than Marlin's 27.0 s at the wiper. The seed
+  predicts 26-27 s; my Marlin-mode check read 26.6 s against the printer's 27.0 s (0.4 s low), so it may come out
+  at 27 or just over. The faster neighbours (`C18 M1 K0.05 D6`: 24 s, peak 0.8 K, passes 5 of 5 seeds; `C18 M1 K0.05
+  D5.5`: 23 s) have a failing D-0.5 neighbour or sit on the cap, which is why they are not the seed. GATE 1 decides.
+- Not run: Gradle (no Android SDK on this machine). Python: 43 passed (`pytest docs/dev/pc-harness/mpc`).
+
+**Guessed:**
+- "Not a cliff edge" means: C +-1, D +-0.5 and K one grid step (0.03/0.05/0.07/0.1) all pass the caps on seeds 1-5,
+  M and R held. The plan does not define it.
+- Only the sensor noise seed varies (1-5); there is no variation of the plant, the fits, fan or filament.
+- The seed R 0.2673 and A 0.0654 are the Marlin values the grids were built on, not re-measured.
+- Preferring D6 over the first-ranked D5.5 for a 3 s slower predicted PETG wait is my judgement of the trade-off.
+
+## L2 correction (2026-12-21)
+
+The "Seed" paragraph of "L2 (finish)" says C and R "only matter if `block_heat_capacity` and `sensor_responsiveness` are
+not already tuned to them". That is wrong. The ranking ran on the Marlin D-fitted lumped values C 17 (the grid value;
+Marlin's stock-equivalent is 16.95), R 0.2673, A 0.0654 (`rank.py` `A_MEASURED`, `kalico_loop.simulate` passes C, R, A to
+`block_heat_capacity`, `sensor_responsiveness`, `ambient_transfer`). The config held the older values from before dead
+time and side mass existed: C 20.99, R 0.1397, A 0.0821. The seed's predictions hold only with all of C, R and A set,
+together with D, M and K, so L3 sets all six. The same goes for A in the "Guessed" list there, which said the values
+were "not re-measured": they are the Marlin values, and the config must be changed to them.
+
+## L3. Seed the Aquila config (2026-12-21)
+
+Commit: the one that adds this entry (hash in the push report). Pushed to `feat/mpc-lag` over SSH.
+
+**A0 skipped (Ken, 2026-12-21).** No catch-up merge of `aquila` before L3. Reason: the other dev computer has only pushed
+`feat/webrtc-camera` (origin tip 027bd29), which changes only the Android app and its tests; a trial merge of it into
+`feat/mpc-lag` had no conflicts; `aquila` is unchanged at 591b538 (`git ls-remote` over SSH at the start of L3: aquila
+591b538, `feat/mpc-lag` 449ebfa, `feat/webrtc-camera` 027bd29). The merge is still needed before GATE 1 (the APK is built
+from `feat/mpc-lag` with `aquila` merged in), and `feat/webrtc-camera` is not merged into this branch.
+
+Changed `firmware/printer-configs/voxelab-aquila-kalico.cfg`, `[extruder]`:
+
+| option | before | now |
+|---|---|---|
+| `block_heat_capacity` | 20.99 | 17 |
+| `sensor_responsiveness` | 0.1397 | 0.2673 |
+| `ambient_transfer` | 0.0821 | 0.0654 |
+| `dead_time` | (none) | 6 |
+| `side_heat_capacity` | (none) | 1 |
+| `side_transfer` | (none) | 0.03 |
+| `fan_ambient_transfer` | 0.0821, 0.1106 | 0.0654, 0.1018 |
+
+- **Mapping checked** in code: `rank.py`/`kalico_loop.py` C, R, A = Kalico `block_heat_capacity`,
+  `sensor_responsiveness`, `ambient_transfer` (`kalico_loop.simulate`, `mpc_stub.make_profile`), D, M, K = `dead_time`,
+  `side_heat_capacity`, `side_transfer`. The kit's klippy parses all six (below).
+- **Fan: found, not scaled.** The Marlin tuned line (plan, `dc0002bc5`) is `... A0.0654 F0.1018 ...`. In the Marlin port
+  (`kagebarton/Marlin` KT-Oct-2026, `M306.cpp` / `temperature.h`) `F` is the full-fan coefficient: `applyFanAdjustment(cf)`
+  stores `cf - A`, and `A` is applied before `F`, so F 0.1018 is absolute, as Kalico's second breakpoint is. Kalico, with a
+  `cooling_fan` and two or more breakpoints, uses the interpolated list instead of `ambient_transfer`
+  (`control_mpc.py` around line 222), so the first entry must equal `ambient_transfer`: 0.0654. Old pair 0.0821/0.1106 went
+  with the old A and is gone. The ranking had no fan, so the fan value is not simulated.
+- Header (lines 19-23) and the comment above `control: mpc` rewritten: dead time and side mass now carry over, the seed is
+  from a PC simulation and not yet confirmed (GATE 1), the Marlin fallback `C16 M2 K0.05 D5.5` (with R, A, fan unchanged)
+  and the old lumped values C 20.99, R 0.1397, A 0.0821, fan 0.1106 are in the comment.
+
+Tests (raw):
+- `step-c-kit.sh <scratch>/kit` builds the kit from this worktree and writes `printer.cfg` from the firmware config.
+  klippy on that `printer.cfg`: the log's config dump shows `block_heat_capacity = 17`, `sensor_responsiveness = 0.2673`,
+  `ambient_transfer = 0.0654`, `dead_time = 6`, `side_heat_capacity = 1`, `side_transfer = 0.03`,
+  `fan_ambient_transfer = 0.0654, 0.1018`; no `Config error`; it reached the MCU connect step and then looped on
+  `Unable to open serial port` (no printer on this machine; no heater can run). To get past the MCU constructor the
+  kit copy of `mcu.py` (in the scratch dir, not the repo) listed an empty directory holding a symlink to `/dev/null`.
+- Negative control: the same `printer.cfg` with `dead_time: 99` stops with `Config error` ...
+  `Option 'dead_time' in section 'extruder' must have maximum of 8.0`.
+- `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc -q`: 43 passed (1.3 s).
+- `rank.py --mode kalico --one 17 1 0.03 6` (seed 1): cold release 24.8 s, cold max +0.5 K, 220-to-240 release 21.0 s,
+  up max +0.5 K, down under 0.5 K, **PETG wait 26.0 s, peak +0.8 K**. This agrees with "L2 (finish)" (26-27 s, +0.8 K).
+- Gradle: not run (no Android SDK on this machine). Not run: anything on the printer.
+
+**Guessed:**
+- The fan value 0.1018 with A 0.0654 is Marlin's tuned pair, but I did not check that it suits Kalico's fan model; it only
+  matters with the part fan on. Part fan on is not in the ranking.
+- A first-breakpoint 0.0654 equal to `ambient_transfer` is my reading of the Kalico code (the list replaces the scalar
+  once a fan is set); not tested with a fan running.
+- "C 17" is the grid value the ranking used; Marlin's lumped value is 16.95. I did not re-rank at 16.95.
+- The kit test proves the config parses and the options are validated, not that the heater behaves: that is CHECK-150.
+
+**For Ken (not done, not in the plan):**
+- Stock `MPC_CALIBRATE` now saves 0 for `dead_time`, `side_heat_capacity` and `side_transfer` when any lag was set. You may
+  prefer a warning only.
+- `PID_PROFILE SAVE` is not hooked, because Kalico refuses to save MPC profiles.
+- The predicted PETG wait for this seed is 26-27 s against the 27.0 s goal. The margin is thin.
+
+## A0. Catch up with `aquila` (2026-12-21)
+
+Commit: `1900040` (merge of `origin/aquila` at `edd5738` into `feat/mpc-lag`). Pushed over HTTPS.
+
+- Clean merge, no conflicts. `aquila` had moved 24 commits past the branch base `591b538`: the one-branch-per-feature
+  process, the fork CI workflow, and the archived plans. The merge deletes `docs/dev/aquila-plan.md`,
+  `dwin-ui-plan.md` and `webrtc-camera-plan.md` here (now tags `archive/aquila-plan`, `archive/dwin-ui-plan`; the camera
+  plan lives on `feat/webrtc-camera`). `feat/webrtc-camera` is still not merged into this branch.
+- CI on the push (run 50926198558): green, `tests=588 failed=0 skipped=4`.
+- `test_mpc_lag.py` and the rest of `docs/dev/pc-harness/mpc`: **not run.** `setup.sh` could not clone the tuning kit on
+  this computer: `Host key verification failed` (github.com is not in `known_hosts` here; the script clones over SSH). The
+  host-key check was not bypassed. The merge touches no file the harness tests read, so the 43 passed in L3 should still hold,
+  but that is not shown.
+- The plan's P0 note said the DWIN "Later" note goes into `dwin-ui-plan.md` at the merge. That file is now an archive tag
+  and `feat/dwin-control` keeps its own copy, so the note needs a new home (Ken's call).
+- The **Open branches** line for this branch on `aquila` still says "24 commits behind"; it is on `aquila`, not edited here.
+
+**Guessed:** none; the spec was silent on the `dwin-ui-plan.md` deletion, and I left it as `aquila` has it.
+
+**A0 follow-up (2026-12-21).** The harness tests now run on this computer. `setup.sh` was run with
+`KIT_REMOTE=https://github.com/kagebarton/MriscocProUI.git` (this computer has no GitHub SSH key; `gh` is logged in over
+HTTPS). Kit at `0fa1a6e69`. `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc -q` on `1900040`: 43 passed
+(3.2 s). This replaces the "not run" line above.
+
+## CHECK-150 (2026-12-21)
+
+Run on this PC, on `977baff`, with Ken present. Kit `.local/check150-kit` (`docs/dev/pc-harness/setup.sh` plus
+`firmware/printer-configs/voxelab-aquila-kalico.cfg` with only the serial path changed; klippy's config dump shows C 17,
+R 0.2673, A 0.0654, D 6, M 1, K 0.03, fan 0.0654/0.1018). Driver `docs/dev/pc-harness/mpc/check150.py` (hotend only, heater
+off on any exit, abort at target + 5 K). Data: `docs/dev/test-data/2026-12-21-mpc-150.log` (every 2 s).
+
+- **Run 1, cold start** (hotend 20.3 C, bed 21.8 C, bed never touched): `M104 S150` at t=0; reading within 1 K of 150 at
+  65.1 s; 300 s hold; `M104 S160` at 365.3 s; within 1 K of 160 at 388.3 s; 120 s hold. Peak 150.84 C at 114.9 s (+0.84 K);
+  after the first 60 s of the hold the reading stayed in 149.95 to 150.61. The 160 C step peaked at 160.20 C (+0.20 K).
+- The driver then stopped itself at 508.8 s on `M104 S150`: its +5 K check compared the 160 C reading with the new 150 C
+  target. That is a driver bug (fixed, the check now applies only once the reading has been within 1 K of the target), not a
+  printer fault; it sent heater off. The 160 to 150 step was therefore not in run 1.
+- **Run 2, hot start** (hotend 124 C, heater off): `M104 S160`, within 1 K at 35.1 s, 120 s hold, peak 160.38 C (+0.38 K);
+  `M104 S150`, within 1 K at 195.1 s (cooling by itself, 39.6 s), 120 s hold, reading 149.8 to 151.0 over the hold; `M104 S0` at the end. No `Timer too close`, no shutdown, no error in klippy.log;
+  klippy stopped by SIGINT afterwards.
+- **Pass criterion (no error, peak within 2 K): met.** Worst peak over target: +0.84 K cold start, +0.38 K up-step, +1.0 K at the
+  entry of the down-step's band.
+- **Replay** (`docs/dev/pc-harness/mpc/replay_check.py`, `kalico_loop.py` mode kalico, seed settings, run 1 to 508 s, same
+  target schedule, the loop's smoothed reading against the logged `extruder.temperature`, sensor noise 0.2 K seed 1):
+  - room 23 C (kalico_loop's constant): L3.0 plant rms **1.07 K** (max 3.62 K at 49 s), L2.0 plant 0.99 K. Heat-up 0 to 65 s
+    rms 2.3 K, the simulation ahead by 1.9 K on average; hold 65 to 365 s 0.82 K; 160 step 0.81 K; 160 hold 0.20 K.
+  - room 20.3 C (the measured start): L3.0 **0.71 K** (max 2.68 K at 73 s), L2.0 0.77 K. Heat-up 0.80 K; hold 0.78 K.
+  - The T1 gate is at most 0.6 K rms; neither number meets it. The error is largest at the heat-up knee (t about 49 to 73 s),
+    where the real reading reached 150 later than the simulation. Run 2 is not replayed: it starts hot, and `kalico_loop`
+    starts every run at room temperature.
+- Not done: GATE 1; any run above 160 C.
+
+**Guessed:**
+- Hold times for the 160 and return-to-150 steps (120 s each): the plan gave none.
+- A step counts as reached within 1 K of its target (the plan did not define it).
+- Run 2 stood in for the missing down-step of run 1, from a hot start, so the down-step began at 160 C after a 124 C start,
+  not after a continuous 150, 160, 150 sequence.
+- The replay uses the smoothed reading (what the status reports) against the loop's smoothed reading; the plan did not say.
+
+## CHECK-150 analysis: replay gap, plant versus loop (Opus, 2026-12-21)
+
+Analysis only, no Kalico or config change. Data: `docs/dev/test-data/2026-12-21-mpc-150.log` (run 1 at 0.5 s from the
+kit's `run1.csv`), the kit's Marlin logs and fits (`.local/mpc/mpc-tuning`, `0fa1a6e69`). Scripts (not committed, kept in
+`.local/mpc/analysis-2026-12-21/` on this computer; `sim2.py` is `kalico_loop.simulate` with a start state, a heater-power
+scale and a reading conversion): `openloop.py`, `hold.py`, `knee.py`, `heatup.py`, `steady.py`, `replay2.py`, `envtest.py`,
+`rankmod.py`. Seed setting throughout (C17 R0.2673 A0.0654 D6 M1 K0.03), Kalico mode, sensor noise 0.2 K seed 1.
+
+**Correction to "CHECK-150".** "The real reading reached 150 later than the simulation" holds only for the room-23 C replay,
+which starts the simulated hotend at 23 C against the logged 20.27 C, 2.7 K ahead for the whole heat-up. At room 20.3 C the
+real reading reaches 150 first; the simulation is behind by up to 2.7 K (at 73 s) and creeps up 147 to 150 C over 65 to 120 s.
+
+**Thermistor curves.** Kalico `Generic 3950` (3-point fit 25/100k, 150/1770, 250/230) against Kalico's own beta 3950
+(25 C, 100k), 4.7k pull-up, same ADC value; beta 3950 matches Marlin `thermistor_11.h` (Marlin `TEMP_SENSOR_0 11`) within
+0.95 K at every table point 20-300 C.
+
+| Kalico `Generic 3950` reads | Marlin table 11 reads | | Marlin reads | Kalico reads |
+|---|---|---|---|---|
+| 100 | 100.5 | | 100 | 99.5 |
+| 120 | 122.1 | | 120 | 118.1 |
+| 150 | 155.5 | | 150 | 145.1 |
+| 160 | 167.0 | | 160 | 153.9 |
+| 200 | 214.5 | | 200 | 188.0 |
+| 240 | 264.5 | | 240 | 220.7 |
+
+The config comment above `sensor_type: Generic 3950` says it is Marlin's sensor. Kalico has not heated this hotend above
+160 C (archive/aquila-plan: `MPC_CALIBRATE` and heated prints deferred to the garage).
+
+**Heater power and first tick.** Full power from cold, time from heater on to each reading (Kalico run 1 starts at 20.3 C;
+cold1 at 22.3, side_cold1 at 27.4):
+
+| reading | 40 | 60 | 80 | 100 | 120 |
+|---|---|---|---|---|---|
+| Kalico run 1 | 15.0 s | 22.0 | 28.5 | 36.0 | 43.1 |
+| Marlin cold1.log | 14.0 | 21.0 | 27.0 | 34.0 | 42.0 |
+| Marlin side_cold1.log | 13.0 | 20.0 | 27.0 | 33.0 | 40.0 |
+
+Closed-loop replay (room 20.3, L3.0) against the log: within 1.3 K up to 45 s; full power until 43 s in both.
+
+**Power at the knee and the hold** (log 0.5 s samples; simulation room 20.3, L3.0; mean duty):
+
+| t (s) | 44-65 | 65-95 | 95-125 | 125-155 | 185-215 | 245-275 | 335-365 | 390-508 (160 C) |
+|---|---|---|---|---|---|---|---|---|
+| log | 0.301 | 0.166 | 0.130 | 0.120 | 0.112 | 0.108 | 0.107 | 0.120 |
+| simulation | 0.308 | 0.238 | 0.187 | 0.178 | 0.171 | 0.166 | 0.167 | 0.179 |
+
+klippy Stats agree (extruder pwm 0.107-0.113 at 150 C). Run 2 holds: 160 C 0.115-0.116, 150 C 0.097-0.103.
+Plant steady-state duty (both fits, room 20.3/23): 150 C 0.161-0.166, 160 C 0.172-0.178, 220 C 0.236-0.239, 240 C
+0.255-0.259. Marlin logs, settled holds: 220 C 0.231-0.235, 240 C 0.256-0.262 (cold1, steps1, side_cold1); 120 C soak
+after cooling from 167-207 C (real_petg_k05, real_start), 20 s bins from settling: 0.094, 0.108, 0.110, 0.115, 0.114 and
+0.095, 0.108, 0.107 (still rising).
+
+Open loop (plant driven by the logged power, room 20.3/23, power x1/0.95/0.9): within 2.3 K over 0-65 s at 53 W, then
+20-37 K low over the hold. 53 W fits the heat-up best of the three.
+
+**Replay by window** (rms / mean of simulation minus log, K; run 1, room 20.3):
+
+| plant | reading | all 0-508 | 0-65 | 65-125 | 125-365 | 365-508 |
+|---|---|---|---|---|---|---|
+| L3.0 | as is | 0.71 / -0.21 | 0.80 / -0.45 | 1.69 / -1.51 | 0.21 / +0.02 | 0.49 / +0.08 |
+| L3.0 | Marlin to Kalico | 1.02 / -0.42 | 1.67 / -1.19 | 2.31 / -2.06 | 0.23 / -0.04 | 0.29 / -0.02 |
+| L2.0 | as is | 0.77 / -0.25 | 0.97 / -0.64 | 1.78 / -1.60 | 0.21 / -0.00 | 0.48 / +0.08 |
+| L2.0 | Marlin to Kalico | 1.02 / -0.43 | 1.74 / -1.34 | 2.25 / -2.13 | 0.21 / -0.01 | 0.27 / +0.00 |
+
+65-508 as one window: L3.0 0.70, L2.0 0.73. "Marlin to Kalico" passes the plant's sensor through the table above before
+the controller and the comparison.
+Plant loss A x0.65 (all temperatures): L3.0 all 0.95 (as is) / 0.58 (converted), L2.0 0.86 / 0.49; 0-65 s mean +1.46 /
++0.68 K (overshoots the real heat-up). Environment leak ke x0.4/0.3/0.24 instead: hold duty 0.134-0.150 (log 0.107), 65-125
+s still -1.4 to -2.1 K, all 0.74-1.04.
+
+**Ranking under a lower-loss plant** (`rankmod.py`, `rank.py` caps and key, near grid 780 settings, worst of both fits,
+seed 1; plant A x0.65 in both fits):
+
+| controller A | seed C17 M1 K0.03 D6 | Marlin C16 M2 K0.05 D5.5 | within caps | seed rank |
+|---|---|---|---|---|
+| 0.0654, current plants | wait 26.0 s, peak +0.8, cold max +0.5 | 24.0 s, +1.4, +1.0 | (L2 finish: 73) | 1st pick |
+| 0.0654, loss x0.65 | 20.0 s, +2.5, +2.8 | 18.0 s, +3.5, +4.5 | 0 | none |
+| 0.0425, loss x0.65 | 23.0 s, +0.7, +0.3 | 21.0 s, +1.5, +1.2 | 101 | 31 |
+| 0.0480, loss x0.65 | 21.0 s, +1.1, +0.7 | 20.0 s, +2.2, +2.0 | 33 | outside caps |
+
+Top under A 0.0425: C18 M1 K0.03 D5.5 (wait 20 s, peak +1.0), C18 M1 K0.1 D6 (20 s, +0.5); several M0 settings pass with
+cold releases of 50 s. Measured indoor A at 150 C: 53 x 0.107 / (150 - 20.3) = 0.044.
+
+- Not done: run 2 replay (side-mass and surroundings temperatures at its 124 C start unknown); a refit; anything on the
+  printer.
+
+**Guessed:**
+- The plant loss change modelled as a flat scale on A (or on ke); neither reproduces both the heat-up and the hold.
+- Room 20.3 C taken from the hotend's reading at the start (bed read 21.8 C).
+- The A check's 5% band (decision 16) is from the A 0.048 row (about 10% off fails the 1.0 K margin), not a finer sweep.
+
+## L4. Hotend thermistor on beta 3950 (2026-12-21)
+
+Commit: the one that adds this entry.
+
+Changed `firmware/printer-configs/voxelab-aquila-kalico.cfg`: new section `[thermistor Marlin beta 3950]`
+(`temperature1: 25`, `resistance1: 100000`, `beta: 3950`), `[extruder]` `sensor_type` set to it (was `Generic 3950`), and
+the comment that called `Generic 3950` Marlin's table replaced. Bed sensor and every MPC value unchanged.
+
+Test (raw): kit from `docs/dev/pc-harness/setup.sh` in a scratch directory, `printer.cfg` = the firmware config as it is.
+- klippy's config dump shows `[thermistor Marlin beta 3950]` with `beta = 3950`, `resistance1 = 100000`,
+  `temperature1 = 25`, and `sensor_type = Marlin beta 3950` in `[extruder]`; no `Config error`; it reached the MCU
+  connect step (`Unable to open serial port`).
+- Negative control, `sensor_type: Marlin beta 395O`: `Config error`, `Unknown temperature sensor 'Marlin beta 395O'`.
+- The app's `mcu.py` replaces any `/dev/` `serial:` with the one device in the TTY directory, which the kit's `setup.sh`
+  sets to `/dev/serial/by-id`; the printer's adapter was plugged in and another session's klippy had it open. The
+  scratch copy of `mcu.py` therefore listed a directory holding only a symlink to `/dev/null`. No real port was opened.
+- Not run: anything on the printer (the phone takes this with the GATE 1 build).
+
+**Guessed:**
+- The section name `Marlin beta 3950` (the plan gave none).
+- The "within 1 K from 20 to 300 C" and the 5.5 K / 24.5 K figures in the comment are copied from "CHECK-150 analysis",
+  not recomputed here.
+
+## H1. Harness replay: start, room and Generic 3950 (2026-12-21)
+
+Commit: the one that adds this entry. No Kalico change.
+
+- `kalico_loop.simulate` takes `room` (default 23 C, so `rank.py` is unchanged), `start` (hotend at t=0, default the
+  room) and `read` (what the controller reads for a plant temperature). `kalico_loop.generic_3950()` builds the
+  `Generic 3950` reading of the beta 3950 plant from Kalico's `thermistor.py`.
+- `replay_check.py`: `--room`, `--start` (default: the first logged reading), `--generic-3950`; reads check150.py's csv
+  or the first run of the test-data log; prints the analysis entry's windows. The `T_AMBIENT` environment variable is gone.
+
+CHECK-150 command: `replay_check.py <run> 508 17 0.2673 0.0654 6 1 0.03 0:150 365.3:160 --room 20.3 [--generic-3950]`.
+
+Table reproduction on `.local/check150-kit/run1.csv` (0.5 s):
+- "as is" rows: all 20 rms/mean figures equal the analysis table, with `--start 20.3`.
+- "Marlin to Kalico" rows: all 20 equal, with `--start 20.049`.
+
+**Correction to "CHECK-150 analysis".** Its "Marlin to Kalico" rows started the plant at 20.3 C on the beta 3950 scale,
+which reads 20.05 on `Generic 3950`; the log starts at 20.27, which is 20.51 C on beta 3950. With the start taken from
+the log (the default), `--generic-3950 --room 20.3`:
+
+| plant | all 0-508 | 0-65 | 65-125 | 125-365 | 365-508 |
+|---|---|---|---|---|---|
+| L3.0 | 0.98 / -0.37 | 1.55 / -1.00 | 2.27 / -2.12 | 0.21 / +0.03 | 0.29 / -0.01 |
+| L2.0 | 0.98 / -0.41 | 1.65 / -1.17 | 2.18 / -2.01 | 0.25 / -0.06 | 0.27 / +0.01 |
+
+For comparison, one-off (not in the tool): the log's readings and targets rewritten to beta 3950 (targets 155.5, 167.0),
+controller reading beta, room 20.3, errors in beta-scale K: L3.0 all 0.87 / -0.27, L2.0 0.94 / -0.36.
+
+`pytest docs/dev/pc-harness/mpc`: 48 passed (the four table rows on the committed log within 0.03 K, plus the two curves).
+`rank.py --mode kalico --one 17 1 0.03 6`: PETG wait 26.0 s, peak +0.8 K, as in L3.
+
+**Guessed:**
+- `--generic-3950` reads the plant through the `Generic 3950` curve and leaves the log as recorded. The plan says
+  "convert a log ... to the beta 3950 scale"; rewriting the log neither reproduces the table nor gives the controller
+  the readings it saw.
+- With `--start` and `--room` apart, heater, block, side mass and sensor start at `--start`, the surroundings node at the
+  room. The plan does not say.
+- `--room` defaults to the start temperature (a cold hotend has sat in the room).
