@@ -96,3 +96,14 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **Why not fixed:** the change has to fall inside one bounce, and the click opens the page's first selection (the file
   list from home, Tune while printing); nothing moves or heats.
 - **If it matters later:** keep the forgotten press's release time and treat a down within 30 ms of it as used up.
+
+## DWIN screen: turns queued in a stall can apply out of order
+
+- **Where:** `app/src/main/klipper_dwin_display/dwin_display/__init__.py`, `_on_turn`.
+- **What:** a turn that finds a release waiting counts the click first, so it takes the mutex twice. A turn queued
+  behind it, run while that click waits or draws, gets in between and applies first. At a popup, opposite turns can then
+  leave the wrong button selected.
+- **Why not fixed:** it takes a click and two turns within one stall or one draw. Nothing runs until the next click,
+  which the user makes with the popup in front of them.
+- **If it matters later:** apply the click and the turn under one hold of the mutex.
+

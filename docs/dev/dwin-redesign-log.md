@@ -308,3 +308,33 @@ Guessed:
 - **A stall in the USB link**, unlike one in klippy, delivers both edges with one receive time: still one press.
 
 CI run 51839184839 green on `251119b`: Kotlin 588 tests, 0 failed, 4 skipped; Python 746 run, OK, 43 skipped.
+
+## Phase 4: a click in a stall stays on the page it was made on (2026-12-25, Claude Sonnet 5.6)
+
+| Commit | What |
+|---|---|
+| `d35a2fe` | A press keeps the page drawn at its down; one received before the screen woke is used up |
+
+Two review findings on `a7669ac`, both a click the user never saw the target of:
+
+- A down that counts the click before it then took that click's new page as its own. A hold then a click in one stall
+  clicked Auto Home on the quick menu.
+- Two presses on a dark screen in one stall: the first woke it, and the second, handled after the wake, clicked.
+
+This reverses the Guessed line "Two clicks in one stall" above (Ken): the second click is now lost if the first changes
+the page. It still counts if the page stays.
+
+**Checked (PC):**
+
+- `dwin-knob-stall.py`, now with a draw that pauses holding the mutex, and the two cases above. Before the fix: "CLICK
+  on quick" after the hold, and a click from the dark press. After: the hold only, and nothing. The other seven cases
+  read the same before and after.
+- `StalledKnobTests` now run each timer and edge as a greenlet, with a mutex that waits and a flush that pauses. Five
+  tests of the eleven failed on the old code. CI installs `greenlet` for them.
+- `test_dwin*.py`: 531 run, OK. The whole Python suite here: 749 run, OK, 8 skipped.
+
+**Not checked:** the real knob, and a real stall on the phone.
+
+Guessed:
+- **A press handled after the wake but received before it** wakes nothing and clicks nothing. One received in the few
+  tens of ms while the woken page is still being sent counts, on a screen that may not be lit yet.

@@ -138,15 +138,17 @@ Review: with phase 4.
 
 **Knob** (`__init__.py`): `register_buttons([click_pin], ...)` replaces `register_button_push`, giving press and release.
 
-- Press: remember the open page and start a 0.5 s timer. If the screen is dark, wake it and mark the press used up.
+- Press: remember the page drawn on the screen and start a 0.5 s timer. If the screen is dark, wake it and mark the press
+  used up. So is a press received before the screen woke, which a stall can handle after the wake.
 - Timer: mark the press used up, then `Ui.hold()`. It opens the quick menu only from home or a menu, with no edit open and
   the quick menu not already up; anywhere else it does nothing.
 - Release: it counts once the knob has stayed up 30 ms; a down within that is the same press, its hold too (the switch
-  bounces). No hold while the knob is up. Then: stop the timer. Click only if the press isn't used up **and the same
-  page is still open**. Otherwise a wizard that finishes between press and release would have its new question
-  answered by a click meant for the old page.
+  bounces). No hold while the knob is up. Then: stop the timer. Click only if the press isn't used up **and the page
+  drawn at its down is still open**. Otherwise a wizard that finishes between press and release would have its new
+  question answered by a click meant for the old page.
 - Edges are judged by their receive times, as klippy can handle them late: up 0.5 s or more after down is a hold; a
-  down or a turn 30 ms or more after the up counts the click first; a knob timer run late waits 10 ms, once.
+  down or a turn 30 ms or more after the up counts the click first; a knob timer run late waits 10 ms, once. A second
+  click waiting in the same stall is lost if the first changes the page, which the user has not seen yet.
 - While the knob is down, turns are dropped, so a twist can't move Cancel to Confirm. Check that on
   entry to the callback, before waiting for the mutex.
 - A base page change forgets the press. In a shutdown the release never comes, and turns would stay dropped.
