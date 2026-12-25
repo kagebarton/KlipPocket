@@ -7,7 +7,7 @@ import textwrap
 from . import menu, tram, tune, ui
 from .menu import (
     ADV, BEDPID, CONFIRM_BEDPID, CONFIRM_MPC, CONFIRM_PRINT, CONFIRM_RESTART, CONFIRM_STOP,
-    CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE,
+    CONFIRM_TRAM, CONTROL, FILES, HALTED, INFO_PAGE, LEVEL, MAIN, MOVE, MPC, PAUSE_BUTTON, PREPARE,
     PRINT, QUICK, RESTART_QUESTION, TEMP, TRAM_FAILED, TRAM_PROBING, TRAM_RESULT, TRAMMING,
     TUNE, TUNE_FAILED, TUNE_RESULT, TUNE_RUNNING,
 )
@@ -215,18 +215,18 @@ def build_menu(name, limits, list_files):
             restart(),
         ], selected=1)
     if name == PREPARE:
-        items = [
+        return menu.Menu(name, "Prepare", [
             back(),
             action("Auto Home", ui.ICON_HOMING, "home"),
-            menu.Item(menu.SUBMENU, "Move Axis", ui.ICON_AXIS, target=MOVE),
+            submenu("Move Axis", ui.ICON_AXIS, MOVE),
             action("Disable Steppers", ui.ICON_CLOSE_MOTOR, "motors_off"),
-        ]
-        if limits["tram"]:
-            items.append(menu.Item(menu.SUBMENU, "Bed Tramming", ui.ICON_STEP, target=TRAMMING))
-        return menu.Menu(name, "Prepare", items + [
-            babystep(),
             cooldown(),
         ])
+    if name == LEVEL:
+        items = [back()]
+        if limits["tram"]:
+            items.append(submenu("Bed Tramming", ui.ICON_STEP, TRAMMING))
+        return menu.Menu(name, "Level", items + [babystep()])
     if name == TRAMMING:
         # Each corner's item is a paper-test move to its screw.
         return menu.Menu(name, TRAM_TITLE, [
@@ -246,21 +246,22 @@ def build_menu(name, limits, list_files):
             extrude(),
         ])
     if name == TUNE:
+        # Opens on Babystep Z, under Back: the first layer is what it is opened for.
         return menu.Menu(name, "Tune", [
             back(),
+            babystep(),
             value("Speed", ui.ICON_SPEED, "speed", "speed", lo=10, hi=999, accel=True),
             value("Flow", ui.ICON_FLOW, "flow", "flow", lo=10, hi=999, accel=True),
             hotend_temp(),
             bed_temp(),
             fan_speed(),
-            babystep(),
-        ])
+        ], selected=1)
     if name == CONTROL:
         return menu.Menu(name, "Control", [
             back(),
             submenu("Temperature", ui.ICON_TEMPERATURE, TEMP),
-            restart(),
             submenu("Advanced Settings", ui.ICON_ADVANCED, ADV),
+            restart(),
             submenu("Info", ui.ICON_ABOUT, INFO_PAGE),
         ])
     if name == INFO_PAGE:

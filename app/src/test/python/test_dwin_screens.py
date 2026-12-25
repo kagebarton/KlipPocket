@@ -94,9 +94,13 @@ def move_editing(knob):
     knob.turn(1)
 
 
+def level(knob):
+    knob.pick(3)
+
+
 def tramming(knob):
-    prepare(knob)
-    knob.pick(4)
+    level(knob)
+    knob.pick(1)
 
 
 def confirm_tram(knob):
@@ -145,12 +149,12 @@ def bedpid(knob):
 
 def confirm_restart(knob):
     control(knob)
-    knob.pick(2)
+    knob.pick(3)
 
 
 def adv(knob):
     control(knob)
-    knob.pick(3)
+    knob.pick(2)
 
 
 def info(knob):
@@ -233,6 +237,7 @@ PAGES = {
     "move_editing": (move_editing, "move"),
     "tune": (tune, "tune"),
     "confirm_stop": (confirm_stop, "confirm_stop"),
+    "level": (level, "level"),
     "tramming": (tramming, "tramming"),
     "confirm_tram": (confirm_tram, "confirm_tram"),
     "tram_probing": (tram_probing, "tram_probing"),
