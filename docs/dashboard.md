@@ -111,7 +111,7 @@ The **Settings** tab has the same settings as the app's Settings screen; a chang
 ![The camera tab: tap the picture to focus.](images/dashboard/en/camera.jpg)
 *The camera tab: tap the picture to focus.*
 
-The **Camera** tab shows the live picture of the phone's camera, the same stream Fluidd and Mainsail use (with the rotation, resolution and zoom you chose). **Tap the picture to focus** on that point, like in the app: the focus is kept until you press **Reset focus**. The picture appears when the camera is on and a printer is running (the camera starts with it); if it is off, the tab offers to turn it on. Leaving the tab closes the connection, so the phone does not encode pictures for nobody.
+The **Camera** tab shows the live picture of the phone's camera, the same stream Fluidd and Mainsail use (with the rotation, resolution and zoom you chose). **Tap the picture to focus** on that point, like in the app: the focus is kept until you press **Reset focus**. The picture appears when the camera is on and a printer is running (the camera starts with it); if it is off, the tab offers to turn it on. The picture comes over **WebRTC**, and over MJPEG when the browser cannot play WebRTC or it shows no picture within 10 seconds; a small label under the picture says which one is playing. Leaving the tab closes the connection, and the camera closes shortly after unless something else is watching (see [When the camera runs](webcam.md#when-the-camera-runs)), so the phone does not encode pictures for nobody.
 
 ## Logs
 
@@ -156,7 +156,7 @@ changes something, the header `X-KlipPocket: 1`. Dashboard routes:
 `GET /api/dashboard` (device, storage, printers, MCUs, USB; changes slowly),
 `GET /api/metrics` (live numbers; the answer is shared if asked more than once a
 second), `GET /api/logs` (sources), `GET /api/logs/read?id=…` and
-`POST /api/logs/clear`; `GET`/`POST /api/settings` (the setting is `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, no `id` = all printers), `GET /api/printers/new` and `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (multipart MJPEG), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) and `POST /api/camera/focus/reset`. The firmware routes are in the
+`POST /api/logs/clear`; `GET`/`POST /api/settings` (the setting is `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, no `id` = all printers), `GET /api/printers/new` and `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (multipart MJPEG), `POST /api/camera/webrtc` (the page's WebRTC offer, passed to the camera server), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) and `POST /api/camera/focus/reset`. The firmware routes are in the
 [firmware page guide](firmware-web.md#for-developers). The code is in
 `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/` (`DashboardCollector`
 reads the numbers, `DashboardRules` has the parts that are tested on the JVM) and

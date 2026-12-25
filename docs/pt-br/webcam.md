@@ -24,12 +24,62 @@ UVC conectada via OTG/hub.
 3. **Rotação da câmera** alterna entre 0°/90°/180°/270°, para um celular
    montado de lado ou de cabeça para baixo.
 
-A imagem é servida em `http://<ip-do-aparelho>:8889/` (stream) e
+A imagem é servida em `http://<ip-do-aparelho>:8889/` (stream MJPEG),
+`http://<ip-do-aparelho>:8889/webrtc` (WebRTC) e
 `http://<ip-do-aparelho>:8889/snapshot` (JPEG único); os endereços no estilo webcam
 `http://<ip-do-aparelho>:8889/webcam/?action=stream` e
 `http://<ip-do-aparelho>:8889/webcam/?action=snapshot` respondem com o mesmo
 stream e o mesmo snapshot, para ferramentas que os esperam. Independente da
 porta que o Fluidd/Mainsail estejam usando.
+
+### O que cada endereço serve
+
+- **MJPEG** (`/`) é uma sequência de imagens JPEG. Todos os navegadores e
+  ferramentas reproduzem, mas usa muita banda, e isso cresce com a resolução.
+- **WebRTC** (`/webrtc`) é vídeo H.264 enviado por UDP dentro da sua rede local.
+  Usa menos banda que o MJPEG no mesmo tamanho. Fluidd e Mainsail reproduzem com
+  o tipo de serviço WebRTC do camera-streamer, e o [Dashboard](dashboard.md)
+  reproduz sozinho.
+- **Snapshot** (`/snapshot`) é um único JPEG. O timelapse, o Obico e as outras
+  ferramentas que querem uma imagem só usam esse endereço.
+
+Os dois streams ficam sempre ligados enquanto **Ativar servidor de câmera**
+estiver ligado; não há chave para nenhum deles.
+
+### Quando a câmera funciona
+
+O servidor de câmera continua rodando enquanto **Ativar servidor de câmera**
+estiver ligado, mas a **câmera só fica aberta enquanto alguém está
+assistindo**. Sem ninguém assistindo, a câmera do celular fica fechada.
+Assistir é qualquer uma destas coisas:
+
+- um **espectador de stream**: um espectador MJPEG ou WebRTC, a aba de
+  pré-visualização do app ou a aba Camera do Dashboard;
+- um **snapshot**: uma foto do timelapse, um snapshot do Obico ou um endereço
+  aberto no navegador;
+- o **flash** ligado (veja [Flash](#flash-luz-do-celular)).
+
+A câmera fecha **10 segundos depois que o último espectador de stream sai** e
+**60 segundos depois do último snapshot**. Um espectador WebRTC que some sem
+avisar (um notebook fechado, por exemplo) é dado como ausente depois de cerca de
+15 segundos, então a câmera fecha cerca de 25 segundos depois dele. Snapshots
+que chegam com menos de 60 segundos de intervalo, como os de um timelapse ou do
+Obico, mantêm a câmera aberta entre um e outro, em vez de abri-la a cada imagem.
+
+Vale saber:
+
+- **Uma aba do navegador aberta mantém a câmera ligada.** Uma aba do Mainsail
+  ou do Fluidd que mostra a câmera conta como espectador enquanto continuar
+  aberta; feche a aba se quiser que a câmera descanse.
+- **Um snapshot depois de um descanso leva até cerca de 2 segundos.** A câmera
+  precisa abrir e deixar a exposição se estabilizar, para a primeira imagem não
+  sair escura. Os streams começam na hora e vão clareando.
+- **O WebRTC carrega com o primeiro espectador.** A biblioteca WebRTC é carregada
+  na primeira vez que alguém pede `/webrtc`; se você nunca usa WebRTC, ela nunca
+  é carregada.
+- **As configurações da câmera valem sem reiniciar a câmera.** Trocar a fonte da
+  câmera, a rotação, a resolução ou o zoom vale no servidor de câmera que já
+  está rodando, e a imagem muda junto.
 
 ### Aba de pré-visualização ao vivo
 
@@ -49,8 +99,7 @@ O servidor de câmera segue a chave **Ativar servidor de câmera**, não as impr
 (1×, 1,5×, 2×, 3× … até 10×). Só são oferecidos os níveis que a **câmera
 selecionada realmente suporta** — ultra-wide, teleobjetiva e webcam USB têm
 limites diferentes — e a lista muda ao trocar a fonte da câmera. Se a câmera
-não tiver zoom, a linha mostra "Não suportado". Alterar o zoom reinicia o
-servidor de câmera rapidamente.
+não tiver zoom, a linha mostra "Não suportado".
 
 <p align="center"><img src="../images/camera-settings-zoom.png" alt="Configurações da câmera com a nova linha Zoom da câmera" width="288"></p>
 
@@ -162,7 +211,7 @@ Adicionar Camera**:
 | Campo | Valor |
 |---|---|
 | Nome | qualquer um, ex.: "Webcam USB" |
-| Service | `MJPEG-Streamer` |
+| Service | `MJPEG Stream` (no Mainsail: `MJPEG-Streamer`) |
 | Stream URL | `http://<ip-do-aparelho>:8889/` (ou `http://<ip-do-aparelho>:8889/webcam/?action=stream`) |
 | Snapshot URL | `http://<ip-do-aparelho>:8889/snapshot` (ou `http://<ip-do-aparelho>:8889/webcam/?action=snapshot`) |
 
@@ -183,8 +232,41 @@ vez no Fluidd:
 O OctoEverywhere pega essa mesma webcam automaticamente também, assim que
 ela estiver configurada aqui — veja [`octoeverywhere.md`](octoeverywhere.md).
 
+### Adicionando a câmera WebRTC
+
+O KlipPocket não adiciona nenhuma câmera à configuração do Moonraker por você,
+então a câmera WebRTC é adicionada à mão, como a MJPEG. No Fluidd
+(**Cameras → + Add Camera**) ou no Mainsail (**Machine → Webcams**), com o tipo
+de serviço que os dois rotulam como WebRTC do camera-streamer:
+
+| Campo | Valor |
+|---|---|
+| Name | qualquer um, ex.: "USB Cam WebRTC" |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<ip-do-aparelho>:8889/webrtc` |
+| Snapshot URL | `http://<ip-do-aparelho>:8889/snapshot` |
+
+- **Informe a URL do snapshot completa**, com o IP do celular, não só o
+  caminho. O timelapse e o Obico pegam o snapshot da entrada da câmera, então uma
+  URL de snapshot ausente ou incompleta os faz parar.
+- Mantenha a câmera MJPEG como segunda câmera, ou abra a existente e troque o
+  tipo de serviço e as URLs.
+- As duas URLs levam o endereço do celular. Dê ao celular um **endereço fixo**
+  (uma reserva DHCP no roteador) para que elas não parem de funcionar quando o
+  roteador entregar outro. Se o endereço mudar mesmo assim, edite as URLs da
+  câmera.
+
 ## Solução de problemas
 
+- **O quadro da câmera WebRTC fica preto (Fluidd/Mainsail), ou o Dashboard
+  mostra "MJPEG" sob a imagem em vez de "WebRTC":** o WebRTC envia o vídeo por
+  UDP entre o celular e o navegador, então confira se os dois estão na mesma
+  rede local, se o roteador ou um firewall não bloqueia UDP entre eles e se não
+  há VPN ativa no aparelho do navegador. O Dashboard passa sozinho para MJPEG
+  depois de 10 segundos sem imagem.
+- **A câmera parou de funcionar depois que o endereço do celular mudou:** edite
+  as URLs de stream e snapshot da câmera no Fluidd/Mainsail, ou dê ao celular
+  um endereço fixo no roteador.
 - **Fluidd/Mainsail rejeita a webcam / mostra erro, mas a URL do stream
   funciona bem numa aba de navegador comum ou `curl`:** isso era um bug
   real (já corrigido) onde `/snapshot` enviava o `Content-Type` errado.

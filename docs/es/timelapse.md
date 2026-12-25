@@ -14,8 +14,9 @@ Lo controlas desde la página **Timelapse** de Fluidd o Mainsail.
   teléfono o una webcam USB. Consulta [webcam.md](webcam.md). Las fotos del
   timelapse vienen de la dirección de instantáneas del servidor de cámara
   `http://127.0.0.1:8889/snapshot`, así que no hay que configurar nada más para
-  ello. (Si registraste una webcam en Fluidd/Mainsail, su *Snapshot URL* también
-  tiene que funcionar; `http://<IP-del-teléfono>:8889/snapshot` sirve.)
+  ello. (Si registraste una webcam en Fluidd/Mainsail, MJPEG o WebRTC, su
+  *Snapshot URL* también tiene que funcionar, así que pon la dirección completa
+  `http://<IP-del-teléfono>:8889/snapshot`, no solo la ruta.)
 - La impresora ya en marcha en Fluidd/Mainsail — consulta
   [getting-started.md](getting-started.md).
 

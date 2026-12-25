@@ -159,6 +159,8 @@ object Prefs {
     const val CAMERA_RESOLUTION_LOW = 0
     const val CAMERA_RESOLUTION_MEDIUM = 1
     const val CAMERA_RESOLUTION_HIGH = 2
+    const val CAMERA_RESOLUTION_MEDIUM_4_3 = 3
+    const val CAMERA_RESOLUTION_HIGH_4_3 = 4
 
     // Low (640x480) stays the default rather than 720p+: this feed gets
     // relayed through OctoEverywhere's cloud connection (shared with
@@ -167,15 +169,20 @@ object Prefs {
     // ~1.25MB/s continuously, which saturates a typical uplink and stalls
     // command execution over the same connection, not just the webcam feed.
     // Medium/High are opt-in for users on a good LAN who want more detail.
+    // Medium 4:3 and High 4:3 are 4:3 like most phone sensors, so they show
+    // the whole frame where Medium and High (16:9) crop it. They come last so
+    // stored values 0-2 keep their meaning.
     internal val CAMERA_RESOLUTION_PRESETS = arrayOf(
         640 to 480,
         1280 to 720,
-        1920 to 1080
+        1920 to 1080,
+        1280 to 960,
+        1440 to 1080
     )
 
-    // Cross-process restart story is the same as cameraId/cameraRotation
-    // below: CameraService only reads this at camera-open time, in its own
-    // ":camera" process, so a change needs a restart to take effect.
+    // CameraService runs in its own ":camera" process and never sees this
+    // write: KlipperInstance sends it the four camera settings by broadcast
+    // (see cameraSettings), as for cameraId, cameraRotation and cameraZoom.
     var cameraResolution: Int
         get() = PrefValues.resolution(getSafeInt("camera_resolution", CAMERA_RESOLUTION_LOW), CAMERA_RESOLUTION_PRESETS.size)
         set(value) {
@@ -191,12 +198,17 @@ object Prefs {
     val cameraHeight: Int
         get() = CAMERA_RESOLUTION_PRESETS[cameraResolution].second
 
+    // The four camera settings as one value, for the broadcast to ":camera"
+    // and for its first read at process start.
+    val cameraSettings: CameraSettings
+        get() = CameraSettings(cameraId, cameraRotation, cameraWidth, cameraHeight, cameraZoom)
+
     // null means "auto": prefer a LENS_FACING_EXTERNAL (USB UVC webcam) camera
     // when one is plugged in, falling back to the first camera otherwise. See
     // CameraService.resolveCameraId(). CameraService runs in its own ":camera"
     // process, so it never observes this write directly — KlipperInstance
-    // (main process, same as this setter) restarts it on CameraSourceChangedEvent
-    // so the new pick is read fresh on the next process start.
+    // (main process, same as this setter) broadcasts the new camera settings
+    // to it on CameraSourceChangedEvent, and it reopens the camera.
     var cameraId: String?
         get() = getSafeStringNullable("camera_id")
         set(value) {
@@ -209,8 +221,8 @@ object Prefs {
 
     // Clockwise degrees applied to every frame before it's served, for a
     // camera mounted sideways/upside-down. Only 0/90/180/270 are valid;
-    // anything else is normalized. Same cross-process restart story as
-    // cameraId above.
+    // anything else is normalized. Reaches CameraService by broadcast, as
+    // cameraId does.
     var cameraRotation: Int
         get() = PrefValues.rotation(getSafeInt("camera_rotation", 0))
         set(value) {
@@ -223,7 +235,7 @@ object Prefs {
     // Digital/optical zoom ratio applied by CameraService (1.0 = no zoom).
     // The selectable steps depend on the camera in use — see CameraZoom — so
     // the service clamps this to whatever the opened camera actually
-    // supports. Same cross-process restart story as cameraId above.
+    // supports. Reaches CameraService by broadcast, as cameraId does.
     var cameraZoom: Float
         get() = PrefValues.zoom(getSafeFloat("camera_zoom", 1f))
         set(value) {
@@ -273,8 +285,7 @@ object Prefs {
         }
 
     // Set once linking succeeds (see SettingsViewModel.linkObico) and read
-    // fresh by ObicoService (its own ":obico" process) at every start, same
-    // cross-process story as cameraId/cameraRotation above.
+    // fresh by ObicoService (its own ":obico" process) at every start.
     var obicoAuthToken: String?
         get() = getSafeStringNullable("obico_auth_token")
         set(value) {
