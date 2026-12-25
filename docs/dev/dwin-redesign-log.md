@@ -306,3 +306,5 @@ Guessed:
 - **Two clicks in one stall:** the second acts on the page the first opens, which the user had not yet seen.
 - **Click, turn, click in one stall** can lose the last click, if the first click's draw waits on the MCU.
 - **A stall in the USB link**, unlike one in klippy, delivers both edges with one receive time: still one press.
+
+CI run 51839184839 green on `251119b`: Kotlin 588 tests, 0 failed, 4 skipped; Python 746 run, OK, 43 skipped.
