@@ -29,6 +29,10 @@ MESH_SAVED = "Mesh saved"
 SCRIPT_FAILED = "Error, see klippy.log"
 # A wizard's job, dropped because a print was on by its turn.
 DROPPED = "Not run: a print started"
+# SAVE_CONFIG writes everything pending, not just what a result page shows.
+# The wizards' sections by the name their pages give them; any other goes by
+# its own.
+PENDING_NAMES = {"bed_mesh": "bed mesh", "heater_bed": "bed PID", "extruder": "hotend MPC"}
 # Puts back the modes a move_* script saved.
 RESTORE_MOVE = "RESTORE_GCODE_STATE NAME=dwin_move"
 
@@ -58,6 +62,17 @@ _FIXED = {
 def printable(path):
     """Whether a file path can go into SDCARD_PRINT_FILE unchanged."""
     return not any(c in _UNSAFE_NAME or ord(c) < 0x20 for c in path)
+
+
+def also_saves(pending, own):
+    """The line naming what a result page's save would write beside the run's
+    own section ("bed_mesh" or a heater's), or "" if nothing else is pending
+    (configfile's save_config_pending_items)."""
+    # By the section's first word: each mesh profile is "bed_mesh <name>".
+    names = dict.fromkeys(
+        PENDING_NAMES.get(section.split()[0], section)
+        for section in pending if section.split()[0] != own)
+    return "Also saves: " + ", ".join(names) if names else ""
 
 
 def raise_z_script(z, gcode_z, top):
@@ -237,8 +252,9 @@ class Actions:
         pending = config["save_config_pending_items"]
         if name == "mesh":
             matrix = self.printer.lookup_object("bed_mesh").get_status(now)["probed_matrix"]
-            return mesh.results(matrix), mesh.also_saves(pending)
-        return tune.results(name[len(TUNE_PREFIX):], pending), ""
+            return mesh.results(matrix), also_saves(pending, "bed_mesh")
+        kind = name[len(TUNE_PREFIX):]
+        return tune.results(kind, pending), also_saves(pending, tune.KINDS[kind].heater)
 
     def _run_script(self, gcode, effect, text):
         try:
