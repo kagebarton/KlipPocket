@@ -4843,8 +4843,8 @@ class ScreenSettingsTests(KnobCase):
         mark = len(self.mcu.screen_bytes)
         self.press()
         self.assertEqual(switch_rects(self.sent_since(mark)), [
-            (ui.ACCENT, 226, 163, 259, 180),        # Sound: on
-            (ui.BACKGROUND, 244, 165, 257, 178),
+            (ui.LINE, 226, 163, 259, 180),          # Sound: on
+            (ui.ACCENT, 244, 165, 257, 178),
             (ui.LINE, 226, 203, 259, 220),          # Reverse: off
             (ui.DIM, 228, 205, 241, 218),
         ])
