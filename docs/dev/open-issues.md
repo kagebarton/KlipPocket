@@ -87,3 +87,12 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **Why not fixed:** it is upstream's. Fix for their report: call `restartStream()` in that catch, and give each `start()` a
   generation number so a result after `terminate()` is dropped.
 
+
+## DWIN screen: the Info page's "Bed" line shows the travel limits
+
+- **Where:** `app/src/main/klipper_dwin_display/dwin_display/info.py`, `lines` (the "Bed" pair).
+- **What:** it prints `toolhead.axis_maximum`, so the Aquila reads 252 x 245 x 250. The bed is 235 x 235 (Marlin's
+  `X_BED_SIZE`/`Y_BED_SIZE`); X and Y travel past it, X to the probe dock. Z is right. Seen at the printer, 2026-12-26.
+- **Why not fixed:** cosmetic; Ken said to leave it for later (2026-12-26).
+- **If it matters later:** Klipper has no bed-size option. Put 235 x 235 beside `MACHINE_NAME` in `screens.py`, keeping Z
+  from `axis_maximum`, or rename the line to "Travel".
