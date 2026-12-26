@@ -375,3 +375,19 @@ CI run 51845654440 green on `b780109`: Kotlin 588 tests, 0 failed, 4 skipped; Py
   So `M112` and one cold unplug cover both kinds with no heat.
 
 Guessed: none; no code changed.
+
+## Phase 5 at the printer: screen and knob (2026-12-26, Claude Sonnet 5.6)
+
+Run in the combined printer session, on build 2 (`test/printer-session` at `ecfd93b`, `addons_version` 40). Steps 1 to 3
+passed earlier the same day: GATE 2's results are in `dwin-ui-plan.md` on `feat/dwin-control`, and the old layout looked
+right on the new card.
+
+**Steps 4 to 7: pass (Ken, at the printer):** pages, knob, quick menu, mesh cancelled and saved (the profile is in the
+phone's `printer.cfg`), tramming. On a dark screen a long hold wakes it at knob down and does nothing else, as intended.
+
+**Left:** Restart Printer from the quick menu (no restart in `klippy.log` since the install), the settings surviving an
+app restart, and step 8's print.
+
+**One change (Ken):** the switch keeps the grey track when on; only the knob takes the accent. Before, the whole track was
+accent with a dark knob. `addons_version` 41, so the app unpacks the new module. PC: the DWIN tests pass and `adv.png` is
+rewritten; CI and the phone are still to do.
