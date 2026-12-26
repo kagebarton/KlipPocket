@@ -387,7 +387,10 @@ phone's `printer.cfg`), tramming. On a dark screen a long hold wakes it at knob 
 
 Restart Printer from the quick menu came back `ready` and unhomed.
 
-**Left:** the settings surviving an app restart, and step 8's print.
+The screen settings came back after a restart (Ken): a Klipper restart, as the app has run since the install, so a
+restart of the app itself is still unchecked on this build (it passed on `feat/dwin-control`'s).
+
+**Left:** step 8's print.
 
 **One change (Ken):** the switch keeps the grey track when on; only the knob takes the accent. Before, the whole track was
 accent with a dark knob. `addons_version` 41, so the app unpacks the new module. PC: the DWIN tests pass and `adv.png` is
