@@ -127,9 +127,9 @@ def menu_value(screen, row, value, editing, selected):
     edited. None draws nothing."""
     y = row_y(row)
     if isinstance(value, bool):
-        screen.box(RECT_FILL, ACCENT if value else LINE, SWITCH_X, y + 11, SWITCH_W, 18)
+        screen.box(RECT_FILL, LINE, SWITCH_X, y + 11, SWITCH_W, 18)
         knob_x = SWITCH_X + (18 if value else 2)
-        screen.box(RECT_FILL, BACKGROUND if value else DIM, knob_x, y + 13, 14, 14)
+        screen.box(RECT_FILL, ACCENT if value else DIM, knob_x, y + 13, 14, 14)
     elif value is not None:
         text = value[-VALUE_CELLS:]
         x = VALUE_END_X - len(text) * FONT_SIZE[MENU_FONT][0]
