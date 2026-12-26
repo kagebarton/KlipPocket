@@ -385,9 +385,10 @@ right on the new card.
 **Steps 4 to 7: pass (Ken, at the printer):** pages, knob, quick menu, mesh cancelled and saved (the profile is in the
 phone's `printer.cfg`), tramming. On a dark screen a long hold wakes it at knob down and does nothing else, as intended.
 
-**Left:** Restart Printer from the quick menu (no restart in `klippy.log` since the install), the settings surviving an
-app restart, and step 8's print.
+Restart Printer from the quick menu came back `ready` and unhomed.
+
+**Left:** the settings surviving an app restart, and step 8's print.
 
 **One change (Ken):** the switch keeps the grey track when on; only the knob takes the accent. Before, the whole track was
 accent with a dark knob. `addons_version` 41, so the app unpacks the new module. PC: the DWIN tests pass and `adv.png` is
-rewritten; CI and the phone are still to do.
+rewritten. CI run 52020542817 green; the APK is built (run 52020545611) and not yet on the phone.
