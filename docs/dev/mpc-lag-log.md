@@ -502,3 +502,16 @@ controller reading beta, room 20.3, errors in beta-scale K: L3.0 all 0.87 / -0.2
 - With `--start` and `--room` apart, heater, block, side mass and sensor start at `--start`, the surroundings node at the
   room. The plan does not say.
 - `--room` defaults to the start temperature (a cold hotend has sat in the room).
+
+## The seed at 150 C on the printer (2026-12-26, Claude Sonnet 5.6)
+
+Step 11 of the combined printer session: `heat.py check150` over Moonraker, on build 2 (`test/printer-session` at
+`ecfd93b`), indoors, fan off. Data: `test-data/2026-12-26-mpc-check150-seed.log`. The phone's Kalico loaded the seed
+(C 17, R 0.2673, A 0.0654, D 6, M 1, K 0.03) on the beta 3950 curve.
+
+**Pass: no error, heaters off and confirmed.** 149 C at 60 s, peak 150.8 C at 99 s, 150.0 to 150.6 C over the last
+180 s. Bed 22.0 to 22.3 C, never driven. This checks the sensor curve and the script, not the MPC tuning.
+
+Mean duty over the last 180 s was 0.102, so A = 53 x duty / (150.1 - 22.7) = 0.043 W/K (room taken as the cold
+hotend's reading, no thermometer). CHECK-150 gave 0.041 on 2026-12-21, also indoors. Nothing changes: ruling 16 judges
+A at 240 C in the garage (G1).
