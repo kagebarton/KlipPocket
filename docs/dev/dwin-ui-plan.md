@@ -1894,3 +1894,15 @@ settings: `test-data/2026-12-26-gate2.log`. **Not yet read by Opus.**
 - **Screen settings:** all four changed from the knob (timeout 5, brightness 200, sound off, reverse on) and still set
   after an app restart, in `variables.cfg` and on the screen. Restored by Ken, sound left off.
 
+
+### Pause fix (2026-12-26, Claude Sonnet 5.6)
+
+Found in the redesign's 57 min print (its log, phase 5): on pause the percentage dropped and "Left" jumped. Kalico's
+`display_status` forgets `M73` 5 s after the printer goes idle and reports the file position until the next `M73`.
+`state.py` now holds the last `M73` value while a print is on, and drops it when the print ends or Klipper shuts down.
+`addons_version` 28 (42 on the redesign). PC: `test_dwin_display` 460 run, OK, one new test. Not yet seen at the printer.
+
+Guessed: held for the whole rest of the print, not only while paused, since the value stays gone after a resume until
+the next `M73`.
+
+**Pause fix at the printer (2026-12-26, Ken): pass.** Build 4; the lines are in the redesign's log and test data.

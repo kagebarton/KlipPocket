@@ -116,3 +116,21 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **Why not fixed:** cosmetic; Ken said to leave it for later (2026-12-26).
 - **If it matters later:** Klipper has no bed-size option. Put 235 x 235 beside `MACHINE_NAME` in `screens.py`, keeping Z
   from `axis_maximum`, or rename the line to "Travel".
+
+## First start after an update: Moonraker can fail to load "template"
+
+- **Where:** Chaquopy's extraction of a Python package on first import (`java/android/importer.py`, `extract`), reached
+  from Moonraker and Klippy, two processes. `KlipperApp.withChaquopyLock` covers the Python start, not later imports.
+- **What:** on the first start after installing an APK (2026-12-26), both extracted `markupsafe/_speedups.pyi` at once;
+  Moonraker's rename of its temp file raised `FileNotFoundError`, "Failed to load 'template' component" followed and
+  Moonraker stayed down. One app restart fixed it.
+- **Why not fixed:** seen once, during the printer session. It would hit any KlipPocket user: an upstream candidate.
+- **If it matters later:** import the packages both use while the lock is held, at Python start.
+
+## Tests: "an idle printer is not polled even when selected" is flaky
+
+- **Where:** `app/src/test/java/ru/ytkab0bp/beamklipper/ui/state/PrintMonitorViewModelTest.kt` (upstream's test).
+- **What:** failed once in CI (run 52033263924, 2026-12-26, 1 of 677) and passed on the rerun of the same commit. It
+  sleeps 1.5 s and expects no request on its fake server. Cause not looked into.
+- **Why not fixed:** seen once; a rerun passes. An upstream candidate if it comes back.
+- **If it matters later:** check whether a poller left over from another test reaches the server.
