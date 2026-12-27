@@ -1906,3 +1906,9 @@ Guessed: held for the whole rest of the print, not only while paused, since the 
 the next `M73`.
 
 **Pause fix at the printer (2026-12-26, Ken): pass.** Build 4; the lines are in the redesign's log and test data.
+
+### GATE 2 read (2026-12-26, Claude Opus 5.6)
+
+**GATE 2 passed**, as loosened on 2026-12-25, read from the entries above, `test-data/2026-12-26-gate2.log` and the full
+`klippy.log`. The long run is the 57 min cold print on the combined build (the redesign's log, phase 5). The phone's bed
+autotune stays with the garage session. Ken, 2026-12-26: the branch is done and lands on `aquila`, before the redesign.
