@@ -619,3 +619,16 @@ replaced (room 16, noise seeds 1-5, worst of the two fits; caps of decision 13; 
   something seen on the printer.
 - `kalico_loop.simulate` leaves its last tick unset when the run length is a multiple of 0.3 s; `rank.py`'s 330 s PETG run
   is one. It only matters if `M109` has not released by then. Not fixed.
+
+## Correction: G1 ran without the hotend's own fan (2026-12-26, Claude Opus 5.6)
+
+Ken, after "G1 read": the hotend (heatsink) fan had been disconnected for the indoor tests and was not reconnected before
+G1. It is connected now. This is the likely cause of the low loss, to be confirmed by a repeat of G1.
+
+- **The verdict of "G1 read" is withdrawn.** 0.0433 W/K is the loss with that fan off, not a value to set. `ambient_transfer`
+  0.0654 and `fan_ambient_transfer` 0.0654, 0.1018 stay. `printer.cfg` was never changed.
+- **G1 is void as ruling 16's A check** and is repeated from cold before G2. Its log and cool-down stay as a record of the
+  fan-off case; they are not to be used for ruling 15's refit or for T1.
+- "The plant fits do not hold" is withdrawn too: G1 did not test them on the hotend as it prints. The repeat does.
+- The 150 C run of 2026-12-26 was indoors, so also fan off. CHECK-150 (2026-12-21) gave the same low loss (0.041-0.044),
+  which suggests the same, not confirmed. If so, its replay gap has this cause as well.
