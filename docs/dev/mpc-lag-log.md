@@ -711,3 +711,78 @@ One of the 12 runs (x0.95, 14.6 C, seed 1) is just over the simulator's 1.0 K ca
 - Room 14.6 C for the whole run and cool-down (one reading). The enclosure warmed about 1 K, by the bed sensor.
 - Marlin's room of 23 C in the cooling table was never measured; colder logs would put their rates lower, closer to these.
 - Which logs count for T1: read as both of GATE 1's runs, since the plan says "logs".
+
+## G2 read: the PETG start passes, the replay (T1) misses (2026-12-27, Claude Opus 5.6)
+
+`heat.py g2`, run by Ken at 10:29 on build 4 (`de8e28d`), garage, enclosed, empty, part fan off, seed settings (C 17, R 0.2673,
+A 0.0654, D 6, M 1, K 0.03), cold start at 12.3 C. Data: `test-data/2026-12-27-mpc-g2.log` and
+`test-data/2026-12-27-mpc-g2-cooldown.log`. `printer.cfg` unchanged. Scripts: `.local/mpc/analysis-2026-12-27-g2/` on this
+computer, not committed.
+
+**Against decision 1:**
+
+| | G2 (Kalico) | Marlin, `real_petg_k05.log` | limit |
+|---|---|---|---|
+| wait at the wiper | **16.0 s** | 27.0 s | 27.0 s |
+| peak over 240, to 50 s after release | **+0.0 K** | +1.5 K | +2 K |
+| lowest after release | 238.7 C, 17 s after | not compared | - |
+| `M104` to the wiper | 45.4 s | 29.8 s | information only |
+| `M104` to release | 61.4 s | 56.8 s | information only |
+
+- The wait is short because the approach is long: Kalico's `G28` took 37.4 s, Marlin's about 22 s, and the hotend heats meanwhile.
+  With Marlin's approach time the same heat-up would have waited about 32 s. Decision 1 leaves this out on purpose.
+- The heat-up itself is slower than Marlin's. From `M104` S240 at 120 C, seconds to reach 150 / 200 / 230 / 239 C: 20.2 / 39.0 /
+  50.8 / 60.9 against 18.9 / 36.8 / 47.8 / 53.8. About 1 s of each gap is Kalico's 1 s smoothing of the reading. Full power lasted
+  about 44 s in both, so up to 215 C the controller is not the cause. The last 3 K are the controller's: it creeps in from below.
+- Last 30 s: 239.75 C, duty 0.278.
+
+**Replay (T1's measure)**, plants as fitted, from 0.63 s (`M104 S120`) to 438.6 s, targets 0:120 and 326.7:240; rms / mean of
+simulation minus log, K, room 12.3 C, noise seed 1:
+
+| plant | all | 0-60 s | 60-236 | soak 236-327 | approach 327-372 | wait 372-388 | after 388 | worst | wait | peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| L3.0 | **1.55** / +0.27 | 1.49 / +0.05 | 1.03 / -0.49 | 0.19 / +0.05 | 3.04 / +2.33 | 4.19 / +3.84 | 0.67 / +0.61 | 6.2 at 375 s | 11 s | +0.6 |
+| L2.0 | **1.49** / +0.25 | 1.32 / -0.11 | 0.98 / -0.49 | 0.16 / +0.02 | 3.01 / +2.36 | 3.99 / +3.66 | 0.70 / +0.66 | 6.1 at 373 s | 12 s | +0.8 |
+
+- **Not within 0.6 K under any assumption tried.** Seeds 1-5: 1.40-1.57. Room 16 / 20 / 25 C: 1.5-1.65 / 1.65-1.75 / 1.8-1.9.
+  Clock moved by 0.5 s the favourable way: 1.24-1.28.
+- Error window times count from 0.63 s. Nearly all of it is the 120 to 240 ramp, where the plants heat too fast.
+- Simulated duty in the soak 0.141-0.143, logged 0.122: the plants lose too much at 120 C with the bed at 75. A 25 C room gives
+  0.124-0.126 but a worse ramp.
+
+Open loop on the logged power, the error added after `M104 S240`, K at +10, 20, 30, 40, 50, 60 s:
+
+| run | L3.0 | L2.0 | soak at 120, L3.0 ; L2.0 |
+|---|---|---|---|
+| G2, room 12.3 | 0.0 +1.1 +2.9 +4.7 +5.8 +5.9 | +0.1 +1.0 +2.7 +4.5 +5.5 +5.5 | -11.0 ; -12.0 |
+| Marlin PETG start, room 23 | +0.2 +0.8 +3.0 +2.8 +3.4 +2.2 | +0.4 +0.6 +2.8 +2.6 +2.8 +1.8 | -8.9 ; -10.2 |
+
+- **Part of the miss is the fits', not the printer's.** They miss Marlin's own PETG start the same way. They were made from a
+  cold start and 220/240 steps with no 120 C soak (`fit_plant.py`). That Marlin run began at 171 C, so its soak figure is rough.
+- The rest, about 2-3.5 K more at the end of the ramp, is new in G2. Cause not known.
+
+**The hotend fan stopped about 70 s after the heaters went off.** It ran during G2: cooling rate at the same reading, K/s:
+
+| reading | G2 (time after heater off) | G1 repeat, fan on | void G1, fan off |
+|---|---|---|---|
+| 228 C | 0.95 (21 s) | 0.93 | 0.65 |
+| 200 | 0.73 (55 s) | 0.76 | 0.49 |
+| 192 | 0.63 (67 s) | 0.69 | 0.44 |
+| 188 | 0.49 (74 s) | 0.65 | 0.36 |
+| 164 | 0.33 (130 s) | 0.53 | 0.31 |
+| 120 | 0.21 (289 s) | 0.35 | 0.21 |
+
+The board stays up on the phone's USB power, so the printer switched off at the mains would look like this. Ken to confirm.
+Only the first 67 s of the cool-down are fan-on data.
+
+**Verdict:**
+
+1. **G2 passes, and with G1 so does GATE 1.** The seed stays; G3 (the Marlin values) is not needed.
+2. **T1 fails.** Ruling 15's refit is due: Marlin logs, this time with the two PETG starts in it, plus the G1 repeat and G2. It comes
+   before any Phase 2 ranking (T2) and holds up nothing else. Until T1 passes, decision 13's Marlin margins stay.
+3. The simulator read the wait 3-5 s short here. Do not use it to choose between settings for the PETG start.
+4. Next is the part-fan value (session plan, G3b).
+
+**Guessed:**
+- Room 12.3 C is the cold hotend's reading; no thermometer reading was noted.
+- The heaters' start is the middle of the send and answer times of `M104` (0.5-0.76 s and 327.20-327.48 s).

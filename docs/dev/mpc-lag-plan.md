@@ -98,7 +98,9 @@ every MPC option.
     less heat because its own fan was unplugged (Ken), not because it was indoors. The same goes for
     the 150 C run of 2026-12-26 and the first G1. Refit only if GATE 1's logs miss, on the Marlin
     logs plus the garage logs made with that fan running. The G1 repeat replays within 0.6 K, barely
-    (log, "G1 repeat"); G2's log is still to come.
+    (log, "G1 repeat"). **Result 2026-12-27: T1 fails on G2** (1.4-1.6 K, nearly all in the 120 to 240
+    ramp), so the refit is due, before T2. The kit's fits never saw a 120 C soak and miss Marlin's own
+    PETG start too, so the refit includes the PETG starts (log, "G2 read").
 16. **GATE 1 starts with an A check** (Ken, 2026-12-21). Hold at 240 for 5 min; A = 53 x duty /
     (reading - room). Within about 5% of 0.0654: run the seed. Otherwise set `ambient_transfer` and
     the first `fan_ambient_transfer` breakpoint to the measured A and recheck the seed with
@@ -218,7 +220,7 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
   check (decision 16), then the PETG start
   sequence (bed 75, soak at 120, `G28`, mesh, wiper at X177 Y245 Z3, `M109 S240`). Pass: decision
   1. Also a cold start to 240 for the log. If it fails: Marlin values, then a re-rank with the new
-  logs.
+  logs. **Passed 2026-12-27**: 16.0 s at the wiper, +0.0 K (log, "G2 read").
 
 ### Phase 2: calibration
 
@@ -226,6 +228,7 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
   hooks if they conflict. Test: `test_mpc_lag.py` and the full unit suite.
 - **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
   15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
+  First run 2026-12-27: failed on G2. Refit the plants, then repeat it on both logs.
 - **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
