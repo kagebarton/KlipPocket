@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (plan: `docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
+KlipPocket: Android app (Kotlin/Jetpack Compose, some Java) that runs Klipper or Kalico, Moonraker and the web UIs on a phone wired to a printer over USB. This is Ken's fork of Brozinga/KlipPocket, which is still active. The fork runs one printer, a Voxelab Aquila with its DWIN screen, from a Redmi Note 4 (its finished plan is archived: `git show archive/aquila-plan:docs/dev/aquila-plan.md`). A change useful beyond this printer goes upstream as a pull request, so the fork stays small: keep edits to upstream files minimal and separate from Aquila-only work.
 
 ## Code Style
 
@@ -77,7 +77,7 @@ For the rest, propose an open-issues entry for any real one not worth fixing now
 ## Commits
 
 - Group by feature, not file—each commit coherent and self-contained. Tests ride with the code they exercise.
-- Before committing: build or compile the changed code, strip debug logging, and read `git diff --cached` against what you intended.
+- Before committing: strip debug logging and read `git diff --cached` against what you intended. Android code is compiled and tested by CI after the push, not here; build or run firmware and Python changes locally first.
 - Commits headed upstream use upstream's conventional style (`feat(scope): ...`, `fix(...)`); fork-only commits use a plain sentence.
 
 ## Environment
