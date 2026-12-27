@@ -82,3 +82,9 @@
 19:20:00 pid=5595 threads=54 cpu=79 battery=3 50 290
 19:20:56 pid=5595 threads=50 cpu=90 battery=3 50 292
 19:21:52 pid=5595 threads=50 cpu=86 battery=3 50 292
+# G27 rerun with no viewer: HYPERLAPSE CYCLE=30 sent about 19:31, every Mainsail and dashboard tab closed.
+12-26 19:32:43.552 I/WebRTCManager( 5595): Closing WebRTC peer 208be58d-2310-48c7-ab8b-55b10605f4ea: disconnected for 15s
+# timelapse_frames: 14 frames 19:31:54 to 19:38:24, gaps 29.9 to 30.0 s. At 19:38:32 the camera was still open.
+# No TCP client on 8889; HYPERLAPSE ACTION=STOP at 19:38:46.
+12-26 19:39:24.935 I/beam_camera( 5595): Nobody is watching, closing the camera
+# dumpsys media.camera: connect 18:16:16, disconnect 19:39:25, none between.

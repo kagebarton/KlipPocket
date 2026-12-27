@@ -500,3 +500,7 @@ snapshots alone. To run: `HYPERLAPSE` for 5 minutes with no viewer anywhere.
 
 A few frames were late (up to 61 s), all near the file's pass changes: probably waiting for the G-code queue (inferred).
 The frame numbers skip 117 to 121 after the render, so the video is not affected; not looked into.
+
+**G27 rerun: pass (2026-12-26).** Same build, Obico off, no viewer from 19:32:43. `HYPERLAPSE CYCLE=30` took a frame
+every 30 s and the camera stayed open throughout; 60 s after the last one it closed by itself. 0 opens in the window,
+and one from 18:16 to 19:39. This closes the GATE's open rows: G12, G13, G17 and G27 pass.
