@@ -479,3 +479,24 @@ The phone keeps this build. Evidence: `/home/ken/gate-evidence-2026-12-19/phase1
 
 The failed encoder init itself writes nothing to logcat, and the crash was seen only once, so this shows that the new
 frames play; that the crash is gone rests on the trace and the code. Ken's own browsers were not used.
+
+### G12, G13 and G27 at the printer (2026-12-26, Claude Sonnet 5.6)
+
+Run in the combined printer session on build 3 (`test/printer-session` at `7c4132c`, all four waiting branches, Ken's
+signer). Evidence: `test-data/2026-12-26-webrtc-print.log`.
+
+**G13 repeated: pass (Ken).** After a reboot of the phone, app opened by hand: WebRTC played in Mainsail and the
+dashboard; services up, libjingle mapped in `:camera`, no new native crash.
+
+**G12: pass.** `GXP chainring spacer v1_KLIPPER-COLD-x6.gcode`, 57 min, with `HYPERLAPSE ACTION=START CYCLE=30`. No
+"Timer too close", lost communication or print stall; `srtt` 5 to 11 ms (median 8); 194 bytes resent, 0 invalid. A
+WebRTC viewer streamed from the start to the end, a second from about 19:11. Ken had Mainsail on its console page for
+most of the print, so which page held the first viewer is not known. `:camera` kept one pid, at about 63 % of one core
+with one viewer and 81 % with two (a floor: the listed threads only).
+
+**G27: not tested yet.** The camera was configured once, before the print, and never closed or reopened; 116 frames
+about 30 s apart and the video rendered. The viewer above held the camera open by itself, so this says nothing about
+snapshots alone. To run: `HYPERLAPSE` for 5 minutes with no viewer anywhere.
+
+A few frames were late (up to 61 s), all near the file's pass changes: probably waiting for the G-code queue (inferred).
+The frame numbers skip 117 to 121 after the render, so the video is not affected; not looked into.

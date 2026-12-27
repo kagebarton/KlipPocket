@@ -1,0 +1,84 @@
+# G12 and G27, 57 min cold print on build 3 (7c4132c), 2026-12-26.
+# Link over the print (klippy.log): 3493 Stats lines; srtt min 0.005 median 0.008 p99 0.01 max 0.011.
+# At the end of the print: Stats 3763.1: bytes_retransmit=194 bytes_invalid=0 srtt=0.006 rttvar=0.001 print_stall=0 buffer_time=0.396
+# logcat, camera lines (whole recording, 18:15 to 19:24):
+12-26 18:16:16.595 D/beam_camera( 5595): Configured
+12-26 18:16:16.597 I/beam_camera( 5595): Restored saved focus for camera 0: distance=4.1666665
+12-26 18:16:31.813 I/WebRTCManager( 5595): Closing WebRTC peer d1673a61-5513-4640-a090-64fe4f2a3a41: disconnected for 15s
+12-26 18:17:07.799 I/WebRTCManager( 5595): Closing WebRTC peer 5775b6fd-eedd-4247-a1aa-1fd38cb97067: disconnected for 15s
+12-26 18:18:25.079 I/WebRTCManager( 5595): Closing WebRTC peer b68a51eb-a556-46cf-ab43-12671f3d9970: disconnected for 15s
+12-26 19:20:05.548 I/WebRTCManager( 5595): Closing WebRTC peer 2880c4fa-96bc-4f34-95b6-1409e8e7cc6c: disconnected for 15s
+12-26 19:24:14.457 I/WebRTCManager( 5595): Closing WebRTC peer a4e8e98a-8c1f-4993-86e4-b1241ea50332: disconnected for 15s
+# Once a minute: time, :camera pid, its threads, summed CPU % of the busiest threads listed by top
+# (of 800; a floor), battery (status 2 charging 3 discharging, level, 0.1 C).
+# Mean CPU 18:18-19:11 (one viewer) 62.6, 19:11-19:17 (two) 81.3.
+18:17:45 pid=5595 threads=50 cpu=82 battery=2 46 315
+18:18:41 pid=5595 threads=40 cpu=64 battery=2 46 317
+18:19:36 pid=5595 threads=40 cpu=65 battery=2 47 315
+18:20:32 pid=5595 threads=41 cpu=64 battery=2 47 310
+18:21:28 pid=5595 threads=41 cpu=63 battery=2 47 307
+18:22:24 pid=5595 threads=41 cpu=65 battery=2 47 305
+18:23:19 pid=5595 threads=41 cpu=63 battery=2 47 305
+18:24:15 pid=5595 threads=41 cpu=63 battery=2 47 302
+18:25:11 pid=5595 threads=41 cpu=62 battery=2 47 302
+18:26:07 pid=5595 threads=42 cpu=63 battery=2 48 302
+18:27:02 pid=5595 threads=42 cpu=58 battery=2 48 297
+18:27:58 pid=5595 threads=42 cpu=60 battery=2 48 300
+18:28:54 pid=5595 threads=42 cpu=64 battery=2 48 300
+18:29:50 pid=5595 threads=42 cpu=65 battery=2 48 302
+18:30:45 pid=5595 threads=42 cpu=63 battery=2 48 297
+18:31:41 pid=5595 threads=42 cpu=63 battery=2 48 297
+18:32:37 pid=5595 threads=42 cpu=62 battery=2 48 297
+18:33:33 pid=5595 threads=42 cpu=62 battery=2 48 295
+18:34:28 pid=5595 threads=42 cpu=61 battery=2 49 292
+18:35:24 pid=5595 threads=42 cpu=62 battery=2 49 292
+18:36:20 pid=5595 threads=42 cpu=58 battery=2 49 295
+18:37:16 pid=5595 threads=42 cpu=62 battery=2 49 292
+18:38:11 pid=5595 threads=42 cpu=63 battery=2 49 297
+18:39:07 pid=5595 threads=42 cpu=64 battery=2 49 292
+18:40:03 pid=5595 threads=42 cpu=67 battery=3 50 292
+18:40:59 pid=5595 threads=42 cpu=67 battery=3 50 292
+18:41:54 pid=5595 threads=42 cpu=66 battery=3 50 292
+18:42:50 pid=5595 threads=42 cpu=61 battery=3 50 290
+18:43:46 pid=5595 threads=42 cpu=64 battery=3 50 290
+18:44:42 pid=5595 threads=42 cpu=60 battery=3 50 290
+18:45:37 pid=5595 threads=42 cpu=59 battery=3 50 290
+18:46:33 pid=5595 threads=42 cpu=60 battery=3 50 290
+18:47:29 pid=5595 threads=42 cpu=63 battery=3 50 290
+18:48:25 pid=5595 threads=42 cpu=66 battery=3 50 290
+18:49:21 pid=5595 threads=42 cpu=65 battery=3 50 290
+18:50:16 pid=5595 threads=42 cpu=51 battery=3 50 290
+18:51:12 pid=5595 threads=42 cpu=64 battery=3 50 290
+18:52:08 pid=5595 threads=42 cpu=64 battery=3 50 290
+18:53:03 pid=5595 threads=42 cpu=63 battery=3 50 287
+18:53:59 pid=5595 threads=42 cpu=61 battery=3 50 287
+18:54:55 pid=5595 threads=42 cpu=63 battery=3 50 287
+18:55:51 pid=5595 threads=42 cpu=62 battery=3 50 287
+18:56:47 pid=5595 threads=42 cpu=61 battery=3 50 287
+18:57:42 pid=5595 threads=42 cpu=64 battery=3 50 285
+18:58:38 pid=5595 threads=42 cpu=65 battery=3 50 285
+18:59:34 pid=5595 threads=42 cpu=66 battery=3 50 285
+19:00:30 pid=5595 threads=42 cpu=66 battery=3 50 285
+19:01:25 pid=5595 threads=42 cpu=63 battery=3 50 285
+19:02:21 pid=5595 threads=42 cpu=58 battery=3 50 285
+19:03:17 pid=5595 threads=42 cpu=58 battery=3 50 285
+19:04:13 pid=5595 threads=42 cpu=59 battery=3 50 285
+19:05:08 pid=5595 threads=42 cpu=61 battery=3 50 285
+19:06:04 pid=5595 threads=42 cpu=64 battery=3 50 285
+19:07:00 pid=5595 threads=42 cpu=63 battery=3 50 285
+19:07:56 pid=5595 threads=42 cpu=67 battery=3 50 285
+19:08:51 pid=5595 threads=42 cpu=64 battery=3 50 285
+19:09:47 pid=5595 threads=42 cpu=64 battery=3 50 285
+19:10:43 pid=5595 threads=42 cpu=62 battery=3 50 285
+19:11:39 pid=5595 threads=54 cpu=84 battery=3 50 285
+19:12:34 pid=5595 threads=51 cpu=82 battery=3 50 285
+19:13:30 pid=5595 threads=51 cpu=82 battery=3 50 285
+19:14:26 pid=5595 threads=51 cpu=79 battery=3 50 290
+19:15:22 pid=5595 threads=51 cpu=80 battery=3 50 290
+19:16:17 pid=5595 threads=51 cpu=80 battery=3 50 290
+19:17:13 pid=5595 threads=51 cpu=82 battery=3 50 290
+19:18:09 pid=5595 threads=51 cpu=89 battery=3 50 290
+19:19:05 pid=5595 threads=51 cpu=88 battery=3 50 290
+19:20:00 pid=5595 threads=54 cpu=79 battery=3 50 290
+19:20:56 pid=5595 threads=50 cpu=90 battery=3 50 292
+19:21:52 pid=5595 threads=50 cpu=86 battery=3 50 292
