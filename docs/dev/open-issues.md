@@ -106,3 +106,11 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   Moonraker stayed down. One app restart fixed it.
 - **Why not fixed:** seen once, during the printer session. It would hit any KlipPocket user: an upstream candidate.
 - **If it matters later:** import the packages both use while the lock is held, at Python start.
+
+## Tests: "an idle printer is not polled even when selected" is flaky
+
+- **Where:** `app/src/test/java/ru/ytkab0bp/beamklipper/ui/state/PrintMonitorViewModelTest.kt` (upstream's test).
+- **What:** failed once in CI (run 52033263924, 2026-12-26, 1 of 677) and passed on the rerun of the same commit. It
+  sleeps 1.5 s and expects no request on its fake server. Cause not looked into.
+- **Why not fixed:** seen once; a rerun passes. An upstream candidate if it comes back.
+- **If it matters later:** check whether a poller left over from another test reaches the server.
