@@ -5,11 +5,9 @@
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
 - `feat/webrtc-camera`: WebRTC camera on the 8889 server and the 4400 dashboard, headed upstream (Large). Built: 33 commits on `aquila`, CI green. The on-device GATE is mostly run but not written into the log's GATE entry; G12, G13, G17 and G27 are left, G4 and G30 skipped. Next: Ken calls it done, then it lands.
-- `feat/dwin-control`: the DWIN Control menu, screen settings, info page and restart after a shutdown (steps G to J of `dwin-ui-plan.md`). Landed on `aquila` 2026-12-26, GATE 2 passed. Left: retire it, with its step H side branch `feat/dwin-control-h`, on Ken's OK.
-- `feat/dwin-redesign`: the new look of the DWIN screen, the Level menu and the quick menu (`dwin-redesign-plan.md`, `dwin-redesign-log.md`). Landed on `aquila` 2026-12-26, GATE printer passed. Two checks go with it: the print and paused pages were not compared with their pictures, and a real extrusion from the quick menu waits for the garage session. Left: retire it on Ken's OK.
 - `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). The seed values' 150 C run on the printer passed (2026-12-26). Until it lands, `aquila`'s `printer.cfg` differs from the phone's (MPC, timelapse; Ken accepted this 2026-12-26) and the phone keeps build 4: an `aquila` build stops Klipper on the MPC lines. Merge `aquila` in first.
 
-**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md` and `git show archive/dwin-ui-plan:docs/dev/dwin-ui-plan.md` (`feat/dwin-control` keeps editing its own copy of the latter). Code comments and entries that cite `aquila-plan.md` or `dwin-ui-plan.md` mean those.
+**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). Code comments and entries that cite these plans mean those.
 
 ## Issues
 
