@@ -842,3 +842,10 @@ stopped unseen in G2 more likely. It is still not proven. G2's pass is not affec
 **Guessed:**
 - G3b's faster first 20 K is the part fan running down and the head leaving the bed.
 - The measurement is with the bed cold. Over a 75 C bed the loss will be somewhat lower.
+
+## G3b applied: fan_ambient_transfer has three values (2026-12-27, Claude Sonnet 5.6)
+
+Ken OK'd the change. `fan_ambient_transfer: 0.0654, 0.0887, 0.1018` in `voxelab-aquila-kalico.cfg` (comment updated) and in the
+phone's own `printer.cfg`, that line only, uploaded through Moonraker. The printer was idle with both heater targets 0. After a
+Klipper restart: `ready`, no config warnings, and the loaded `[extruder]` setting is `[0.0654, 0.0887, 0.1018]`. Nothing was
+heated, so the half-fan value has not been re-checked in a hold.
