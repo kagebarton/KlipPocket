@@ -545,3 +545,77 @@ From the CSV:
 - Cold start: full power until 81 s, 240 C first read at 96 s, peak 241.9 C at 158 s, lowest 239.5 C after it. A is
   51% above the measured loss here, about the case ruling 16 says fails the seed.
 - For T1: `replay_check.py`'s loader wants `check150.py`'s columns, so it does not read `heat.py`'s CSV as it is.
+
+## G1 read: new A, fan value, plant fits (2026-12-26, Claude Opus 5.6)
+
+Analysis only: `printer.cfg` unchanged, G2 not run, nothing sent to the printer. Data: `test-data/2026-12-26-mpc-g1.log`
+and, new, `test-data/2026-12-26-mpc-g1-cooldown.log` (heater off, 240 to 116 C). Scripts and the refitted plants are in
+`.local/mpc/analysis-2026-12-26/` on this computer, not committed.
+
+**The lower loss is real, not a duty error.** Cooling with the heater off, rate / (reading - room), 12 s windows, from
+20 s after the heater went off (Marlin room taken as 23 C):
+
+| reading | Marlin (cold1, real_start, real_petg_k05) | G1 | ratio |
+|---|---|---|---|
+| 222 / 221 C | 0.0046 /s | 0.0027 /s | 0.58 |
+| 202 C | 0.0041 | 0.0025 | 0.60 |
+| 186 C | 0.0040-0.0041 | 0.0026 | 0.63 |
+| 163-165 C | 0.0036-0.0038 | 0.0022 | 0.59 |
+
+The duty at 240 C gave 0.66 (0.0433 / 0.0654). Cause not known.
+
+**Plant fits on G1.** Closed loop, seed as run, room 16; rms / mean of simulation minus log, K. "A" scales the block's
+loss, "ke" the leak from the air around the block to the room, "Ce" that air's heat capacity, "C" the hotend's heat
+capacities. Each was fitted open loop to G1's heat-up, hold and cool-down together:
+
+| plant | scales L3.0 ; L2.0 | L3.0 all | L2.0 all | L3.0 0-80 s | 80-130 | 130-394 | peak | duty |
+|---|---|---|---|---|---|---|---|---|
+| as fitted | - | 1.38 | 1.40 | 1.68 / -0.50 | 2.26 / -2.22 | 1.01 / -0.65 | +0.7 ; +0.5 | 0.266 ; 0.265 |
+| A | 0.67 ; 0.71 | 2.73 | 2.28 | 4.80 / +3.90 | 4.56 / +2.64 | 0.37 / +0.04 | +2.1 ; +2.0 | 0.187 ; 0.197 |
+| A, ke, Ce | 0.95 0.26 0.38 ; 0.94 0.27 0.42 | 0.82 | 0.78 | 1.09 / +0.86 | 1.33 / +0.06 | 0.54 / +0.29 | +1.8 ; +1.7 | 0.179 ; 0.178 |
+| A, ke, C | 0.80 0.23 0.99 ; 0.76 0.32 1.03 | 1.91 | 0.62 | 3.31 / +2.85 | 3.11 / +1.25 | 0.52 / +0.12 | +1.5 ; +1.7 | 0.181 ; 0.179 |
+| **printer** | | | | | | | **+1.9** | **0.183** |
+
+- Open loop on the logged power, the plants as fitted are 37 K low over the hold and 55 K low in the cool-down. With A, ke,
+  Ce fitted: 0.72 (L3.0) and 0.81 (L2.0) over the whole run.
+- The 150 C run of 2026-12-26 (room 22.7), not used in the fit, closed loop, plants with A, ke, Ce: 0-50 s 0.46-0.62,
+  50-100 s 1.45-1.55, 100-300 s 0.55-0.57. Open loop they miss it by 7 K, so the fit is not good for all conditions.
+- T1's limit is 0.6 K: the kit's fits miss it, and so does every refit here.
+
+**Ranking.** Repo tool, unchanged (`rank.py --mode kalico --one 17 1 0.03 6`, A 0.0654, old plants): wait 26.0 s, peak
++0.8, as before. It has A and the plants fixed in the file, so this says nothing about G1. With `A_MEASURED` and `PLANTS`
+replaced (room 16, noise seeds 1-5, worst of the two fits; caps of decision 13; range over the seeds):
+
+| plants | setting | A | PETG wait | PETG peak | cold max | cold release | caps |
+|---|---|---|---|---|---|---|---|
+| A, ke, Ce | seed C17 M1 K0.03 D6 | 0.0433 | 27-30 s | +0.1 to +0.4 | +0.7 | 59-70 s | 5/5 |
+| A, ke, Ce | seed | 0.0455 | 26-27 | +0.3 to +0.7 | +0.8 | 55-66 | 5/5 |
+| A, ke, Ce | seed | 0.0480 | 25-26 | +0.5 to +1.0 | +0.9 | 50-54 | 5/5 |
+| A, ke, Ce | Marlin C16 M2 K0.05 D5.5 | 0.0433 | 23-24 | +0.3 to +0.5 | +0.4 | 26-54 | 5/5 |
+| A, ke, C | seed | 0.0433 | 26-29 | +0.2 to +0.6 | +0.7 | 63-75 | 5/5 |
+| A, ke, C | seed | 0.0455 | 25-27 | +0.4 to +0.7 | +0.7 | 57-68 | 5/5 |
+| A, ke, C | Marlin | 0.0433 | 24 | +0.6 to +0.8 | +0.5 | 22 | 4/5 |
+
+- Seed at the configured A 0.0654 (noise seeds 1-3, both refits): cold max +1.8 to +2.0, PETG peak +2.0 to +2.1, wait
+  22-23 s.
+- Check: those plants give G1's own cold start (A 0.0654) +1.8 to +2.0 K and release 19-21 s after 200 C. The printer did
+  +1.9 K and 18.8 s.
+- New A on the old plants (A 0.0433): the PETG wait never ends within the run, peak -0.9.
+- `rank.py` assumes 30 s from `M104` to the wiper. `heat.py g2` starts its clock when the head arrives; how long Kalico's
+  `G28` and approach take is not measured. Longer shortens the wait.
+
+**Verdict (for Ken, nothing applied):**
+
+1. `ambient_transfer` and the first `fan_ambient_transfer` value: **0.0433** (ruling 16).
+2. Second value: leave 0.1018 for now, **unverified**. G1 and G2 run with the part fan off, so only the first value is used.
+   Scaled like A it would be 0.067; with Marlin's step above A (0.0364) kept, 0.080. Measure it at 240 C with the fan on
+   before the first print (G6).
+3. The plant fits do not hold for this loss. Ruling 15's refit (Marlin plus garage logs) is due before T1. G2 does not wait.
+4. If G2 fails on the wait: the Marlin D, M, K, C with A 0.0433 (plan's fallback, new A).
+
+**Guessed:**
+- Room 16 C for the whole cool-down (no end reading). 13-17 C moves A by about 1.5%.
+- Which plant parameters may move (A, ke, Ce, C). That the surroundings changed and not the block is what fits best, not
+  something seen on the printer.
+- `kalico_loop.simulate` leaves its last tick unset when the run length is a multiple of 0.3 s; `rank.py`'s 330 s PETG run
+  is one. It only matters if `M109` has not released by then. Not fixed.
