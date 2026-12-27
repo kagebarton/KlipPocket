@@ -56,7 +56,23 @@ def _tuning(printer):
     }
 
 
-def read(printer, eventtime):
+class LastM73:
+    """The running print's progress by its last M73. Kalico forgets that 5 s
+    after the printer goes idle, as on a pause, and reports the file position
+    until the next M73: points away, which moves "Left" a long way early on."""
+
+    _value = None
+
+    def progress(self, display_status, reported, printing):
+        """`reported` by display_status, or the held value while it has no M73."""
+        if not printing:
+            self._value = None
+        elif display_status.progress is not None:
+            self._value = reported
+        return reported if self._value is None else self._value
+
+
+def read(printer, eventtime, last_m73):
     def status(name):
         return printer.lookup_object(name).get_status(eventtime)
 
@@ -83,15 +99,18 @@ def read(printer, eventtime):
 
     shutdown = printer.is_shutdown()
 
-    progress = min(1.0, max(0.0, display["progress"]))
+    # A shutdown leaves print_stats paused: no print screen with a Resume.
+    printing = stats["state"] in PRINTING_STATES and not shutdown
+    progress = last_m73.progress(
+        printer.lookup_object("display_status"), display["progress"], printing)
+    progress = min(1.0, max(0.0, progress))
     # Extrapolated from the time spent extruding, since heat-up makes no progress.
     remaining = None
     if progress > MIN_PROGRESS:
         remaining = int(stats["print_duration"] * (1 - progress) / progress // 60)
 
     snap = {
-        # A shutdown leaves print_stats paused: no print screen with a Resume.
-        "printing": stats["state"] in PRINTING_STATES and not shutdown,
+        "printing": printing,
         "halted": shutdown,
         # Klipper's reason, for the halted page: its first line.
         "halt_reason": (printer.get_state_message()[0].strip().split("\n")[0]
