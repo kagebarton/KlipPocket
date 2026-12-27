@@ -632,3 +632,82 @@ G1. It is connected now. This is the likely cause of the low loss, to be confirm
 - "The plant fits do not hold" is withdrawn too: G1 did not test them on the hotend as it prints. The repeat does.
 - The 150 C run of 2026-12-26 was indoors, so also fan off. CHECK-150 (2026-12-21) gave the same low loss (0.041-0.044),
   which suggests the same, not confirmed. If so, its replay gap has this cause as well.
+
+## G1 repeat: the hotend fan was the cause, A holds (2026-12-26, Claude Opus 5.6)
+
+`heat.py g1 --room 14.6`, run by Ken at 21:34 on build 4 (`de8e28d`), hotend fan connected, otherwise as the void G1: garage,
+enclosed, empty, part fan off, seed settings (C 17, R 0.2673, A 0.0654, D 6, M 1, K 0.03). Data:
+`test-data/2026-12-26-mpc-g1-repeat.log` and `test-data/2026-12-26-mpc-g1-repeat-cooldown.log` (240 to 107 C, heater off).
+`printer.cfg` unchanged, G2 not run. Scripts: `.local/mpc/analysis-2026-12-26-repeat/` on this computer, not committed.
+
+**Every earlier Kalico run was fan-off.** Ken confirms the hotend fan was unplugged for all indoor runs of this build, so
+CHECK-150 (2026-12-21) and the 150 C run of 2026-12-26 as well as the void G1. Their losses (0.041-0.044 W/K) and
+CHECK-150's replay gap are of a hotend that never prints. None of the three is used for a refit or for T1. This replaces
+"suggests the same, not confirmed" in "Correction". The two 150 C runs still pass what they checked (no error, peak within
+2 K, the sensor curve).
+
+**A = 0.0622 W/K, 4.9% under 0.0654** (last 180 s: 239.96 C, duty 0.2646). Inside ruling 16's band, at its edge.
+
+| | value |
+|---|---|
+| last three 60 s windows | 0.0626, 0.0620, 0.0620 |
+| room 13 / 14 / 14.6 / 15.5 / 17 C | 0.0618, 0.0621, 0.0622, 0.0625, 0.0629 (-5.5, -5.1, -4.9, -4.5, -3.8%) |
+| standard error of the duty (20 s blocks) | 0.0016, or 0.6% of A |
+| bed (never driven) over the run | 14.6 to 15.4 C |
+
+Cold start (hotend at 17.6 C, not quite cold): `M109` returned after 99.1 s, 240 C first read at 103 s, peak 240.6 C at
+221 s, lowest after it 239.3 C. The void run: 94.1 s and +1.9 K.
+
+**Heater-off cooling**, rate / (reading - room), /s, method of "G1 read" (Marlin room taken as 23 C):
+
+| reading | Marlin (cold1, real_start, real_petg_k05) | repeat | void G1 |
+|---|---|---|---|
+| 215-228 C | 0.0046 | 0.0043 | 0.0027 |
+| 195-210 | 0.0041-0.0045 | 0.0039 | 0.0026 |
+| 180-193 | 0.0040 | 0.0039 | 0.0025 |
+| 157-172 | 0.0038 | 0.0036 | 0.0021 |
+| 140-157 | 0.0035-0.0036 | 0.0035 | 0.0021 |
+| 120-140 | 0.0036-0.0037 | 0.0035 | 0.0021 |
+
+The repeat is 1 to 14% under Marlin, mostly about 5%, the same direction and size as A.
+
+**Replay (T1's measure), plants as fitted, no scaling.** `replay_check.py <run> 398.9 17 0.2673 0.0654 6 1 0.03 0:240 --room 14.6`,
+the csv rewritten to its columns with t=0 at `M109` (0.21 s); rms / mean of simulation minus log, K:
+
+| plant | all | 0-65 s | 65-125 | 125-365 | 365-398 | worst | duty (log 0.265) | release (log 99.1 s) |
+|---|---|---|---|---|---|---|---|---|
+| L3.0 | **0.57** / +0.13 | 0.65 / +0.17 | 1.11 / +0.36 | 0.31 / +0.03 | 0.45 / +0.36 | 2.65 at 86 s | 0.269 | 111 s |
+| L2.0 | **0.59** / +0.07 | 0.55 / 0.00 | 1.20 / +0.38 | 0.31 / -0.02 | 0.45 / +0.37 | 2.95 at 86 s | 0.268 | 107 s |
+
+- Both are inside 0.6 K, with little margin. Noise seeds 1-5: 0.55-0.59 (L3.0), 0.56-0.62 (L2.0). Room 15.5 instead: 0.62, 0.63.
+- Clock: the heater came on 0 to 0.26 s after the t=0 used, which moves the simulation later; 0.1 to 0.3 s of that gives
+  0.50-0.60 over all seeds. The other way, +0.2 s gives 0.69-0.75.
+- Simulated release over the seeds is 102 to 119 s: the reading creeps through 239 C, so noise decides it.
+- Open loop on the logged power, which is not T1's measure: 0-80 s 0.6-0.7 K, hold 0.6-0.9 K, then the plants cool too
+  fast: 2.7 K rms over the first 100 s of the cool-down, 4.5-5.4 K after that.
+- Ended at 398.9 s because of `simulate`'s unset last tick (see "G1 read", Guessed), which at 399 s gives a false 192 K.
+
+**The seed in `rank.py`'s scenarios** (A 0.0654 kept, worst of both fits, noise seeds 1-3; limits: wait 27.0 s and +2 K on
+the printer, +1.0 K in the simulator):
+
+| plant loss | room | PETG wait | PETG peak | cold max |
+|---|---|---|---|---|
+| as fitted | 14.6 C | 26-27 s | +0.6 to +0.8 | +0.5 |
+| x0.95 | 14.6 C | 25-26 s | +0.7 to +1.0 | +0.6 |
+| as fitted | 23 C | 26 s | +0.6 to +0.8 | +0.6 |
+| x0.95 | 23 C | 25 s | +0.8 to +1.0 | +0.8 |
+
+One of the 12 runs (x0.95, 14.6 C, seed 1) is just over the simulator's 1.0 K cap. The wait is the tighter limit for G2.
+
+**Verdict:**
+
+1. A holds: `ambient_transfer` 0.0654 and `fan_ambient_transfer` 0.0654, 0.1018 stay. G2 is next, on build 4.
+2. No refit (ruling 15). G1's part of T1 passes; G2's log still has to be replayed before T1 is called passed.
+3. The part-fan value 0.1018 is Marlin's and has not been measured on Kalico. G2 runs with that fan off. Measure it after G2
+   and before the first print that uses the fan (session plan, G6): hold 240 C with the part fan at full, nozzle low over
+   the bed as in a print, A from the settled duty as here.
+
+**Guessed:**
+- Room 14.6 C for the whole run and cool-down (one reading). The enclosure warmed about 1 K, by the bed sensor.
+- Marlin's room of 23 C in the cooling table was never measured; colder logs would put their rates lower, closer to these.
+- Which logs count for T1: read as both of GATE 1's runs, since the plan says "logs".

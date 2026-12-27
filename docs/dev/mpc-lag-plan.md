@@ -93,16 +93,18 @@ every MPC option.
     Marlin's table 11: it reads 5.5 K lower at 150 C and 24.5 K lower at 240 C (log, "CHECK-150
     analysis"). A `[thermistor]` section with beta 3950 matches table 11 within 1 K, so the plant,
     the Marlin logs, decision 1's goal and Ken's print temperatures share one scale.
-15. **T1 is judged on GATE 1's garage logs** (Ken, 2026-12-21). CHECK-150 is not a T1 pass: its
-    settled hold and 160 C step replay within 0.6 K, its cold-start knee does not, and indoors the
-    hotend lost about 35% less heat than the plant and the Marlin logs (Ken: those were probably
-    recorded in the garage). No refit on CHECK-150 alone; refit only if GATE 1's logs miss, on the
-    Marlin logs plus the garage logs.
+15. **T1 is judged on GATE 1's garage logs** (Ken, 2026-12-21; premise corrected 2026-12-26).
+    CHECK-150 is not a T1 pass, and it is not used for a refit either: the hotend lost about 35%
+    less heat because its own fan was unplugged (Ken), not because it was indoors. The same goes for
+    the 150 C run of 2026-12-26 and the first G1. Refit only if GATE 1's logs miss, on the Marlin
+    logs plus the garage logs made with that fan running. The G1 repeat replays within 0.6 K, barely
+    (log, "G1 repeat"); G2's log is still to come.
 16. **GATE 1 starts with an A check** (Ken, 2026-12-21). Hold at 240 for 5 min; A = 53 x duty /
     (reading - room). Within about 5% of 0.0654: run the seed. Otherwise set `ambient_transfer` and
     the first `fan_ambient_transfer` breakpoint to the measured A and recheck the seed with
     `rank.py --one` before the PETG start. The seed passes with A matched to the real loss and
     fails with A 50% high (log, "CHECK-150 analysis").
+    **Result 2026-12-26: A holds** (0.0622, 4.9% under, hotend fan running), so the seed runs as it is.
 
 Assumed (Ken may overrule): hotend only, the bed stays on PID. D, M and K default to 0. D is
 0-8 s and out-of-range values are rejected, as in `9df7e90b3`. A confirmation trial aborts at
@@ -223,7 +225,7 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
 - **T0. Kalico v2026.12** merged into `aquila` from upstream, then into `feat/mpc-lag`. Re-apply the
   hooks if they conflict. Test: `test_mpc_lag.py` and the full unit suite.
 - **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
-  15; CHECK-150 is information only). No Phase 2 ranking is trusted before this passes.
+  15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
 - **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
