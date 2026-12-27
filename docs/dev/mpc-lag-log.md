@@ -784,5 +784,7 @@ Only the first 67 s of the cool-down are fan-on data.
 4. Next is the part-fan value (session plan, G3b).
 
 **Guessed:**
-- Room 12.3 C is the cold hotend's reading; no thermometer reading was noted.
+- Room 12.3 C is the cold hotend's reading. Ken, same day: ambient was 12 C and the printer had been off overnight, so the
+  start was fully cold and the room figure holds. The colder room (Marlin's taken as 23 C) costs about 0.7 W, under 2% of the net
+  heating power, or under 1 s of the slower heat-up. The replay already includes it, so it does not explain the miss.
 - The heaters' start is the middle of the send and answer times of `M104` (0.5-0.76 s and 327.20-327.48 s).
