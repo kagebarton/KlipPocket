@@ -1904,3 +1904,5 @@ Found in the redesign's 57 min print (its log, phase 5): on pause the percentage
 
 Guessed: held for the whole rest of the print, not only while paused, since the value stays gone after a resume until
 the next `M73`.
+
+**Pause fix at the printer (2026-12-26, Ken): pass.** Build 4; the lines are in the redesign's log and test data.
