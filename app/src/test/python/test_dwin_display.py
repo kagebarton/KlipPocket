@@ -175,6 +175,11 @@ class FakeExtruder(FakeObject):
     max_e_dist = 100.0
 
 
+class FakeDisplayStatus(FakeObject):
+    # The last M73's value; None once Kalico has forgotten it.
+    progress = None
+
+
 class FakeHeaters:
     """lookup_heater with the max_temp and control of the Aquila's config: MPC
     on the hotend, and a PID bed that printer.cfg writes as 22.865 and so on."""
@@ -212,7 +217,7 @@ def idle_objects():
     return {
         'print_stats': FakeObject(
             state='standby', filename='', print_duration=0.0, total_duration=0.0),
-        'display_status': FakeObject(progress=0.0, message=None),
+        'display_status': FakeDisplayStatus(progress=0.0, message=None),
         'extruder': FakeExtruder(temperature=24.6, target=0.0, can_extrude=False),
         'heater_bed': FakeObject(temperature=23.2, target=0.0),
         'fan': FakeObject(speed=0.0),
@@ -234,7 +239,7 @@ def idle_objects():
 def idle_snapshot(**changes):
     printer = FakePrinter()
     printer.objects.update(idle_objects())
-    snap = state.read(printer, 0.0)
+    snap = state.read(printer, 0.0, state.LastM73())
     snap.update(changes)
     return snap
 
@@ -674,7 +679,7 @@ class StateTests(unittest.TestCase):
         printer.objects['probe'] = FakeProbe(probe_z)
         for name, changes in status.items():
             printer.objects[name].status.update(changes)
-        return state.read(printer, 0.0)
+        return state.read(printer, 0.0, state.LastM73())
 
     def test_idle_printer(self):
         snap = self.read()
@@ -754,6 +759,30 @@ class StateTests(unittest.TestCase):
                          display_status={'progress': 0.25})
         self.assertEqual((snap['percent'], snap['elapsed_min'], snap['remaining_min']),
                          (25, 15, 30))
+
+    def test_last_m73_holds_until_the_next_one_or_the_print_ends(self):
+        printer = FakePrinter()
+        printer.objects.update(idle_objects())
+        display = printer.objects['display_status']
+        stats = printer.objects['print_stats'].status
+        last_m73 = state.LastM73()
+
+        def percent(print_state, m73, reported):
+            stats['state'] = print_state
+            display.progress = m73
+            display.status['progress'] = reported
+            return state.read(printer, 0.0, last_m73)['percent']
+
+        # Before the print's first M73, the file position.
+        self.assertEqual(percent('printing', None, 0.05), 5)
+        self.assertEqual(percent('printing', 0.22, 0.22), 22)
+        # Paused and resumed: Kalico has forgotten the M73.
+        self.assertEqual(percent('paused', None, 0.13), 22)
+        self.assertEqual(percent('printing', None, 0.14), 22)
+        self.assertEqual(percent('printing', 0.24, 0.24), 24)
+        self.assertEqual(percent('complete', None, 1.0), 100)
+        # The next print starts afresh.
+        self.assertEqual(percent('printing', None, 0.02), 2)
 
     def test_remaining_time_blank_until_one_percent(self):
         snap = self.read(display_status={'progress': 0.01})
@@ -1861,9 +1890,9 @@ class StateLimitsTests(unittest.TestCase):
     def test_can_extrude_is_read_from_the_extruder(self):
         printer = FakePrinter()
         printer.objects.update(idle_objects())
-        self.assertFalse(state.read(printer, 0.0)['can_extrude'])
+        self.assertFalse(state.read(printer, 0.0, state.LastM73())['can_extrude'])
         printer.objects['extruder'].status['can_extrude'] = True
-        self.assertTrue(state.read(printer, 0.0)['can_extrude'])
+        self.assertTrue(state.read(printer, 0.0, state.LastM73())['can_extrude'])
 
     def test_limits(self):
         printer = FakePrinter()
@@ -3732,7 +3761,7 @@ class TuningValuesTests(unittest.TestCase):
         printer = FakePrinter()
         printer.objects.update(idle_objects())
         printer.objects['heaters'].controls.update(controls)
-        return state.read(printer, 0.0)
+        return state.read(printer, 0.0, state.LastM73())
 
     def test_the_bed_gains_are_as_printer_cfg_writes_them(self):
         snap = self.read()
