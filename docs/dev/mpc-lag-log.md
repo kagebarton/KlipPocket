@@ -515,3 +515,33 @@ Step 11 of the combined printer session: `heat.py check150` over Moonraker, on b
 Mean duty over the last 180 s was 0.102, so A = 53 x duty / (150.1 - 22.7) = 0.043 W/K (room taken as the cold
 hotend's reading, no thermometer). CHECK-150 gave 0.041 on 2026-12-21, also indoors. Nothing changes: ruling 16 judges
 A at 240 C in the garage (G1).
+
+## G1: heat loss at 240 C in the garage (2026-12-26, Claude Sonnet 5.6)
+
+`heat.py g1 --room 16` over Moonraker, run by Ken on build 4 (`test/printer-session` at `de8e28d`), after G0. Hotend
+only, empty, part fan off. Data: `test-data/2026-12-26-mpc-g1.log`. The phone's Kalico loaded the seed (C 17,
+R 0.2673, A 0.0654, D 6, M 1, K 0.03) on the beta 3950 curve.
+
+Room: the thermometer read 16 C inside the enclosure (front panel on, as Ken prints) before the run; the garage was
+about 13 C. The cold hotend read 16.9 C and the bed 16.3 C. No reading was noted at the end.
+
+Script output:
+
+    cold start: M109 returned after 94.1 s, peak +1.9 K
+    reading 240.29 C, duty 0.1833, room 16.0 C: loss 0.0433 W/K
+    -33.8% from the configured 0.0654: set ambient_transfer and the first fan_ambient_transfer value to 0.0433,
+    and recheck on the PC (rank.py --one) before G2
+    heaters off, confirmed
+
+**The A check misses (ruling 16's band is about 5%): measured A 0.0433 W/K.** Nothing was changed: A is not yet set,
+and `rank.py --one` and G2 have not run.
+
+From the CSV:
+
+- The hold had settled. Mean duty in the last three 60 s windows was 0.184, 0.183 and 0.183.
+- The room does not decide it: 13 C gives 0.0427, 17 C gives 0.0435.
+- It agrees with the indoor runs at 150 C: 0.041 (2026-12-21) and 0.043 (2026-12-26). The garage did not bring the loss
+  up to the Marlin figure.
+- Cold start: full power until 81 s, 240 C first read at 96 s, peak 241.9 C at 158 s, lowest 239.5 C after it. A is
+  51% above the measured loss here, about the case ruling 16 says fails the seed.
+- For T1: `replay_check.py`'s loader wants `check150.py`'s columns, so it does not read `heat.py`'s CSV as it is.
