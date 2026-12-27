@@ -761,7 +761,8 @@ Open loop on the logged power, the error added after `M104 S240`, K at +10, 20, 
   cold start and 220/240 steps with no 120 C soak (`fit_plant.py`). That Marlin run began at 171 C, so its soak figure is rough.
 - The rest, about 2-3.5 K more at the end of the ramp, is new in G2. Cause not known.
 
-**The hotend fan stopped about 70 s after the heaters went off.** It ran during G2: cooling rate at the same reading, K/s:
+**Unexplained: about 70 s after the heaters went off, the hotend began to cool as if its fan were off.** Until then it cooled as
+with the fan on, so the fan ran during G2. Cooling rate at the same reading, K/s:
 
 | reading | G2 (time after heater off) | G1 repeat, fan on | void G1, fan off |
 |---|---|---|---|
@@ -772,8 +773,11 @@ Open loop on the logged power, the error added after `M104 S240`, K at +10, 20, 
 | 164 | 0.33 (130 s) | 0.53 | 0.31 |
 | 120 | 0.21 (289 s) | 0.35 | 0.21 |
 
-The board stays up on the phone's USB power, so the printer switched off at the mains would look like this. Ken to confirm.
-Only the first 67 s of the cool-down are fan-on data.
+Rate / (reading - room) goes from 0.0039 /s to 0.0024 /s between about 60 and 95 s and stays there; the G1 repeat stays at 0.0035
+or above. Klipper logged nothing at that moment, and the mains stayed on: the motors were still enabled, and Kalico's one-second
+check of their drivers (`tmc.py`) would have shut it down. Ken: the hotend fan was running all morning. So it is not known what changed: a
+short stop or slowdown nobody saw would fit the numbers, but nothing shows it. Only the first 60 s of the cool-down are used as
+fan-on data. G3b's holds and cool-down, with someone watching the fan, are the check.
 
 **Verdict:**
 

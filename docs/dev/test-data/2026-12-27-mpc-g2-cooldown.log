@@ -1,6 +1,6 @@
 # Cool-down after G2, 2026-12-27: klippy.log Stats lines from the first with the hotend target at 0 (bed also off).
 # t_s is from that line; the heater went off up to 1 s before it. G2 itself: 2026-12-27-mpc-g2.log
-# The hotend fan ran for the first 67 s only: by 74 s the cooling has dropped off the fan-on rate (log, "G2 read").
+# From about 60 s the cooling slows to the rate of a run without the hotend fan, cause unknown (log, "G2 read").
 t_s,hotend_target,hotend_c,hotend_duty,bed_c
 0.0,0,239.6,0.000,74.6
 1.0,0,239.8,0.000,74.6
