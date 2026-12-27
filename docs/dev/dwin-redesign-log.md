@@ -412,3 +412,15 @@ printer goes idle and reports the file position, which the screen then extrapola
 two differ by up to 9 points, so early in a print "Left" can about double. The fix goes on `feat/dwin-control`.
 
 **Left:** step 9, a restart of the app itself on this build.
+
+**Build 4** (`test/printer-session` at `de8e28d`, `addons_version` 42, CI run 52033263924): the pause fix.
+
+- **Pause: pass (Ken).** Cold x6 file, paused at 52 % and "Left" 00:04, resumed from there. The file position was 8 %,
+  which is what the screen fell back to before.
+- **Step 9: pass (Ken).** After two app restarts (the installs) the knob is still silent; `variables.cfg` is unchanged.
+
+With these, phase 5's steps 2 to 9 have passed, the print and paused pages not compared with their pictures. The GATE
+is Ken's to call.
+
+Run 52031596644 had built `aquila` for this by mistake (dispatched without `-f ref=`) and was on the phone for a few
+minutes; Klipper stopped on the MPC option `dead_time`.

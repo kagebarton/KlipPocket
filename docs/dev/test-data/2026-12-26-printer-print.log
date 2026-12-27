@@ -23,3 +23,10 @@ dwin_display: confirm_restart: 711 bytes, built in 4 ms, sent in 75 ms
 Restarting printer
 Start printer at Sat Dec 26 19:24:26 2026 (1798331066.8 4180.3)
 dwin_display: handshake ok
+# Pause check on build 4 (test/printer-session de8e28d, addons_version 42), GXP ... x6 cold file, 3306670 B.
+# Paused at byte 274091 (8 % of the file). Screen (Ken): 52 % and Left 00:04, resumed from there.
+Starting SD card print (position 0)
+Exiting SD card print (position 274091)
+Starting SD card print (position 274091)
+dwin_display: confirm_stop: 683 bytes, built in 5 ms, sent in 129 ms
+Exiting SD card print (position 287558)
