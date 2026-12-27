@@ -424,3 +424,12 @@ is Ken's to call.
 
 Run 52031596644 had built `aquila` for this by mistake (dispatched without `-f ref=`) and was on the phone for a few
 minutes; Klipper stopped on the MPC option `dead_time`.
+
+## Phase 5 read (2026-12-26, Claude Opus 5.6)
+
+**GATE printer passed:** steps 2 to 9, read from the entries above, the test data and the full `klippy.log`. Ken,
+2026-12-26: the branch is done and lands on `aquila` after `feat/dwin-control`. Two gaps go with it: the print and paused
+pages were not compared with their pictures, and a real extrusion from the quick menu waits for the garage session.
+
+The log's "Lost communication" at 18:07, idle with the heaters off, is the USB link dropping between the 150 C test and
+the print, while Ken was getting the phone to charge again (Ken). Nothing to fix.
