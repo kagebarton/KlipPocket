@@ -792,3 +792,53 @@ fan-on data. G3b's holds and cool-down, with someone watching the fan, are the c
   start was fully cold and the room figure holds. The colder room (Marlin's taken as 23 C) costs about 0.7 W, under 2% of the net
   heating power, or under 1 s of the slower heat-up. The replay already includes it, so it does not explain the miss.
 - The heaters' start is the middle of the send and answer times of `M104` (0.5-0.76 s and 327.20-327.48 s).
+
+## G3b read: full fan holds at 0.1018, half fan needs its own value (2026-12-27, Claude Opus 5.6)
+
+`heat.py g3b --room 16.0`, run by Ken at 11:41 on build 4 (`de8e28d`), garage, enclosed, empty, bed off, nozzle at bed centre, Z1,
+seed settings (C 17, R 0.2673, A 0.0654, D 6, M 1, K 0.03). Ken watched the hotend fan: it ran the whole time, so the run counts.
+Data: `test-data/2026-12-27-mpc-g3b.log`. `printer.cfg` not changed yet: that waits for Ken's OK.
+
+**Loss, last 180 s of each 5 min hold:**
+
+| part fan | reading | duty | loss, W/K | configured now | off |
+|---|---|---|---|---|---|
+| off | 239.84 C | 0.2709 | 0.0641 | 0.0654 | -2.0% |
+| half (128) | 239.37 C | 0.3738 | **0.0887** | 0.0837 (straight line) | **+6.0%** |
+| full (255) | 239.86 C | 0.4098 | 0.0970 | 0.1018 | -4.7% |
+
+- The holds had settled: the last three 60 s windows are within 0.0636-0.0649, 0.0884-0.0890 and 0.0964-0.0979. Standard error of
+  the duty (20 s blocks) is 0.3 to 0.5%.
+- **Room.** Full fan stays within 5% for a room of 15.5 C or more (-5.1% at 15, -4.3% at 17). 16.0 C agrees with the cold sensors
+  (hotend 15.7, bed 16.1), and any warming of the enclosure moves full fan further inside. Half fan is over 5% from 14 C up.
+- **The curve really bends:** half fan is 10.0% above a line through the two *measured* ends, at any room temperature. Most of the
+  fan's cooling is there by half speed.
+- Fan off with the bed 1 mm under the nozzle is 0.0641, against 0.0622 for the G1 repeat (head not parked): the bed adds about 3%.
+- After each fan change (information only): to half, lowest 238.2 C after 36 s; to full, highest 241.2 C after 20 s, back at 240 C
+  by about 80 s. With the line too low at half fan, the reading then stayed 0.6 K under target for the last 3 min.
+
+**Cool-down: G2's slowdown did not come back.** Rate / (reading - room), /s, between the two readings:
+
+| reading | G3b | G1 repeat, fan on | G2 | void G1, fan off |
+|---|---|---|---|---|
+| 230-210 C | 0.0049 | 0.0042 | 0.0041 | 0.0028 |
+| 210-190 | 0.0042 | 0.0039 | 0.0038 | 0.0025 |
+| 190-170 | 0.0038 | 0.0038 | 0.0027 | 0.0024 |
+| 170-150 | 0.0035 | 0.0035 | 0.0023 | 0.0022 |
+| 150-130 | 0.0035 | 0.0035 | 0.0022 | 0.0021 |
+| 130-110 | 0.0035 | 0.0035 | 0.0020 | - |
+
+G3b follows the G1 repeat to the end. So a watched, running fan does not cool like G2 did after 60 s, which makes a fan that slowed or
+stopped unseen in G2 more likely. It is still not proven. G2's pass is not affected.
+
+**Verdict:**
+
+1. Full fan: keep 0.1018. Fan off: keep 0.0654.
+2. Half fan is more than 5% off the line, so by the agreed rule `fan_ambient_transfer` becomes `0.0654, 0.0887, 0.1018`. **Waits for
+   Ken's OK.** Kalico spaces the values evenly over 0 to 1, so the middle one is half fan, which is what was measured. The screen's MPC
+   page only displays the last value, so three do not disturb it.
+3. If the hotend ever cools like G2 again, look at the hotend fan first.
+
+**Guessed:**
+- G3b's faster first 20 K is the part fan running down and the head leaving the bed.
+- The measurement is with the bed cold. Over a 75 C bed the loss will be somewhat lower.
