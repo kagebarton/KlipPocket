@@ -1,0 +1,38 @@
+# GATE 2 at the printer (2026-12-26): build 1 (feat/dwin-control 073fb64, CI run 51659921828) on the Redmi Note 4,
+# new printer firmware flashed between the first shutdown and the second. Lines trimmed from the phone's
+# klippy.log; the last two blocks are variables.cfg read over Moonraker.
+Shutdown due to webhooks request
+Start printer at Sat Dec 26 16:45:01 2026 (1798321501.7 664.8)
+Loaded MCU 'mcu' 70 commands (Kalico v2026.11.00-0-g488b45d-dirty-20261225_205416-435d7ef8bcdb / gcc: (GNU Arm Embedded Toolchain 10.3-2021.07) 10.3.1 20210621 (release) binutils: (GNU Arm Embedded Toolchain 10.3-2021.07) 2.36.1.20210621)
+dwin_display: handshake ok
+Transition to shutdown state: Shutdown due to webhooks request
+Shutdown due to webhooks request
+Start printer at Sat Dec 26 16:48:19 2026 (1798321699.6 862.7)
+Loaded MCU 'mcu' 70 commands (Kalico v2026.11.00-0-g488b45d-dirty-20261225_205416-435d7ef8bcdb / gcc: (GNU Arm Embedded Toolchain 10.3-2021.07) 10.3.1 20210621 (release) binutils: (GNU Arm Embedded Toolchain 10.3-2021.07) 2.36.1.20210621)
+dwin_display: handshake ok
+Transition to shutdown state: MCU shutdown
+MCU 'mcu' shutdown: ADC out of range
+Start printer at Sat Dec 26 16:51:28 2026 (1798321888.5 1051.6)
+Loaded MCU 'mcu' 70 commands (Kalico v2026.11.00-0-g488b45d-dirty-20261225_205416-435d7ef8bcdb / gcc: (GNU Arm Embedded Toolchain 10.3-2021.07) 10.3.1 20210621 (release) binutils: (GNU Arm Embedded Toolchain 10.3-2021.07) 2.36.1.20210621)
+dwin_display: handshake ok
+Starting SD card print (position 0)
+Stats 1313.8: gcodein=0 mcu: mcu_awake=0.001 mcu_task_avg=0.000007 mcu_task_stddev=0.000006 bytes_write=15121 bytes_read=38479 bytes_retransmit=0 bytes_invalid=483 send_seq=736 receive_seq=736 retransmit_seq=0 srtt=0.006 rttvar=0.002 rto=0.025 ready_bytes=0 upcoming_bytes=0 freq=72004916 heater_bed: target=0 temp=21.3 pwm=0.000 sd_pos=1326 print_time=262.856 buffer_time=0.684 print_stall=0 extruder: target=0 temp=20.9 pwm=0.000 sysload=0.00 cputime=34.204 memavail=1171404
+dwin_display: screen dark after 10 min idle
+dwin_display: screen awake
+dwin_display: confirm_stop: 771 bytes, built in 1 ms, sent in 72 ms
+Stats 1959.4: gcodein=0 mcu: mcu_awake=0.010 mcu_task_avg=0.000022 mcu_task_stddev=0.000019 bytes_write=1795677 bytes_read=379909 bytes_retransmit=20 bytes_invalid=483 send_seq=33791 receive_seq=33791 retransmit_seq=32448 srtt=0.006 rttvar=0.002 rto=0.025 ready_bytes=22 upcoming_bytes=0 freq=72004629 heater_bed: target=0 temp=21.2 pwm=0.000 sd_pos=557688 print_time=909.898 buffer_time=2.117 print_stall=0 extruder: target=0 temp=21.0 pwm=0.000 sysload=0.00 cputime=79.470 memavail=1217068
+Exiting SD card print (position 558244)
+
+# variables.cfg, same before and after the app restart
+[Variables]
+dwin_brightness = 200
+dwin_reverse_encoder = True
+dwin_screen_timeout = 5
+dwin_sound = False
+
+# variables.cfg after Ken restored the settings, sound left off
+[Variables]
+dwin_brightness = 127
+dwin_reverse_encoder = False
+dwin_screen_timeout = 10
+dwin_sound = False

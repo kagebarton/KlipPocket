@@ -87,6 +87,7 @@ class DwinDisplay:
         self._page = None
         self._view = None
         self._snap = None
+        self._last_m73 = state.LastM73()
         # Read at the first tick; the menus clamp to them.
         self._limits = None
         self._ui = menu.Ui(self._build_menu)
@@ -432,7 +433,7 @@ class DwinDisplay:
             try:
                 if beeps and beeps():
                     self._beep()
-                snap = state.read(self.printer, now)
+                snap = state.read(self.printer, now, self._last_m73)
                 # The input that wakes the screen does nothing else, as in
                 # ProUI. A print started or ended since the last draw: the
                 # input was meant for the old page, where a click can be G28
@@ -524,7 +525,7 @@ class DwinDisplay:
         frame's parameters, which can draw anywhere.
         """
         t0 = time.monotonic()
-        snap = state.read(self.printer, eventtime)
+        snap = state.read(self.printer, eventtime, self._last_m73)
         if self._limits is None:
             self._limits = state.limits(self.printer, eventtime)
         base = screens.base_page(snap)
