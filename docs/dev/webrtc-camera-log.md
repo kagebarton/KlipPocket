@@ -504,3 +504,11 @@ The frame numbers skip 117 to 121 after the render, so the video is not affected
 **G27 rerun: pass (2026-12-26).** Same build, Obico off, no viewer from 19:32:43. `HYPERLAPSE CYCLE=30` took a frame
 every 30 s and the camera stayed open throughout; 60 s after the last one it closed by itself. 0 opens in the window,
 and one from 18:16 to 19:39. This closes the GATE's open rows: G12, G13, G17 and G27 pass.
+
+### Review of the fixes after C11, and the GATE read (2026-12-26, Claude Opus 5.6)
+
+`/code-review high 9e6a414^..043fb21`, run by Ken in its own session: no findings. It covers every "Not reviewed" row of
+the Commits table (the hashes there are from before the branch was rebuilt).
+
+**GATE passed:** no required row is open (G4 and G30 skipped, G29 not run as worded). Ken, 2026-12-26: the branch lands
+on `aquila` once the review is clean, after the two DWIN branches.
