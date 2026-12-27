@@ -4,7 +4,7 @@
 
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
-- `feat/webrtc-camera`: WebRTC camera on the 8889 server and the 4400 dashboard, headed upstream (Large). Built: 33 commits on `aquila`, CI green. The on-device GATE is mostly run but not written into the log's GATE entry; G12, G13, G17 and G27 are left, G4 and G30 skipped. Next: Ken calls it done, then it lands.
+- `feat/webrtc-camera`: WebRTC camera on the 8889 server and the 4400 dashboard, headed upstream (Large). GATE passed; landed on `aquila` 2026-12-26 (`5d6369d`, CI green), not on the phone from there. No upstream PR. Next: Ken OKs retiring it to `archive/feat/webrtc-camera`.
 - `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). The seed values' 150 C run on the printer passed (2026-12-26). Until it lands, `aquila`'s `printer.cfg` differs from the phone's (MPC, timelapse; Ken accepted this 2026-12-26) and the phone keeps build 4: an `aquila` build stops Klipper on the MPC lines. Merge `aquila` in first.
 
 **Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). Code comments and entries that cite these plans mean those.
