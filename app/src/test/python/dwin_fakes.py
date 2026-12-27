@@ -158,6 +158,11 @@ class FakeExtruder(FakeObject):
     max_e_dist = 100.0
 
 
+class FakeDisplayStatus(FakeObject):
+    # The last M73's value; None once Kalico has forgotten it.
+    progress = None
+
+
 class FakeHeaters:
     """lookup_heater with the max_temp and control of the Aquila's config: MPC
     on the hotend, and a PID bed that printer.cfg writes as 22.865 and so on."""
@@ -195,7 +200,7 @@ def idle_objects():
     return {
         'print_stats': FakeObject(
             state='standby', filename='', print_duration=0.0, total_duration=0.0),
-        'display_status': FakeObject(progress=0.0, message=None),
+        'display_status': FakeDisplayStatus(progress=0.0, message=None),
         'extruder': FakeExtruder(temperature=24.6, target=0.0, can_extrude=False),
         'heater_bed': FakeObject(temperature=23.2, target=0.0),
         'fan': FakeObject(speed=0.0),

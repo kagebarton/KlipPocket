@@ -1,0 +1,25 @@
+# Printer session, phase 5 steps 8 (57 min cold print) and M112, build 3. From klippy.log.
+# Link over the print: 3493 Stats lines; srtt min 0.005 median 0.008 p99 0.01 max 0.011.
+# Stats lines: the first, each change of bytes_retransmit, and the last of the print.
+Stats 266.7: bytes_retransmit=0 bytes_invalid=0 srtt=0.007 rttvar=0.002 print_stall=0 buffer_time=0.743
+Stats 1466.3: bytes_retransmit=14 bytes_invalid=0 srtt=0.005 rttvar=0.000 print_stall=0 buffer_time=0.000
+Stats 1467.3: bytes_retransmit=28 bytes_invalid=0 srtt=0.006 rttvar=0.001 print_stall=0 buffer_time=0.000
+Stats 1995.9: bytes_retransmit=161 bytes_invalid=0 srtt=0.008 rttvar=0.002 print_stall=0 buffer_time=2.524
+Stats 3187.4: bytes_retransmit=194 bytes_invalid=0 srtt=0.006 rttvar=0.001 print_stall=0 buffer_time=0.000
+Stats 3763.1: bytes_retransmit=194 bytes_invalid=0 srtt=0.006 rttvar=0.001 print_stall=0 buffer_time=0.396
+# Events from the print's start to the restart after M112 (repeats of a page dropped).
+dwin_display: print: 831 bytes, built in 5 ms, sent in 85 ms
+dwin_display: tune: 1122 bytes, built in 7 ms, sent in 123 ms
+dwin_display: print: 849 bytes, built in 3 ms, sent in 116 ms
+dwin_display: screen dark after 10 min idle
+Finished SD card print
+dwin_display: screen awake
+Hyperlapse: frames stopped
+Transition to shutdown state: Shutdown due to webhooks request
+dwin_display: halted: 693 bytes, built in 5 ms, sent in 87 ms
+dwin_display: confirm_restart: 711 bytes, built in 4 ms, sent in 75 ms
+dwin_display: halted: 693 bytes, built in 3 ms, sent in 71 ms
+dwin_display: confirm_restart: 711 bytes, built in 4 ms, sent in 75 ms
+Restarting printer
+Start printer at Sat Dec 26 19:24:26 2026 (1798331066.8 4180.3)
+dwin_display: handshake ok

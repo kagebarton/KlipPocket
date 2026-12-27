@@ -385,9 +385,30 @@ right on the new card.
 **Steps 4 to 7: pass (Ken, at the printer):** pages, knob, quick menu, mesh cancelled and saved (the profile is in the
 phone's `printer.cfg`), tramming. On a dark screen a long hold wakes it at knob down and does nothing else, as intended.
 
-**Left:** Restart Printer from the quick menu (no restart in `klippy.log` since the install), the settings surviving an
-app restart, and step 8's print.
+Restart Printer from the quick menu came back `ready` and unhomed.
+
+The screen settings came back after a restart (Ken): a Klipper restart, as the app has run since the install, so a
+restart of the app itself is still unchecked on this build (it passed on `feat/dwin-control`'s).
+
+**Left:** step 8's print.
 
 **One change (Ken):** the switch keeps the grey track when on; only the knob takes the accent. Before, the whole track was
 accent with a dark knob. `addons_version` 41, so the app unpacks the new module. PC: the DWIN tests pass and `adv.png` is
-rewritten; CI and the phone are still to do.
+rewritten. CI run 52020542817 green; the APK is built (run 52020545611) and not yet on the phone.
+
+## Phase 5 at the printer: print and M112 (2026-12-26, Claude Sonnet 5.6)
+
+Same session, build 3 (`test/printer-session` at `7c4132c`, `addons_version` 41). Ken: the new switch looks good.
+Evidence: `test-data/2026-12-26-printer-print.log`.
+
+**Step 8: pass.** 57 min cold print from the knob. Tune opened on Babystep Z and a babystep moved the nozzle; pause and
+resume worked. No "Timer too close" or lost communication; `srtt` 5 to 11 ms; 194 bytes resent, 0 invalid. The screen
+went dark after 10 idle minutes. Then `M112` from Mainsail: the halted page, "Restart printer?", Cancel back to the
+halted page, Confirm, and Klipper came back with the screen connected (Ken: fine). The print and paused pages were not
+reported against their saved pictures.
+
+**Found (Ken):** on pause the percentage drops and "Left" jumps. Kalico's `display_status` forgets `M73` 5 s after the
+printer goes idle and reports the file position, which the screen then extrapolates from. In the file's first pass the
+two differ by up to 9 points, so early in a print "Left" can about double. The fix goes on `feat/dwin-control`.
+
+**Left:** step 9, a restart of the app itself on this build.

@@ -754,6 +754,10 @@ options, `[save_variables]` in `voxelab-aquila-kalico.cfg`. `addons_version` bum
 of at least 30 minutes started from the knob, link numbers as for the first GATE. Then `M112` from Mainsail and a
 restart from the knob. The screen settings must survive the phone app restarting.
 
+**Loosened** (Ken, 2026-12-25): the branch lands on the bed autotune that passed on the PC; the phone's autotune moves
+to the garage session. The 30-minute print is one cold pass of about 10 min, with the 57-minute cold run of the
+combined build as the long one. The second `M112` is dropped: it repeats step J's restarts.
+
 ## Risks
 
 - **Icon IDs.** `ICON_LOGO` is confirmed on the screen; the rest are taken from `common/dwin_set.h`, which
@@ -1872,3 +1876,21 @@ Guessed:
 - **The dropped text** also goes out for a job a shutdown dropped; the halted page replaces the wizard's.
 - **A restore that itself fails** (a shutdown during the move) reports its own error in place of the move's;
   `klippy.log` has both.
+
+### GATE 2 at the printer (2026-12-26, Ken at the printer; recorded by Claude Sonnet 5.6)
+
+Build 1 (`073fb64`, CI run 51659921828) with the phone's `printer.cfg` plus `[save_variables]`. Lines and saved
+settings: `test-data/2026-12-26-gate2.log`. **Not yet read by Opus.**
+
+- **Old firmware's halted page** (before flashing): after `M112` the screen said to `FIRMWARE_RESTART` from Mainsail.
+- **New firmware** (`20261225_205416`): flashed from the SD card, connected, `G28` fine.
+- **Restart from the knob:** after `M112` (`Shutdown due to webhooks request`) and after unplugging the cold hotend
+  thermistor (`MCU shutdown: ADC out of range`). The page read "Click to restart"; the popup's Cancel returned and
+  Confirm restarted.
+- **Info page:** as expected, except "Bed" reads the travel limits (252 x 245); in `open-issues.md`, left for later.
+- **Cold pass:** `gxp_cold_x9.gcode`, 617 s, stopped from the knob. No `Timer too close` or lost communication,
+  print stall 0, `srtt` 5 to 9 ms, 20 resent bytes, invalid bytes unchanged at 483 (they came with the last restart).
+  The screen went dark after 10 min and a knob turn woke it.
+- **Screen settings:** all four changed from the knob (timeout 5, brightness 200, sound off, reverse on) and still set
+  after an app restart, in `variables.cfg` and on the screen. Restored by Ken, sound left off.
+
