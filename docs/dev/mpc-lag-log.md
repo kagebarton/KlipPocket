@@ -861,3 +861,14 @@ warnings, the new values loaded. This was the first real run of the redesign's a
 
 `SAVE_CONFIG` commented out the four old lines in the phone's `[heater_bed]` and added the values to its autosave block; the
 mesh values are unchanged. `voxelab-aquila-kalico.cfg` on this branch now has the three new values.
+
+## G5: PETG loaded and extruded from the quick menu (2026-12-27, Claude Sonnet 5.6)
+
+Printer in the garage, build 4. **Pass** (Ken: extrude went fine). This closes the extrusion that the screen redesign's
+indoor check left open (it only reached "Hotend too cold").
+
+Target 240 from the screen; the hotend read 238.5 to 240.3 C once there. About 113 mm extruded in all. No shutdown, and no
+resent bytes at the end of the log.
+
+Ken found PLA still in the hotend and purged it. So G1, G2 and G3b, entered above as "hotend empty", ran with PLA left in the
+nozzle: nothing was fed, but the block was not clean.
