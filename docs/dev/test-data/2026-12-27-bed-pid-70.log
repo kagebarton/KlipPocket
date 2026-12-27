@@ -1,0 +1,33 @@
+# G4: bed PID autotune at 70 C from the screen's knob, 2026-12-27, build 4 (test/printer-session de8e28d).
+# Lines from the phone's klippy.log. Started 12:24:21, finished 13:04:27, saved 13:14:47.
+dwin_display: confirm_bedpid: 671 bytes, built in 2 ms, sent in 71 ms
+dwin_display: tune_running: 584 bytes, built in 2 ms, sent in 66 ms
+sample:1 pwm:1.0000 asymmetry:0.3422 tolerance:n/a
+sample:2 pwm:0.8825 asymmetry:0.3032 tolerance:n/a
+sample:3 pwm:0.7894 asymmetry:0.2543 tolerance:n/a
+sample:4 pwm:0.7183 asymmetry:0.2445 tolerance:0.2817
+sample:5 pwm:0.6559 asymmetry:0.1661 tolerance:0.2266
+sample:6 pwm:0.6161 asymmetry:0.0679 tolerance:0.1733
+sample:7 pwm:0.6002 asymmetry:0.0483 tolerance:0.1181
+sample:8 pwm:0.5891 asymmetry:0.0626 tolerance:0.0668
+sample:9 pwm:0.5752 asymmetry:0.0528 tolerance:0.0409
+sample:10 pwm:0.5636 asymmetry:0.0876 tolerance:0.0366
+sample:11 pwm:0.5450 asymmetry:0.0434 tolerance:0.0441
+sample:12 pwm:0.5360 asymmetry:0.0577 tolerance:0.0392
+sample:13 pwm:0.5243 asymmetry:0.0381 tolerance:0.0394
+sample:14 pwm:0.5167 asymmetry:0.0085 tolerance:0.0284
+sample:15 pwm:0.5150 asymmetry:0.0331 tolerance:0.0210
+sample:16 pwm:0.5084 asymmetry:0.0630 tolerance:0.0158
+Autotune: final: Kp=38.288953 Ki=0.518821 Kd=706.431183, secondary=False
+Autotune: final: Kp=38.288953 Ki=0.518821 Kd=706.431183
+PID parameters for 70.00°C: pid_Kp=38.289 pid_Ki=0.519 pid_Kd=706.431
+save_config: set [heater_bed] pid_version = 1
+save_config: set [heater_bed] pid_target = 70.00
+save_config: set [heater_bed] pid_tolerance = 0.0200
+save_config: set [heater_bed] control = pid
+save_config: set [heater_bed] pid_kp = 38.289
+save_config: set [heater_bed] pid_ki = 0.519
+save_config: set [heater_bed] pid_kd = 706.431
+dwin_display: tune_result: 801 bytes, built in 2 ms, sent in 79 ms
+SAVE_CONFIG to '<config>/printer.cfg' (backup in '<config>/config_backups/printer-20261227_131447.cfg')
+Start printer at Sun Dec 27 13:14:49 2026 (1798395289.7 10639.9)

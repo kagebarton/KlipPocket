@@ -849,3 +849,15 @@ Ken OK'd the change. `fan_ambient_transfer: 0.0654, 0.0887, 0.1018` in `voxelab-
 phone's own `printer.cfg`, that line only, uploaded through Moonraker. The printer was idle with both heater targets 0. After a
 Klipper restart: `ready`, no config warnings, and the loaded `[extruder]` setting is `[0.0654, 0.0887, 0.1018]`. Nothing was
 heated, so the half-fan value has not been re-checked in a hold.
+
+## G4: bed PID autotune at 70 C from the knob (2026-12-27, Claude Sonnet 5.6)
+
+Printer in the garage, build 4, started from the screen. Lines: `test-data/2026-12-27-bed-pid-70.log`.
+
+**Pass** (Ken: everything works). 40 minutes (12:24 to 13:04), 16 samples, tolerance 0.0158 (limit 0.02), power settling
+near 0.51, bed peak 73.2 C. No resent or invalid bytes and no print stall during the tune. Saved from the result page:
+`pid_kp` 38.289, `pid_ki` 0.519, `pid_kd` 706.431 (before: 54.26, 10.60, 185.22). Klipper restarted, `ready`, no config
+warnings, the new values loaded. This was the first real run of the redesign's autotune pages.
+
+`SAVE_CONFIG` commented out the four old lines in the phone's `[heater_bed]` and added the values to its autosave block; the
+mesh values are unchanged. `voxelab-aquila-kalico.cfg` on this branch now has the three new values.
