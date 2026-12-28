@@ -270,7 +270,8 @@ covered by Self-Review.
 
 1. Grid size and resolution, after T4 measures the phone.
 2. Whether a single calibrate run pins the plant (T2). If not, which fallback (§5).
-3. If upstream hasn't bumped Kalico to v2026.12 by T0: wait, or bump on the fork.
+3. ~~If upstream hasn't bumped Kalico to v2026.12 by T0: wait, or bump on the fork.~~ **Ruled (Ken, 2026-12-27): wait** for
+   upstream; no bump on the fork. T0 and T2 wait with it; the T1 refit does not.
 4. Whether to include the filament loss in the in-flight plan (Marlin leaves it out; kept out for
    now).
 5. Whether GATE 1 also runs the PLA start (210). Marlin never measured it at K0.05.
