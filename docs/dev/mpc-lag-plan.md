@@ -89,6 +89,9 @@ every MPC option.
 13. **Trust in the harness.** Its Marlin mode must reproduce the Marlin logs first. Before it
     ranks Phase 2 settings, it must replay the 150 C Kalico log within 0.6 K rms. Until then,
     rankings keep the Marlin margins (simulated overshoot at most 1.0 K per step, 1.5 K cold).
+    **Ruled (Ken, 2026-12-27): the margins stay although T1 passed**, until the refitted plants replay a
+    run they were not fitted to within 0.6 K. GATE 2's PETG start is the first such test: replay it
+    before any refit that includes it (log, "T1 read").
 14. **Hotend thermistor: beta 3950, as Marlin** (Ken, 2026-12-21). Kalico's `Generic 3950` is not
     Marlin's table 11: it reads 5.5 K lower at 150 C and 24.5 K lower at 240 C (log, "CHECK-150
     analysis"). A `[thermistor]` section with beta 3950 matches table 11 within 1 K, so the plant,
@@ -229,7 +232,8 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
 - **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
   15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
   First run 2026-12-27: failed on G2. **Passed 2026-12-27 on the refitted plants** (`fits/p7_L2.0`, `p7_L3.0`; log,
-  "T1 refit"). `rank.py` still ranks on the kit's plants: T2 moves it.
+  "T1 refit"), confirmed on review with decision 13's margins kept (log, "T1 read"). `rank.py` still ranks on the
+  kit's plants: T2 moves it. T2's ranking is a shortlist for the printer, not a final order.
 - **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
@@ -242,7 +246,7 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
 - **T4. Phone timing** (no heating): run the ranking on stored CHECK-150 data on the Redmi; the whole
   grid must finish within the hold.
 - **GATE 2** (Ken, garage): `MPC_TUNE_HOTEND` finishes within 30 min and saves; then the PETG start
-  meets decision 1 with the saved values. Then merge into `aquila`, with the `dwin-ui-plan.md`
+  meets decision 1 with the saved values. Replay that start on the p7 plants before any refit (decision 13). Then merge into `aquila`, with the `dwin-ui-plan.md`
   pointer and the DWIN "Later" note from P0.
 
 Reviews: L1, T2 and T3 get `/code-review high` (new algorithm, heater control); L3 and T0 are

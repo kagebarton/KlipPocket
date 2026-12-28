@@ -932,3 +932,39 @@ Scripts for the weight, bed-term and G3b tables: `.local/mpc/analysis-2026-12-27
   the 3 s delay does, and at x1 neither does. It is the
   choice to check first, and G1 and G2 are in the fit they are judged by, so the pass is in-sample.
 - `rank.py` is left on the kit's plants: moving it belongs to T2.
+
+## T1 read: passed as written, margins kept (2026-12-27, Claude Opus 5.6)
+
+Review of "T1 refit" at `6a4d645`. No printer run, no code change. 53 harness tests pass. Scripts:
+`.local/mpc/analysis-2026-12-27-t1-read/` on this computer, not committed.
+
+**Hold-out refits**, `refit.py`'s cost with the garage logs left in scaled to Marlin's total, best of 11 starts; closed-loop rms K,
+mean of noise seeds 1-3, L2.0 / L3.0:
+
+| fit | G1 repeat | G2 | G3b (never fitted) |
+|---|---|---|---|
+| p7 as committed | 0.41 / 0.48 | 0.55 / 0.53 | 0.82 / 0.84 |
+| without G2 | 0.42 / 0.44 | **1.27 / 1.24** (held out) | 0.69 / 0.69 |
+| without G1 | **0.78 / 0.76** (held out) | 0.68 / 0.65 | 1.21 / 1.16 |
+| garage logs only | 0.38 / 0.46 | 0.53 / 0.48 | 0.80 / 0.65 |
+
+**Weight.**
+
+- x1.86 is on the residual, so 3.5 on the squared cost. The two sets are one hotend (decision 7) under two firmwares, not two printers.
+- A fitted heater-power gain for the garage logs, at x1 (3 starts, 40 evaluations), comes out at 0.996: power is not why the sets disagree.
+- p7's minimum is not the usual one: from the starts tried here only p7 itself led to it (cost 73560 / 75344); the common minimum
+  (91113 / 86508) gives G1 0.52 / 0.52 and G2 0.56 / 0.55, so the pass does not hang on it.
+- `rank.py --mode kalico`, near grid, R 0.2673 only, best by key: x1.5 C18 M1 K0.05 D5.5; equal C16 M1 K0.07 D5; x3 C17 M2 K0.03 D5
+  (then C18 M1 K0.07 D5.5). PETG wait 26 s for each. Kit plants: C18 M1 K0.05 D5.5, 23 s.
+
+**G3b.** The full 0.5 s csv has the target set and the heater on between 34.86 and 35.37 s, so the 0.5 s shift in "T1 refit" (35.62 s) is
+not supported; 35.37 gives the same 0.83 / 0.85 as 35.12. At the same time after heater on, G3b reads 1.8 to 3.8 K below G1 from 5 to
+90 s. p7 L3.0 gives 0.4 to 0.9 K for their start and room temperatures.
+
+**Verdict:**
+
+1. Equal weight stays. It decides the pass, but hardly moves the ranking.
+2. T1 passes as written, in-sample. G3b is not one of GATE 1's logs, and much of its miss is variation between runs.
+3. The plants have not predicted a run they were not fitted to within 0.6 K. Ken ruled: decision 13's margins stay until they do.
+
+**Guessed:** none.
