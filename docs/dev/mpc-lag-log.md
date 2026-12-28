@@ -872,3 +872,63 @@ resent bytes at the end of the log.
 
 Ken found PLA still in the hotend and purged it. So G1, G2 and G3b, entered above as "hotend empty", ran with PLA left in the
 nozzle: nothing was fed, but the block was not clean.
+
+## T1 refit: both GATE 1 logs replay within 0.6 K (2026-12-27, Claude Sonnet 5.6)
+
+`aquila` merged in first (`692f59f`: X `rotation_distance` 40, G12). 752 app tests (8 skipped) and 48 harness tests passed on
+the PC; CI run 52198036133 green. No printer run.
+
+`pc-harness/mpc/refit.py` refits the kit's "p6" plant, structure unchanged, open loop on logged power: Marlin `cold1`, `steps1`,
+`real_start`, `real_petg_k05` and garage G1 repeat and G2. The two printers' logs count equally in the cost (garage samples
+x1.86). Heater delays 2.0 and 3.0 s, 12 starting points each. New fits: `pc-harness/mpc/fits/p7_L2.0.npy`, `p7_L3.0.npy`.
+
+**T1** (`replay_check.py`, seed settings, closed loop), rms / mean of simulation minus log, K. Seeds 1-5 in brackets:
+
+| run | p7 L2.0 | p7 L3.0 | kit p6 L2.0 / L3.0 |
+|---|---|---|---|
+| G1 repeat | **0.39** / -0.07 (0.37-0.42) | **0.49** / +0.00 (0.45-0.49) | 0.55 / 0.54 |
+| G2 | **0.54** / +0.12 (0.53-0.57) | **0.55** / +0.11 (0.50-0.55) | 1.51 / 1.55 |
+
+**The garage logs' weight decides it** (12 starts, delays 1, 2 and 3 s; rms at seed 1):
+
+| garage weight | G1 | G2 |
+|---|---|---|
+| x1 (per sample) | 0.63-0.72 | 0.66-0.77 |
+| x1.5 | 0.55-0.61 | 0.58-0.63 |
+| x1.86 (equal) | 0.39-0.49 | 0.54-0.57 |
+| x2 | 0.38-0.50 | 0.52-0.57 |
+| x3 | 0.38-0.44 | 0.49-0.57 |
+
+The x1 row is from delays 0 to 5 s with 4 starts. A bed term (the room seen by the hotend raised by a fitted share of bed -
+room) was tried at x1 and x2 and did not help G2 (0.64-0.87): left out.
+
+**Not fitted: G3b** to the end of its fan-off hold (a cold start to 240, `35.12:240`, room 16.0): p7 0.81 / 0.84, kit p6
+0.85 / 0.81, L2.0 / L3.0. The miss is the end of the full-power ramp (about +3 K at 80-90 s from `M109`); from 140 s on p7 is
+0.31 / 0.33. With the target 0.5 s later it is 0.65 / 0.67: the 2 s samples and the send time limit what this run can say.
+
+**What the refit costs on Marlin's side** (L2.0 / L3.0):
+
+| | p7 | kit p6 |
+|---|---|---|
+| `validate.py` `cold1`, closed loop rms K | 0.71 / 0.73 | 0.53 / 0.45 |
+| `validate.py` `steps1` | 0.65 / 0.65 | 0.56 / 0.54 |
+| PETG start at the Marlin values, `rank.py`'s worse of the two: wait, peak (measured 27.0 s, +1.5 K) | 30.3 s, +0.6 | 27.0 s, +0.9 |
+
+**G2's wait and peak** (measured 16.0 s, +0.0 K), seeds 1-5: p7 L2.0 16-17 s, -0.4 to +0.3; L3.0 16-20 s, -0.3 to +0.3. Kit:
+11-13 s, +0.3 to +0.9.
+
+The fit is partly on its bounds (`khb` 0.05, `Cb` 1, `A` 0.5), as the kit's is on others: the numbers describe the runs, not the
+hotend's parts.
+
+**Harness bugs fixed:** `kalico_loop.simulate` left its last tick unwritten when the run ended between two plant steps (G2's
+438.6 s: a garbage value in the replay; rank's 330 s PETG runs had one too, past anything they read). `replay_check.py` could
+not read `heat.py`'s csv (text `phase` column). 53 harness tests, among them T1 on both logs and both fits.
+
+Scripts for the weight, bed-term and G3b tables: `.local/mpc/analysis-2026-12-27-refit/` on this computer, not committed.
+
+**Guessed:**
+- "Refit the plants" is the same 11-parameter plant, delays 2 and 3 s as `rank.py` pairs them.
+- Equal weight per printer. The spec gives the logs, not their weights; Both pass from x1.86 to x3; at x1.5 only
+  the 3 s delay does, and at x1 neither does. It is the
+  choice to check first, and G1 and G2 are in the fit they are judged by, so the pass is in-sample.
+- `rank.py` is left on the kit's plants: moving it belongs to T2.

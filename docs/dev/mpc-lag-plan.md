@@ -228,7 +228,8 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
   hooks if they conflict. Test: `test_mpc_lag.py` and the full unit suite.
 - **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
   15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
-  First run 2026-12-27: failed on G2. Refit the plants, then repeat it on both logs.
+  First run 2026-12-27: failed on G2. **Passed 2026-12-27 on the refitted plants** (`fits/p7_L2.0`, `p7_L3.0`; log,
+  "T1 refit"). `rank.py` still ranks on the kit's plants: T2 moves it.
 - **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
