@@ -58,6 +58,13 @@ class PageRedraw(unittest.TestCase):
     def test_the_remembered_happy_hare_tab_loads_its_printers_on_reload(self):
         self.assertIn("if (tab === 'hh' && !mmu.printers && !mmu.busy) mmuOpen();", self.body("refresh()"))
 
+    def test_the_camera_stream_starts_only_on_the_camera_tab(self):
+        # a /api/camera reply or the WebRTC fallback can land after the user left the tab
+        start = self.body("startStream()").split("\n  }\n", 1)[0]
+        self.assertIn("if (tab !== 'camera') return;", start)
+        self.assertLess(start.index("tab !== 'camera'"), start.index("startWebRtc("))
+        self.assertLess(start.index("tab !== 'camera'"), start.index("startMjpeg()"))
+
 
 class PageTexts(unittest.TestCase):
     def test_generated_file_is_up_to_date(self):

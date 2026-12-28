@@ -10,9 +10,11 @@ object CameraFlash {
     fun isSupported(chars: CameraCharacteristics): Boolean =
         chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
-    fun isSupportedForSelectedCamera(context: Context): Boolean = try {
+    // [pinnedId] is the camera the user picked, null for auto. The ":camera"
+    // process passes its own copy: its Prefs are as they were when it started.
+    fun isSupportedForSelectedCamera(context: Context, pinnedId: String? = Prefs.cameraId): Boolean = try {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val id = CameraRules.resolveId(manager.cameraIdList.toList(), Prefs.cameraId) {
+        val id = CameraRules.resolveId(manager.cameraIdList.toList(), pinnedId) {
             try {
                 manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
                     CameraCharacteristics.LENS_FACING_EXTERNAL

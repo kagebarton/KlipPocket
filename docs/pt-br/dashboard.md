@@ -111,7 +111,7 @@ A aba **Configurações** tem as mesmas configurações da tela Configurações 
 ![A aba Câmera: toque na imagem para focar.](../images/dashboard/pt-br/camera.jpg)
 *A aba Câmera: toque na imagem para focar.*
 
-A aba **Câmera** mostra a imagem ao vivo da câmera do celular, o mesmo fluxo que Fluidd e Mainsail usam (com a rotação, resolução e zoom escolhidos). **Toque na imagem para focar** naquele ponto, como no app: o foco fica guardado até você apertar **Redefinir foco**. A imagem aparece quando a câmera está ligada e uma impressora está rodando (a câmera inicia junto); se estiver desligada, a aba oferece ligar. Sair da aba fecha a conexão, então o celular não codifica imagens para ninguém.
+A aba **Câmera** mostra a imagem ao vivo da câmera do celular, o mesmo fluxo que Fluidd e Mainsail usam (com a rotação, resolução e zoom escolhidos). **Toque na imagem para focar** naquele ponto, como no app: o foco fica guardado até você apertar **Redefinir foco**. A imagem aparece quando a câmera está ligada e uma impressora está rodando (a câmera inicia junto); se estiver desligada, a aba oferece ligar. A imagem vem por **WebRTC**, e por MJPEG quando o navegador não consegue reproduzir WebRTC ou ele não mostra imagem em 10 segundos; uma pequena etiqueta sob a imagem diz qual está tocando. Sair da aba fecha a conexão, e a câmera fecha logo depois se mais ninguém estiver assistindo (veja [Quando a câmera funciona](webcam.md#quando-a-câmera-funciona)), então o celular não codifica imagens para ninguém.
 
 ## Logs
 
@@ -155,7 +155,7 @@ Tudo em `/api` exige o cookie de sessão do login por PIN e, quando altera algo,
 cabeçalho `X-KlipPocket: 1`. Rotas do dashboard: `GET /api/dashboard` (aparelho,
 armazenamento, impressoras, MCUs, USB; muda devagar), `GET /api/metrics` (números ao
 vivo; a resposta é compartilhada se pedida mais de uma vez por segundo), `GET /api/logs`
-(fontes), `GET /api/logs/read?id=…` e `POST /api/logs/clear`; `GET`/`POST /api/settings` (a configuração é `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, sem `id` = todas as impressoras), `GET /api/printers/new` e `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (MJPEG multipart), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) e `POST /api/camera/focus/reset`. As rotas de firmware estão
+(fontes), `GET /api/logs/read?id=…` e `POST /api/logs/clear`; `GET`/`POST /api/settings` (a configuração é `{"key": …, "value": …}`), `POST /api/control` (`{"id": …, "action": "start"|"stop"}`, sem `id` = todas as impressoras), `GET /api/printers/new` e `POST /api/printers` (`{"name", "config", "autostart"}`), `GET /api/camera`, `GET /api/camera/stream` (MJPEG multipart), `POST /api/camera/webrtc` (a oferta WebRTC da página, repassada ao servidor de câmera), `POST /api/camera/focus` (`{"x": 0..1, "y": 0..1}`) e `POST /api/camera/focus/reset`. As rotas de firmware estão
 no [guia da página de firmware](firmware-web.md#para-desenvolvedores). O código fica em
 `app/src/main/java/ru/ytkab0bp/beamklipper/firmwareweb/` (`DashboardCollector` lê os
 números, `DashboardRules` tem as partes testadas na JVM) e a página em

@@ -52,6 +52,8 @@ object CameraResolutions {
     fun nameRes(resolution: Int): Int = when (resolution) {
         Prefs.CAMERA_RESOLUTION_MEDIUM -> R.string.CameraResolutionMedium
         Prefs.CAMERA_RESOLUTION_HIGH -> R.string.CameraResolutionHigh
+        Prefs.CAMERA_RESOLUTION_MEDIUM_4_3 -> R.string.CameraResolutionMedium43
+        Prefs.CAMERA_RESOLUTION_HIGH_4_3 -> R.string.CameraResolutionHigh43
         else -> R.string.CameraResolutionLow
     }
 }

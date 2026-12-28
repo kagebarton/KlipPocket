@@ -13,8 +13,9 @@ control it from the **Timelapse** page of Fluidd or Mainsail.
   a camera aimed at the printer — the phone's own camera or a USB webcam. See
   [webcam.md](webcam.md). The timelapse photos come from the camera server's
   snapshot address `http://127.0.0.1:8889/snapshot`, so nothing else has to be
-  configured for it. (If you registered a webcam in Fluidd/Mainsail, its
-  *Snapshot URL* must work too; `http://<phone-IP>:8889/snapshot` does.)
+  configured for it. (If you registered a webcam in Fluidd/Mainsail, MJPEG or
+  WebRTC, its *Snapshot URL* must work too, so give the full address
+  `http://<phone-IP>:8889/snapshot`, not just a path.)
 - The printer already running in Fluidd/Mainsail — see
   [getting-started.md](getting-started.md).
 

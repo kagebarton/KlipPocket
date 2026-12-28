@@ -3,7 +3,7 @@
 # Values are rounded the way they are drawn, so two snapshots differ in a key
 # exactly when that field would look different on the screen.
 
-from . import tram
+from . import mesh, tram, tune
 
 PRINTING_STATES = ("printing", "paused")
 # Remaining time is extrapolated from progress, which means nothing at first.
@@ -13,6 +13,8 @@ SHUTDOWN_MESSAGE = "Shut down - FIRMWARE_RESTART"
 # Marlin's MAX_ETEMP and MAX_BEDTEMP: a target at Klipper's max_temp (Marlin's
 # MAXTEMP) shuts down on its first overshoot.
 HOTEND_MARGIN, BED_MARGIN = 15, 10
+# printer.cfg writes a PID gain times this (heaters.py PID_PARAM_BASE).
+PID_PARAM_BASE = 255.0
 
 
 def _rounded(value):
@@ -25,7 +27,52 @@ def _whole_degrees(t):
     return int(t + 0.5)
 
 
-def read(printer, eventtime):
+def _control_value(control, name, scale=1.0, digits=4):
+    """A heater control's constant, rounded as the Control menu shows it, or
+    None if this control has none (a PID heater has no MPC constants). A list
+    (the fan's coefficients) gives its last, the full-fan one."""
+    value = getattr(control, name, None)
+    if isinstance(value, (list, tuple)):
+        value = value[-1] if value else None
+    return None if value is None else round(value * scale, digits) + 0.0
+
+
+def _tuning(printer):
+    """The values the heater menus show read-only: the bed's PID gains as
+    printer.cfg writes them, and the extruder's MPC constants."""
+    heaters = printer.lookup_object("heaters")
+    bed = heaters.lookup_heater("heater_bed").control
+    mpc = heaters.lookup_heater("extruder").control
+    return {
+        "bed_kp": _control_value(bed, "Kp", PID_PARAM_BASE, 3),
+        "bed_ki": _control_value(bed, "Ki", PID_PARAM_BASE, 3),
+        # Kd gets one decimal: with three, a value from 1000 up overflows its cells.
+        "bed_kd": _control_value(bed, "Kd", PID_PARAM_BASE, 1),
+        "mpc_power": _control_value(mpc, "const_heater_power"),
+        "mpc_capacity": _control_value(mpc, "const_block_heat_capacity"),
+        "mpc_response": _control_value(mpc, "const_sensor_responsiveness"),
+        "mpc_ambient": _control_value(mpc, "const_ambient_transfer"),
+        "mpc_fan": _control_value(mpc, "const_fan_ambient_transfer"),
+    }
+
+
+class LastM73:
+    """The running print's progress by its last M73. Kalico forgets that 5 s
+    after the printer goes idle, as on a pause, and reports the file position
+    until the next M73: points away, which moves "Left" a long way early on."""
+
+    _value = None
+
+    def progress(self, display_status, reported, printing):
+        """`reported` by display_status, or the held value while it has no M73."""
+        if not printing:
+            self._value = None
+        elif display_status.progress is not None:
+            self._value = reported
+        return reported if self._value is None else self._value
+
+
+def read(printer, eventtime, last_m73):
     def status(name):
         return printer.lookup_object(name).get_status(eventtime)
 
@@ -52,15 +99,22 @@ def read(printer, eventtime):
 
     shutdown = printer.is_shutdown()
 
-    progress = min(1.0, max(0.0, display["progress"]))
+    # A shutdown leaves print_stats paused: no print screen with a Resume.
+    printing = stats["state"] in PRINTING_STATES and not shutdown
+    progress = last_m73.progress(
+        printer.lookup_object("display_status"), display["progress"], printing)
+    progress = min(1.0, max(0.0, progress))
     # Extrapolated from the time spent extruding, since heat-up makes no progress.
     remaining = None
     if progress > MIN_PROGRESS:
         remaining = int(stats["print_duration"] * (1 - progress) / progress // 60)
 
     snap = {
-        # A shutdown leaves print_stats paused: no print screen with a Resume.
-        "printing": stats["state"] in PRINTING_STATES and not shutdown,
+        "printing": printing,
+        "halted": shutdown,
+        # Klipper's reason, for the halted page: its first line.
+        "halt_reason": (printer.get_state_message()[0].strip().split("\n")[0]
+                        if shutdown else ""),
         "paused": stats["state"] == "paused",
         "filename": stats["filename"] or "",
         "percent": int(progress * 100),
@@ -83,6 +137,7 @@ def read(printer, eventtime):
         # Klipper keeps as the gcode Z offset (the Z homing origin).
         "z_offset": _rounded(origin[2] - probe_z),
     }
+    snap.update(_tuning(printer))
     # An axis that is not homed has no position worth showing.
     for i, axis in enumerate("xyz"):
         snap[axis] = _rounded(position[i] - origin[i]) if axis in homed else None
@@ -93,7 +148,9 @@ def limits(printer, eventtime):
     """What the menus clamp to, read once: temperature tops, each axis's
     (minimum, maximum), the longest single extruder move and, if
     [screws_tilt_adjust] has the four screws, the nozzle positions of the
-    tramming moves (tram.nozzle_positions), else None."""
+    tramming moves (tram.nozzle_positions), else None, and whether the engine
+    has MPC (`mpc`), the config the macro that autotunes it (`mpc_tune`), and a
+    [bed_mesh] with the macro that probes it (`mesh`)."""
     heaters = printer.lookup_object("heaters")
     toolhead = printer.lookup_object("toolhead").get_status(eventtime)
     found = {
@@ -104,6 +161,12 @@ def limits(printer, eventtime):
     for i, axis in enumerate("xyz"):
         found[axis] = (toolhead["axis_minimum"][i], toolhead["axis_maximum"][i])
     screws = printer.lookup_object("screws_tilt_adjust", None)
+    # Kalico registers MPC_CALIBRATE for an MPC heater; stock Klipper has none.
+    gcode = printer.lookup_object("gcode")
+    found["mpc"] = "MPC_CALIBRATE" in gcode.ready_gcode_handlers
+    found["mpc_tune"] = printer.lookup_object("gcode_macro " + tune.MPC_MACRO, None) is not None
+    found["mesh"] = (printer.lookup_object("bed_mesh", None) is not None
+                     and printer.lookup_object("gcode_macro " + mesh.MACRO, None) is not None)
     found["tram"] = None
     if screws is not None and len(screws.screws) == len(tram.CORNERS):
         found["tram"] = tram.nozzle_positions(

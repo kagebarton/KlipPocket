@@ -59,6 +59,9 @@ Fluidd/Mainsail: a través de la propia lista de webcams de Moonraker. Activa el
 servidor de cámara y añádelo una vez a Fluidd o Mainsail (la configuración se
 comparte entre ambos) y Obico lo detectará automáticamente — guía completa con
 capturas: [`webcam.md`](webcam.md).
+Tanto si la cámara que añadiste es la MJPEG como la WebRTC, Obico toma su
+instantánea de la **Snapshot URL** de esa entrada, así que ponla completa
+(`http://<IP-del-dispositivo>:8889/snapshot`), no solo la ruta.
 
 La vista previa en tiempo real por WebRTC de Obico (mediante un proceso
 `janus-gateway` incluido y `ffmpeg`) **no** está disponible aquí — ambos son

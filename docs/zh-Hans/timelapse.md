@@ -6,7 +6,7 @@ KlipPocket 内置了 Moonraker-timelapse 组件。打印过程中它会在每一
 
 ## 你需要准备
 
-- **开启摄像头服务器**（设置 → 摄像头 → *启用摄像头服务器*），并让摄像头对准打印机——可以是手机自带摄像头或 USB 摄像头。参见 [webcam.md](webcam.md)。延时摄影的照片来自摄像头服务器的快照地址 `http://127.0.0.1:8889/snapshot`，因此无需再做其他配置。（如果你在 Fluidd/Mainsail 中添加了摄像头，它的 *Snapshot URL* 也必须可用；`http://<手机IP>:8889/snapshot` 可用。）
+- **开启摄像头服务器**（设置 → 摄像头 → *启用摄像头服务器*），并让摄像头对准打印机——可以是手机自带摄像头或 USB 摄像头。参见 [webcam.md](webcam.md)。延时摄影的照片来自摄像头服务器的快照地址 `http://127.0.0.1:8889/snapshot`，因此无需再做其他配置。（如果你在 Fluidd/Mainsail 中添加了摄像头（MJPEG 或 WebRTC），它的 *Snapshot URL* 也必须可用，所以请写完整地址 `http://<手机IP>:8889/snapshot`，不能只写路径。）
 - 打印机已经在 Fluidd/Mainsail 中正常运行——参见 [getting-started.md](getting-started.md)。
 
 ## 1. 启用延时摄影宏

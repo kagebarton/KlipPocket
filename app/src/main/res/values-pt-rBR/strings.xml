@@ -63,6 +63,8 @@
     <string name="CameraResolutionLow">Baixa (640×480) — ideal para remoto/OctoEverywhere</string>
     <string name="CameraResolutionMedium">Média (1280×720)</string>
     <string name="CameraResolutionHigh">Alta (1920×1080) — ideal em uma rede local forte</string>
+    <string name="CameraResolutionMedium43">Média 4:3 (1280×960)</string>
+    <string name="CameraResolutionHigh43">Alta 4:3 (1440×1080)</string>
     <string name="OctoEverywhereDescription">O companion do OctoEverywhere está rodando em segundo plano…</string>
     <string name="RemoteAccess">Acesso remoto</string>
     <string name="LinkOctoEverywhere">Vincular impressora</string>

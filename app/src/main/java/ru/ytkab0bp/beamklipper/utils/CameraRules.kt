@@ -1,5 +1,7 @@
 package ru.ytkab0bp.beamklipper.utils
 
+import android.hardware.camera2.CaptureResult
+import java.io.InputStream
 import kotlin.math.sqrt
 
 // Camera choices and math, free of Camera2 types so they can be unit-tested.
@@ -29,6 +31,30 @@ object CameraRules {
         val diagonal = sqrt(sensorWidthMm * sensorWidthMm + sensorHeightMm * sensorHeightMm)
         if (diagonal <= 0f) return null
         return Math.round(focalMm * (43.27f / diagonal))
+    }
+}
+
+// What a change of camera settings asks of the running camera.
+enum class SettingsChange { NONE, ZOOM, REOPEN }
+
+// The four settings the camera server follows, as one value that can travel
+// from the app to the ":camera" process. [cameraId] null means "auto".
+data class CameraSettings(
+    val cameraId: String?,
+    val rotation: Int,
+    val width: Int,
+    val height: Int,
+    val zoom: Float
+) {
+    companion object {
+        // A new camera or size needs the camera opened again; a zoom step only
+        // a new request; the rotation is read for every frame, so it needs
+        // nothing beyond the new value.
+        fun change(old: CameraSettings, new: CameraSettings): SettingsChange = when {
+            old.cameraId != new.cameraId || old.width != new.width || old.height != new.height -> SettingsChange.REOPEN
+            old.zoom != new.zoom -> SettingsChange.ZOOM
+            else -> SettingsChange.NONE
+        }
     }
 }
 
@@ -114,9 +140,145 @@ class JpegQualityController(
     }
 }
 
-// The HTTP the camera server speaks: an MJPEG stream and single snapshots.
+// A small pool of frame-sized buffers (arrays, or direct ByteBuffers), so a frame costs
+// no allocation at 30 fps. Buffers come back from several threads, libwebrtc's among
+// them, sometimes after the call that took them has returned.
+class FrameBufferPool<T : Any>(
+    private val max: Int = 3,
+    private val allocate: (Int) -> T,
+    private val sizeOf: (T) -> Int
+) {
+    private val free = ArrayDeque<T>()
+
+    // A pooled buffer of exactly [size] bytes, else a new one. Buffers of any other
+    // size are left over from another resolution and are dropped.
+    @Synchronized
+    fun take(size: Int): T {
+        free.removeAll { sizeOf(it) != size }
+        return if (free.isEmpty()) allocate(size) else free.removeLast()
+    }
+
+    // Keeps at most [max] buffers; the rest are left to the garbage collector.
+    @Synchronized
+    fun give(buffer: T) {
+        if (free.size < max) free.addLast(buffer)
+    }
+}
+
+// A JPEG's output stream that lends out its backing array, so a frame is not
+// copied again to be sent. The frame is the first size() bytes of [bytes].
+class JpegOutput(initial: Int) : java.io.ByteArrayOutputStream(initial) {
+    val bytes: ByteArray get() = buf
+}
+
+// A few JPEG outputs to reuse, so a frame costs no new array (it grew from 256 KB
+// to the frame's size every time). Outputs come back from several threads, the
+// viewers' among them, sometimes after the call that took them has returned.
+class JpegOutputPool(private val max: Int = 2) {
+    private val free = ArrayDeque<JpegOutput>()
+
+    // An empty pooled output, else a new one.
+    @Synchronized
+    fun take(): JpegOutput {
+        val out = if (free.isEmpty()) JpegOutput(INITIAL_BYTES) else free.removeLast()
+        out.reset()
+        return out
+    }
+
+    // Keeps at most [max] outputs; the rest are left to the garbage collector.
+    @Synchronized
+    fun give(out: JpegOutput) {
+        if (free.size < max) free.addLast(out)
+    }
+
+    private companion object {
+        const val INITIAL_BYTES = 256 * 1024
+    }
+}
+
+// How long the camera stays open after the last viewer leaves. A stream viewer
+// that reconnects soon, or the next page load, finds it still open; periodic
+// snapshots (timelapse, Obico, OctoEverywhere) keep it open between them, so
+// each one does not pay for a cold open.
+object CameraDemand {
+    const val STREAM_GRACE_MS = 10_000L
+    const val SNAPSHOT_GRACE_MS = 60_000L
+
+    // Whether someone watches: a stream or snapshot client, a WebRTC peer, or the
+    // torch on. The torch counts only on a camera with a flash: the pref can be
+    // set for one without (a macro, or the app while the server is down), and
+    // would keep the camera open with nothing lit. [hasFlash] is asked only then.
+    fun isWanted(clients: Boolean, webRtcStreaming: Boolean, torchOn: Boolean, hasFlash: () -> Boolean): Boolean =
+        clients || webRtcStreaming || (torchOn && hasFlash())
+
+    // [lastSnapshotAt] is on the same clock as [now]; null when there was none.
+    // A snapshot "in the future" (clock quirk) counts as just taken.
+    fun closeDelayMs(now: Long, lastSnapshotAt: Long?): Long {
+        if (lastSnapshotAt == null) return STREAM_GRACE_MS
+        val snapshotLeft = (lastSnapshotAt + SNAPSHOT_GRACE_MS - now).coerceAtMost(SNAPSHOT_GRACE_MS)
+        return maxOf(STREAM_GRACE_MS, snapshotLeft)
+    }
+
+    // A camera that failed (refused, lost, or in error) while someone watches is
+    // opened again at once, then after 5 s, the wait doubling up to 60 s. Once it
+    // has run for RETRY_RESET_MS, the next failure starts over at once.
+    const val RETRY_FIRST_WAIT_MS = 5_000L
+    const val RETRY_MAX_WAIT_MS = 60_000L
+    const val RETRY_RESET_MS = 10_000L
+
+    // [failuresBefore] counts the failures before this one since the last reset.
+    fun retryDelayMs(failuresBefore: Int): Long =
+        if (failuresBefore <= 0) 0L
+        else minOf(RETRY_MAX_WAIT_MS, RETRY_FIRST_WAIT_MS shl (failuresBefore - 1).coerceAtMost(4))
+
+    // A snapshot that gets no frame within this long is answered 503 instead of
+    // waiting for good. A cold open with its exposure wait takes under 3 s.
+    const val SNAPSHOT_TIMEOUT_MS = 10_000L
+
+    // A snapshot of a camera that has just opened would be dark: auto-exposure
+    // takes a few seconds to converge, and the first frames show the sensor's
+    // starting guess. A snapshot waits until the camera reports a settled
+    // exposure, or this long after the session started, whichever is first.
+    const val EXPOSURE_WAIT_MAX_MS = 2000L
+
+    // [aeState] is CONTROL_AE_STATE of a capture result; null when the camera does
+    // not report it (some USB webcams), which cannot be waited for.
+    fun exposureSettled(aeState: Int?, msSinceConfigured: Long): Boolean = when (aeState) {
+        null,
+        CaptureResult.CONTROL_AE_STATE_CONVERGED,
+        CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED,
+        CaptureResult.CONTROL_AE_STATE_LOCKED -> true
+        else -> msSinceConfigured >= EXPOSURE_WAIT_MAX_MS
+    }
+}
+
+// A value made on first use and kept. A create that throws (such as an
+// UnsatisfiedLinkError from a native library) leaves it null for good, and is
+// not tried again.
+class OnceOrNull<T : Any>(private val create: () -> T) {
+    @Volatile private var value: T? = null
+    private var tried = false
+
+    // The value, made by the first caller; the others wait for it.
+    @Synchronized
+    fun get(): T? {
+        if (!tried) {
+            tried = true
+            value = try { create() } catch (_: Throwable) { null }
+        }
+        return value
+    }
+
+    // The value if it was made, else null. Never makes it, and never waits for
+    // a make in progress: the per-frame check must not stall the camera thread.
+    fun peek(): T? = value
+}
+
+// The HTTP the camera server speaks: an MJPEG stream, single snapshots and the
+// WebRTC signaling.
 object CameraHttp {
     private val PATH = Regex("GET ([^\\r\\n]+) HTTP/1\\.[0-1]")
+    private val REQUEST = Regex("([A-Z]+) ([^\\r\\n ]+) HTTP/1\\.[0-1]")
     private const val CORS = "Access-Control-Allow-Origin: *\r\n"
 
     // Fluidd/Mainsail's webcam viewer runs on another origin (their own
@@ -133,9 +295,60 @@ object CameraHttp {
     fun framePartHeader(size: Int): String =
         "--camera-frame\r\nContent-Type: image/jpeg\r\nContent-Length: $size\r\n\r\n"
 
+    const val MAX_LINE = 2048
+
+    // One line of the request, read a byte at a time so nothing past it is
+    // consumed: the headers and body stay in the socket for whoever handles
+    // the request. Bytes map to chars one to one. Null for end of stream
+    // before any byte, or a line longer than [MAX_LINE]; a stalled or broken
+    // socket throws its IOException.
+    fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString().trimEnd('\r')
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            if (sb.length >= MAX_LINE) return null
+            sb.append(c.toChar())
+        }
+    }
+
+    const val MAX_HEADERS = 8 * 1024
+
+    // The headers after the request line, names lower-cased, read up to the
+    // blank line and no further, so the body stays in the socket. Null when
+    // they run past [MAX_HEADERS] or a line past [MAX_LINE], or the stream ends
+    // before the blank line.
+    fun readHeaders(input: InputStream): Map<String, String>? {
+        val headers = HashMap<String, String>()
+        var total = 0
+        while (true) {
+            val line = readLine(input) ?: return null
+            if (line.isEmpty()) return headers
+            total += line.length + 2
+            if (total > MAX_HEADERS) return null
+            val colon = line.indexOf(':')
+            if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+        }
+    }
+
+    // The method of a request line, e.g. "POST"; null if it is not one.
+    fun requestMethod(requestLine: String?): String? {
+        if (requestLine == null) return null
+        return REQUEST.find(requestLine)?.groupValues?.get(1)
+    }
+
+    // A request for the WebRTC signaling, whatever its method, so that a stray
+    // GET can be answered with a 405 instead of getting the MJPEG stream.
+    fun isWebRtcRequest(requestLine: String?): Boolean {
+        val target = REQUEST.find(requestLine ?: return false)?.groupValues?.get(2) ?: return false
+        return target.substringBefore('?') == "/webrtc"
+    }
+
     // One frame is requested by "GET /snapshot ..." or by the webcam-style
     // "GET /webcam/?action=snapshot"; anything else ("/", "/webcam/?action=stream",
-    // a missing request line, ...) gets the stream.
+    // ...) gets the stream. A request with no line at all is closed before it
+    // gets here.
     fun isSnapshotRequest(requestLine: String?): Boolean {
         if (requestLine == null) return false
         val target = PATH.find(requestLine)?.groupValues?.get(1) ?: return false
@@ -182,4 +395,36 @@ object CameraHttp {
         return "HTTP/1.0 $code $reason\r\nConnection: close\r\nCache-Control: no-cache, private\r\n" +
             CORS + "Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n" + body
     }
+
+    private fun reason(code: Int) = when (code) {
+        200 -> "OK"
+        204 -> "No Content"
+        400 -> "Bad Request"
+        404 -> "Not Found"
+        405 -> "Method Not Allowed"
+        411 -> "Length Required"
+        413 -> "Payload Too Large"
+        503 -> "Service Unavailable"
+        else -> "Internal Server Error"
+    }
+
+    // A complete answer. The CORS header is on every one, errors included:
+    // without it a browser cannot read the status (Mainsail's STUN fallback
+    // depends on reading a 500). Content-Length counts bytes, not characters.
+    private fun answer(code: Int, contentType: String?, extraHeaders: String, body: String): ByteArray {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val type = if (contentType == null) "" else "Content-Type: $contentType\r\n"
+        val head = "HTTP/1.0 $code ${reason(code)}\r\nConnection: close\r\nCache-Control: no-cache, private\r\n" +
+            CORS + extraHeaders + type + "Content-Length: ${bytes.size}\r\n\r\n"
+        return head.toByteArray(Charsets.ISO_8859_1) + bytes
+    }
+
+    fun jsonResponse(body: String): ByteArray = answer(200, "application/json", "", body)
+
+    // A plain-text answer: an error, with the reason as its text.
+    fun statusResponse(code: Int): ByteArray = answer(code, "text/plain", "", reason(code))
+
+    // The answer to a browser's CORS preflight for the signaling POSTs.
+    fun preflightResponse(): ByteArray =
+        answer(204, null, "Access-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\n", "")
 }

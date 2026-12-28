@@ -24,12 +24,63 @@ UVC conectada mediante OTG o un hub.
 3. **Rotación de la cámara** recorre 0°/90°/180°/270°, para un teléfono montado
    de lado o al revés.
 
-La imagen se sirve en `http://<IP-del-dispositivo>:8889/` (transmisión) y
+La imagen se sirve en `http://<IP-del-dispositivo>:8889/` (transmisión MJPEG),
+`http://<IP-del-dispositivo>:8889/webrtc` (WebRTC) y
 `http://<IP-del-dispositivo>:8889/snapshot` (un solo JPEG), con independencia del
 puerto en el que estén funcionando Fluidd/Mainsail. Las direcciones al estilo
 webcam `http://<IP-del-dispositivo>:8889/webcam/?action=stream` y
 `http://<IP-del-dispositivo>:8889/webcam/?action=snapshot` responden con la misma
 transmisión e instantánea, para las herramientas que las esperan.
+
+### Qué sirve cada dirección
+
+- **MJPEG** (`/`) es una sucesión de imágenes JPEG. Todos los navegadores y
+  herramientas lo reproducen, pero usa mucho ancho de banda, y crece con la
+  resolución.
+- **WebRTC** (`/webrtc`) es vídeo H.264 enviado por UDP dentro de tu red local.
+  Usa menos ancho de banda que MJPEG con el mismo tamaño. Fluidd y Mainsail lo
+  reproducen con su tipo de servicio WebRTC de camera-streamer, y el
+  [Dashboard](dashboard.md) lo reproduce por sí solo.
+- **Snapshot** (`/snapshot`) es un solo JPEG. Lo usan el timelapse, Obico y las
+  demás herramientas que quieren una sola imagen.
+
+Las dos transmisiones están siempre activas mientras **Activar servidor de
+cámara** esté activado; no hay interruptor para ninguna.
+
+### Cuándo funciona la cámara
+
+El servidor de cámara sigue en marcha mientras **Activar servidor de cámara**
+esté activado, pero la **cámara solo está abierta mientras alguien mira**. Si
+nadie mira, la cámara del teléfono está cerrada. Mirar es cualquiera de estas
+cosas:
+
+- un **espectador de la transmisión**: un espectador MJPEG o WebRTC, la pestaña
+  de vista previa de la app o la pestaña Camera del Dashboard;
+- una **instantánea**: una foto del timelapse, una instantánea de Obico o una
+  dirección abierta en un navegador;
+- el **flash** encendido (ver [Flash](#flash-luz-del-teléfono)).
+
+La cámara se cierra **10 segundos después de que se va el último espectador de
+la transmisión**, y **60 segundos después de la última instantánea**. Un
+espectador WebRTC que desaparece sin avisar (un portátil cerrado, por ejemplo)
+se da por ausente tras unos 15 segundos, así que la cámara se cierra unos 25
+segundos después. Las instantáneas que llegan con menos de 60 segundos de
+diferencia, como las de un timelapse o de Obico, mantienen la cámara abierta
+entre una y otra en lugar de abrirla para cada imagen.
+
+Conviene saber:
+
+- **Una pestaña del navegador abierta mantiene la cámara encendida.** Una
+  pestaña de Mainsail o Fluidd que muestra la cámara cuenta como espectador
+  mientras siga abierta; ciérrala si quieres que la cámara descanse.
+- **Una instantánea tras un descanso tarda hasta unos 2 segundos.** La cámara
+  tiene que abrirse y dejar que se estabilice la exposición, para que la primera
+  imagen no salga oscura. Las transmisiones empiezan al instante y se aclaran.
+- **WebRTC se carga con su primer espectador.** La biblioteca WebRTC se carga la
+  primera vez que alguien pide `/webrtc`; si nunca usas WebRTC, nunca se carga.
+- **Los ajustes de cámara se aplican sin reiniciar la cámara.** Cambiar la
+  fuente de cámara, la rotación, la resolución o el zoom surte efecto en el
+  servidor de cámara en marcha, y la imagen cambia con ellos.
 
 ### Pestaña de vista previa en vivo
 
@@ -52,8 +103,7 @@ impresora en marcha.
 realmente admite** — el ultra gran angular de un teléfono, el teleobjetivo y una
 webcam USB informan cada uno de límites distintos — y la lista se actualiza al
 cambiar la fuente de cámara. Si una cámara no tiene zoom, la fila muestra «No
-compatible con esta cámara». Cambiar el zoom reinicia brevemente el servidor de
-cámara.
+compatible con esta cámara».
 
 <p align="center"><img src="../images/camera-settings-zoom.png" alt="Ajustes de la cámara con la nueva fila Zoom de la cámara" width="288"></p>
 
@@ -169,7 +219,7 @@ aparece en ambas.
 | Campo | Valor |
 |---|---|
 | Name | lo que quieras, p. ej. «USB Cam» |
-| Service | `MJPEG-Streamer` |
+| Service | `MJPEG Stream` (en Mainsail: `MJPEG-Streamer`) |
 | Stream URL | `http://<IP-del-dispositivo>:8889/` (o `http://<IP-del-dispositivo>:8889/webcam/?action=stream`) |
 | Snapshot URL | `http://<IP-del-dispositivo>:8889/snapshot` (o `http://<IP-del-dispositivo>:8889/webcam/?action=snapshot`) |
 
@@ -190,8 +240,41 @@ el dashboard de Mainsail tras añadirla una vez en Fluidd:
 OctoEverywhere también detecta automáticamente esta misma webcam una vez
 configurada aquí — consulta [`octoeverywhere.md`](octoeverywhere.md).
 
+### Añadir la cámara WebRTC
+
+KlipPocket no añade ninguna cámara a la configuración de Moonraker por ti, así
+que la cámara WebRTC se añade a mano, igual que la MJPEG. En Fluidd
+(**Cameras → + Add Camera**) o en Mainsail (**Machine → Webcams**), con el tipo
+de servicio que ambos rotulan como WebRTC de camera-streamer:
+
+| Campo | Valor |
+|---|---|
+| Name | lo que quieras, p. ej. «USB Cam WebRTC» |
+| Service | `WebRTC (camera-streamer)` |
+| Stream URL | `http://<IP-del-dispositivo>:8889/webrtc` |
+| Snapshot URL | `http://<IP-del-dispositivo>:8889/snapshot` |
+
+- **Pon la URL de la instantánea completa**, con la IP del teléfono, no solo la
+  ruta. El timelapse y Obico toman la instantánea de la entrada de la cámara, así
+  que una URL de instantánea ausente o incompleta los detiene.
+- Mantén la cámara MJPEG como segunda cámara, o abre la existente y cambia su
+  tipo de servicio y sus URL.
+- Las dos URL llevan la dirección del teléfono. Dale al teléfono una **dirección
+  fija** (una reserva DHCP en tu router) para que no dejen de funcionar cuando
+  el router asigne otra. Si la dirección cambia igualmente, edita las URL de la
+  cámara.
+
 ## Solución de problemas
 
+- **El recuadro de la cámara WebRTC se queda en negro (Fluidd/Mainsail), o el
+  Dashboard muestra «MJPEG» bajo la imagen en lugar de «WebRTC»:** WebRTC envía
+  el vídeo por UDP entre el teléfono y el navegador, así que comprueba que
+  ambos están en la misma red local, que el router o un cortafuegos no bloquea
+  el UDP entre ellos y que no hay una VPN activa en el dispositivo del
+  navegador. El Dashboard pasa solo a MJPEG tras 10 segundos sin imagen.
+- **La cámara dejó de funcionar al cambiar la dirección del teléfono:** edita
+  las URL de transmisión e instantánea de la cámara en Fluidd/Mainsail, o dale
+  al teléfono una dirección fija en tu router.
 - **Fluidd/Mainsail rechaza la webcam / muestra un error, pero la URL de la
   transmisión funciona bien en una pestaña normal del navegador o con `curl`:**
   era un fallo real (ya corregido) en el que `/snapshot` enviaba un
