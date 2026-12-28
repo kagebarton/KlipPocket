@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the MPC lag harness (mpc-lag-plan.md section 3.2): fetch the tuning kit and make a venv for it.
 # Usage: setup.sh [dest-dir]     (default: <repo>/.local/mpc)
-# Then:  <dest>/venv/bin/python -I <dest>/mpc-tuning/validate.py fits/p6_L3.0.npy
+# Then:  <dest>/venv/bin/python <dest>/mpc-tuning/validate.py fits/p6_L3.0.npy
 # The kit is mpc-tuning/ on kagebarton/MriscocProUI, branch KT-Sep-2026-MPC-side. It is pinned to the commit
 # below so the baseline can't move under us; set KIT_REV to try another. Fetched over SSH (no HTTPS credentials).
 set -euo pipefail

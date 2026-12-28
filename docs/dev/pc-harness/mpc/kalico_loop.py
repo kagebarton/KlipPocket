@@ -176,7 +176,7 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, roo
     control = mc.ControlMPC(profile, heater, load_clean=False, register=False)
 
     n_steps = int(round(tmax / dt))
-    n_ticks = int(tmax / tick + 1e-9) + 1
+    n_ticks = int((n_steps - 1) * dt / tick + 1e-9) + 1  # only the ticks the plant steps reach
     state = np.array([start, start, start, start, room], float)  # heater, block, side mass, sensor, environment
     ring = np.zeros(delay + 1)
     pos = 0

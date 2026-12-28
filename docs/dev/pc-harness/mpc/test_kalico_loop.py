@@ -80,6 +80,13 @@ def test_pwm_lands_one_tick_later_and_small_changes_are_held():
     assert h.mcu_pwm.calls[-1][1] == 0.0
 
 
+def test_every_tick_is_simulated_when_the_run_ends_between_steps():
+    """438.6 s is a tick time past the last 0.08 s plant step: it must not be left as an unwritten slot."""
+    run = kl.simulate(kl.load_fit("p6_L2.0.npy"), dict(C=16.0, R=0.2673, A=0.0654), [(0.0, 150.0)], 438.6)
+    assert run["t_tick"][-1] <= run["t_plant"][-1]
+    assert np.all((run["smoothed"] > 0) & (run["smoothed"] < 300))
+
+
 def test_release_rule_of_kalico_m109():
     tick = 0.3
     t = np.arange(0, 100, tick)
@@ -136,6 +143,23 @@ def test_replay_reproduces_the_check150_analysis(plant, generic, start, expected
     )
     got = [(rms, mean) for _, rms, mean in replay_check.windows(t, err)]
     assert np.array(got) == pytest.approx(np.array(expected), abs=0.03)
+
+
+GATE1_RUNS = [  # test-data file, t_end, room, schedule (when the targets were sent)
+    ("2026-12-26-mpc-g1-repeat.log", 399.2, 14.6, [(0.21, 240.0)]),
+    ("2026-12-27-mpc-g2.log", 438.6, 12.3, [(0.63, 120.0), (327.34, 240.0)]),
+]
+
+
+@pytest.mark.parametrize("plant", ["p7_L2.0.npy", "p7_L3.0.npy"])
+@pytest.mark.parametrize("name, t_end, room, schedule", GATE1_RUNS)
+def test_refitted_plants_replay_gate1_within_t1s_limit(plant, name, t_end, room, schedule):
+    """T1 (mpc-lag-plan.md section 4): GATE 1's garage logs, at the seed settings, at most 0.6 K rms."""
+    rows = replay_check.load_run(os.path.join(mpc_stub.REPO, "docs", "dev", "test-data", name))
+    setting = dict(C=17.0, R=0.2673, A=0.0654, D=6.0, M=1.0, K=0.03)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fits", plant)
+    _, err = replay_check.replay(rows, path, setting, schedule, t_end, room=room)
+    assert np.sqrt(np.mean(err**2)) <= 0.6
 
 
 def test_generic_3950_reading_of_the_beta_3950_plant():

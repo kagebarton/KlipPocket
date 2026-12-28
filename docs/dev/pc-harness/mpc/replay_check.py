@@ -3,10 +3,14 @@
 Usage: replay_check.py <run> <t_end s> C R A D M K <time:target> ... [--room C] [--start C] [--generic-3950]
   e.g. CHECK-150:
     replay_check.py run1.csv 508 17 0.2673 0.0654 6 1 0.03 0:150 365.3:160 --room 20.3 --generic-3950
-<run> is check150.py's csv (t_s, target_c, temp_c, power) or the test-data log trimmed from it (its first run is
-read). The run must start with a cold hotend: the plant starts at one temperature throughout, by default the
-first logged one, and the room is taken to be the same unless --room says otherwise. The logged temperature is
-Kalico's smoothed reading, compared with the loop's smoothed reading at each tick.
+  G2 (T1; the times are when M104 S120 and M104 S240 were sent):
+    replay_check.py 2026-12-27-mpc-g2.log 438.6 17 0.2673 0.0654 6 1 0.03 0.63:120 327.34:240 --room 12.3
+--plants: fit files to run on instead of the kit's two, by path (refit.py's).
+<run> is check150.py's csv (t_s, target_c, temp_c, power), heat.py's (t_s, phase, hotend_c, hotend_target,
+hotend_duty, ...) or a test-data log trimmed from either (its first run is read). The run must start with a cold
+hotend: the plant starts at one temperature throughout, by default the first logged one, and the room is taken to
+be the same unless --room says otherwise. The logged temperature is Kalico's smoothed reading, compared with the
+loop's smoothed reading at each tick.
 --generic-3950: the run was recorded on `sensor_type: Generic 3950` (CHECK-150), while the plant fits are on
 beta 3950. The plant is then read through the Generic 3950 curve, so the controller sees what it saw on the day;
 targets and errors stay on the log's scale.
@@ -27,13 +31,20 @@ SPLITS = (65.0, 125.0, 365.0)  # heat-up, the knee, the hold, then whatever foll
 
 def load_run(path: str) -> np.ndarray:
     """Rows of (t_s, target_c, temp_c, power): everything under the first header, up to a second one."""
-    rows, headers = [], 0
+    rows, columns = [], None
     with open(path) as f:
         for line in f:
             if line.startswith("t_s,"):
-                headers += 1
-            elif headers == 1 and line[:1].isdigit():
-                rows.append([float(x) for x in line.split(",")])
+                if columns:
+                    break
+                names = line.strip().split(",")
+                heat = "hotend_c" in names
+                wanted = ("t_s", "hotend_target", "hotend_c", "hotend_duty") if heat else (
+                    "t_s", "target_c", "temp_c", "power")
+                columns = [names.index(name) for name in wanted]
+            elif columns and line[:1].isdigit():
+                cells = line.split(",")
+                rows.append([float(cells[i]) for i in columns])
     return np.array(rows)
 
 
@@ -73,11 +84,13 @@ def main() -> None:
     ap.add_argument("--room", type=float, help="default: the start temperature")
     ap.add_argument("--start", type=float, help="hotend at t = 0, on the log's scale; default: the first logged")
     ap.add_argument("--generic-3950", action="store_true", help="the run was recorded on Generic 3950")
+    ap.add_argument("--plants", nargs="+", default=PLANTS)
     a = ap.parse_intermixed_args()
     setting = dict(zip("CRADMK", a.setting))
     schedule = [tuple(map(float, item.split(":"))) for item in a.schedule]
     rows = load_run(a.run)
-    for plant in PLANTS:
+    for plant in a.plants:
+        plant = os.path.abspath(plant) if os.path.exists(plant) else plant
         t, err = replay(rows, plant, setting, schedule, a.t_end, a.room, a.start, a.generic_3950)
         worst = np.abs(err).argmax()
         print(f"{plant}: max |err| {abs(err[worst]):.2f} K at t={t[worst]:.0f} s")
