@@ -4,10 +4,9 @@
 
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
-- `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). The seed values' 150 C run on the printer passed (2026-12-26). Until it lands, `aquila`'s `printer.cfg` differs from the phone's (MPC, timelapse; Ken accepted this 2026-12-26) and the phone keeps build 4: an `aquila` build stops Klipper on the MPC lines. Merge `aquila` in first.
 - `feat/dwin-split`: move the DWIN screen to its own repo, `kagebarton/klipper-dwin-display`, and sync a copy back (`dwin-split-plan.md`). Planned 2026-12-29, not built; the repo does not exist yet.
 
-**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). Code comments and entries that cite these plans mean those.
+**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). MPC dead time and side mass is `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (its log is `mpc-lag-log.md`). Code comments and entries that cite these plans mean those.
 
 ## Issues
 
@@ -141,3 +140,23 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   filament change" from Creality's profile; without it Orca also runs the swap before the first layer. The wipe after a swap
   is skipped once the print is about 5 mm tall, because it is done at Z1. `PRIME` compares preset names: two colours of one
   preset count as the same, and filament changed by hand is not seen unless `SET_NOZZLE_FILAMENT` is run.
+
+## MPC: the auto-tune from the PC is the next feature
+
+- **Where:** `docs/dev/pc-harness/mpc/` (`refit.py`, `rank.py`), and `heat.py` with `test_heat.py`, still only in
+  `.local/printer-session/` on Ken's PC.
+- **What:** one command that heats, logs, fits, ranks and tries the best settings after a hotend change (Ken,
+  2026-12-29). Large; its own branch `feat/mpc-autotune`, planned before it is built. The brief is §7 of
+  `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md`.
+- **Until then:** `MPC_CALIBRATE` (console or knob) fits a model without dead time or side mass, and saving it sets
+  both to 0, which replaces the values that passed on the printer.
+
+## MPC: the dead-time and side-mass hooks are fork-only, so a Kalico bump must re-apply them
+
+- **Where:** `klippy/extras/control_mpc.py`, `heaters.py` and `mpc_lag.py`, in both `app/src/main/kalico/` and
+  `app/src/main/assets/kalico/`.
+- **What:** there is no Kalico PR (Ken, 2026-12-29; `mpc-lag-plan.md` decision 19). Merging v2026.12.00 gives two
+  conflicts in `control_mpc.py`, both "keep both sides", and none in `heaters.py`.
+- **At every Kalico bump:** run `docs/dev/pc-harness/mpc/setup.sh`, then
+  `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc/test_mpc_lag.py`. These tests are not in the Gradle
+  suite, so CI does not catch a change in behaviour.
