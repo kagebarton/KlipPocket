@@ -1,0 +1,83 @@
+# mpc-autotune A4, the GATE 1 run, 2026-12-29, on the PC only. Harness at 39dafec, kit 0fa1a6e69, noise seeds 1-5.
+# Scripts: .local/mpc/gate1/{gate1.py,why.py,loose.py} in the feat/mpc-autotune worktree on this PC, not committed.
+# Totals are M104 S240 to M109's release, s; peaks are K over (dip: under) target, the worse of the two plants.
+
+## refit.py --out .local/mpc/gate1/fit G1-repeat:14.6:399.2 G2:12.3:438.6
+L 2.0 wrms 0.587 0.3206 1.127 0.05 0.079 15 14.41 0.7363 -0.1174 0.03243 28.53 0.2612
+   2026-12-26-mpc-g1-repeat.log: open loop rms 0.32 mean +0.03
+   2026-12-27-mpc-g2.log: open loop rms 0.34 mean +0.09
+L 3.0 wrms 0.470 0.3228 8.82 7.134 0.07142 10.4 7.609 0.4533 -0.09349 0.0152 73.65 0.2401
+   2026-12-26-mpc-g1-repeat.log: open loop rms 0.21 mean -0.02
+   2026-12-27-mpc-g2.log: open loop rms 0.23 mean +0.10
+
+## gate1.py
+replay rms at the seed settings, K (limit 0.6):
+  fit_L3.0.npy mpc-g1-repeat 0.47  mpc-g2 0.45
+  fit_L2.0.npy mpc-g1-repeat 0.40  mpc-g2 0.46
+two-run: 236 of 780 within the caps; 109 dropped by the neighbour check before three were found
+p7: 256 of 780 within the caps; 100 dropped by the neighbour check before three were found
+
+pick 1: C16 M2 K0.05 D6 R0.2673
+  two-run pass 5/5  total 61.4-62.4 mean 61.6  wait 16.0-17.0  peaks: petg +0.61 cold +0.36 up +0.71 dip 0.63  up_rel 25-26
+          rank 98 of 236 (key 66.4, shared by 11 from rank 93); robust True
+  p7      pass 5/5  total 60.4-62.4 mean 61.2  wait 15.0-17.0  peaks: petg +0.43 cold +0.37 up +0.58 dip 0.75  up_rel 24-25
+          rank 110 of 256 (key 65.2, shared by 8 from rank 104); robust True
+
+pick 2: C18 M2 K0.03 D6.5 R0.2673
+  two-run pass 5/5  total 61.4-64.4 mean 62.6  wait 16.0-19.0  peaks: petg +0.68 cold +0.44 up +0.53 dip 0.64  up_rel 25-26
+          rank 102 of 236 (key 66.4, shared by 11 from rank 93); robust True
+  p7      pass 5/5  total 61.4-65.4 mean 63.2  wait 16.0-20.0  peaks: petg +0.39 cold +0.51 up +0.46 dip 0.81  up_rel 24-25
+          rank 139 of 256 (key 66.2, shared by 7 from rank 134); robust True
+
+pick 3: C17 M2 K0.05 D6.5 R0.2673
+  two-run pass 5/5  total 61.4-63.4 mean 62.4  wait 16.0-18.0  peaks: petg +0.55 cold +0.41 up +0.83 dip 0.65  up_rel 25-26
+          rank 112 of 236 (key 66.6, shared by 11 from rank 104); robust True
+  p7      pass 5/5  total 61.4-63.4 mean 62.0  wait 16.0-18.0  peaks: petg +0.29 cold +0.26 up +0.48 dip 0.85  up_rel 24-25
+          rank 147 of 256 (key 66.4, shared by 7 from rank 141); robust True
+
+p7 best 1: C18 M1 K0.05 D6 R0.2673
+  two-run pass 5/5  total 60.4-62.4 mean 61.2  wait 15.0-17.0  peaks: petg +0.22 cold +0.71 up +0.91 dip 0.65  up_rel 23-24
+          rank 48 of 236 (key 65.0, shared by 4 from rank 45); robust False
+  p7      pass 5/5  total 59.4-62.4 mean 60.2  wait 14.0-17.0  peaks: petg +0.04 cold +0.54 up +0.63 dip 0.74  up_rel 22-23
+          rank 50 of 256 (key 63.8, shared by 9 from rank 44); robust True
+
+p7 best 2: C16 M1 K0.05 D6.5 R0.35
+  two-run pass 5/5  total 60.4-61.4 mean 61.2  wait 15.0-16.0  peaks: petg +0.45 cold +0.52 up +0.88 dip 0.62  up_rel 24-26
+          rank 70 of 236 (key 65.6, shared by 7 from rank 66); robust False
+  p7      pass 5/5  total 59.4-60.4 mean 60.0  wait 14.0-15.0  peaks: petg +0.29 cold +0.51 up +0.69 dip 0.87  up_rel 23-24
+          rank 89 of 256 (key 64.2, shared by 14 from rank 80); robust True
+
+p7 best 3: C18 M1 K0.03 D6 R0.2673
+  two-run pass 5/5  total 61.4-63.4 mean 61.8  wait 16.0-18.0  peaks: petg +0.39 cold +0.67 up +0.77 dip 0.64  up_rel 23-25
+          rank 92 of 236 (key 66.2, shared by 12 from rank 81); robust False
+  p7      pass 5/5  total 60.4-64.4 mean 61.8  wait 15.0-19.0  peaks: petg +0.18 cold +0.52 up +0.50 dip 0.76  up_rel 22-23
+          rank 103 of 256 (key 65.0, shared by 4 from rank 100); robust True
+
+seed: C17 M1 K0.03 D6 R0.2673
+  two-run pass 5/5  total 62.4-65.4 mean 63.4  wait 17.0-20.0  peaks: petg +0.41 cold +0.65 up +0.58 dip 0.60  up_rel 24-25
+          rank 129 of 236 (key 67.4, shared by 8 from rank 124); robust True
+  p7      pass 5/5  total 62.4-87.4 mean 68.2  wait 17.0-42.0  peaks: petg +0.11 cold +0.41 up +0.41 dip 0.55  up_rel 23-24
+          rank 158 of 256 (key 67.0, shared by 1 from rank 158); robust True
+
+## why.py
+two-run: 109 dropped, 52 of them outside the caps themselves on some seed; caps broken: {'up_max': 107, 'petg_peak': 61, 'down_under': 15, 'cold_max': 10}
+  key at rank 1/10/50/112: 62.6 63.8 65.2 66.6
+  C17 M1 K0.03 D5 R0.2673    key 62.6  total over seeds 58.4-59.4 mean 59.0  petg +0.58 up +1.37 dip 0.63  fails {'up_max': 17, 'petg_peak': 5}
+  C17 M2 K0.03 D5 R0.2673    key 62.6  total over seeds 58.4-58.4 mean 58.4  petg +0.93 up +1.40 dip 0.81  fails {'up_max': 20, 'petg_peak': 14, 'down_under': 2}
+  C17 M3 K0.03 D5 R0.2673    key 62.6  total over seeds 58.4-58.4 mean 58.4  petg +1.00 up +1.29 dip 1.05  fails {'up_max': 18, 'down_under': 8, 'petg_peak': 15, 'cold_max': 10}
+  C17 M2 K0.05 D5.5 R0.2673  key 62.8  total over seeds 58.4-59.4 mean 58.8  petg +1.13 up +1.22 dip 0.73  fails {'up_max': 16, 'petg_peak': 14}
+  C18 M0 K0 D5 R0.2673       key 63.6  total over seeds 59.4-62.4 mean 60.2  petg +0.22 up +1.15 dip 0.67  fails {'up_max': 13}
+  two-run rank 1 on p7: pass 4/5  total 57.4-58.4 mean 57.8  wait 12.0-13.0  peaks: petg +0.56 cold +0.46 up +1.13 dip 0.86  up_rel 21-21
+p7: 100 dropped, 49 of them outside the caps themselves on some seed; caps broken: {'up_max': 88, 'down_under': 89, 'petg_peak': 60, 'cold_max': 1}
+  key at rank 1/10/50/103: 60.4 61.6 63.8 65.0
+  C18 M1 K0.03 D5 R0.2673    key 60.4  total over seeds 56.4-57.4 mean 56.6  petg +0.77 up +1.07 dip 0.92  fails {'up_max': 17, 'down_under': 10, 'petg_peak': 7}
+  C18 M2 K0.03 D5 R0.2673    key 60.4  total over seeds 56.4-56.4 mean 56.4  petg +1.06 up +1.08 dip 1.19  fails {'up_max': 18, 'down_under': 22, 'petg_peak': 15}
+  C18 M2 K0.05 D5.5 R0.2673  key 60.6  total over seeds 56.4-57.4 mean 56.6  petg +1.14 up +1.06 dip 0.97  fails {'up_max': 11, 'petg_peak': 15, 'down_under': 11}
+  C18 M1 K0.1 D5.5 R0.2673   key 61.4  total over seeds 57.4-58.4 mean 57.6  petg +0.39 up +1.16 dip 0.93  fails {'up_max': 11, 'down_under': 5, 'petg_peak': 1}
+  C16 M1 K0.1 D5 R0.2673     key 61.6  total over seeds 57.4-58.4 mean 58.2  petg +0.35 up +1.14 dip 1.04  fails {'up_max': 15, 'down_under': 8, 'petg_peak': 1}
+
+## loose.py
+200 of 256 pass on all five seeds
+  C18 M1 K0.05 D5.5 R0.2673  mean total 58.0
+  C18 M1 K0.05 D6.5 R0.35    mean total 58.0
+  C18 M1 K0.03 D5.5 R0.2673  mean total 58.4

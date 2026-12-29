@@ -2,7 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2026-12-29): planned, nothing built.** Next step: Phase 1, on the PC, up to GATE 1. GATE 1 decides whether the rest is built.
+**Status (2026-12-29): Phase 1 built, A4's numbers logged.** Next step: GATE 1 (Opus reads, Ken confirms). It decides whether the rest
+is built.
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.

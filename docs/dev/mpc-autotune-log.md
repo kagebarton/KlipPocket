@@ -1,3 +1,90 @@
 # Results log: tune MPC from the PC after a hotend change
 
 Append-only. The spec is `mpc-autotune-plan.md`; section names below refer to its steps.
+
+## A1. The heat script and its tests (2026-12-29, Claude Sonnet 5.6)
+
+No printer run in A1 to A4. Commit `7061200`. `heat.py` and `test_heat.py` moved from `.local/printer-session/`; the diff is the default
+log folder (now `<repo>/.local/mpc/logs/`) and the docstring line naming it. The tests are unchanged: 28 passed, 11 subtests, 41 s.
+Harness baseline before A1 (`setup.sh`, kit `0fa1a6e69`): 53 passed.
+
+## A2. refit.py on any set of runs (2026-12-29, Claude Sonnet 5.6)
+
+Commit `f3d12fb`. With the old run list (four Marlin logs, G1 repeat, G2), delays 2 and 3 s, 84 s on 16 cores:
+
+| | largest relative difference from p7 in any entry | G1 repeat rms K | G2 rms K |
+|---|---|---|---|
+| L2.0 | 6.8e-06 | 0.39 | 0.54 |
+| L3.0 | 2.2e-05 | 0.49 | 0.55 |
+
+## A3. rank.py by the time from M104 to release (2026-12-29, Claude Sonnet 5.6)
+
+Commit `39dafec`. At the default scenario, `rank.py --mode kalico` on the near grid gives the same 780 settings and the same first seven
+metrics as before the change; the new column is `petg_total`. The seed, room 12.3, `M104` S240 at 327 s, approach 45.4 s, seeds 1-5:
+every wait in 15-19 s (`test_rank.py`). All harness tests after A3: 88 passed, 11 subtests, 2 min.
+
+## A4. The gate run: picks from two runs, judged on p7 (2026-12-29, Claude Sonnet 5.6)
+
+Data: `test-data/2026-12-29-mpc-autotune-gate1.log`. Plants fitted at delays 2 and 3 s from the G1 repeat and G2 alone. Scenario: G2's
+approach 45.4 s, room 12.3, `M104` S240 at 327 s. A 0.0622. Near grid (780 settings), centre C 16, R 0.2673.
+
+**The two-run plants.** Replay at the seed settings, rms K (limit 0.6): L3.0 0.47 (G1 repeat) / 0.45 (G2); L2.0 0.40 / 0.46. L2.0 has
+`khb` 0.05 and `tau` 15 on their bounds.
+
+**Picking**, on each pair of plants: the grid in `rank.py`'s key order (noise seed 1), then the first three whose neighbours all stay
+within the caps on seeds 1-5.
+
+| plants | within the caps on seed 1 | dropped before three were found | of those, over a cap themselves on some seed |
+|---|---|---|---|
+| two-run | 236 of 780 | 109 | 52 |
+| p7 | 256 of 780 | 100 | 49 |
+
+**The picks and p7's own**, seeds 1-5; total mean (range) in s; peaks K: PETG / cold / 220 to 240 / dip under 220.
+
+| | C M K D R | two-run total | two-run peaks | p7 total | p7 peaks | rank two-run ; p7 |
+|---|---|---|---|---|---|---|
+| pick 1 | 16 2 0.05 6 0.2673 | 61.6 (61.4-62.4) | 0.61 / 0.36 / 0.71 / 0.63 | 61.2 (60.4-62.4) | 0.43 / 0.37 / 0.58 / 0.75 | 98 ; 110 |
+| pick 2 | 18 2 0.03 6.5 0.2673 | 62.6 (61.4-64.4) | 0.68 / 0.44 / 0.53 / 0.64 | 63.2 (61.4-65.4) | 0.39 / 0.51 / 0.46 / 0.81 | 102 ; 139 |
+| pick 3 | 17 2 0.05 6.5 0.2673 | 62.4 (61.4-63.4) | 0.55 / 0.41 / 0.83 / 0.65 | 62.0 (61.4-63.4) | 0.29 / 0.26 / 0.48 / 0.85 | 112 ; 147 |
+| p7 best 1 | 18 1 0.05 6 0.2673 | 61.2 (60.4-62.4) | 0.22 / 0.71 / 0.91 / 0.65 | 60.2 (59.4-62.4) | 0.04 / 0.54 / 0.63 / 0.74 | 48 ; 50 |
+| p7 best 2 | 16 1 0.05 6.5 0.35 | 61.2 (60.4-61.4) | 0.45 / 0.52 / 0.88 / 0.62 | 60.0 (59.4-60.4) | 0.29 / 0.51 / 0.69 / 0.87 | 70 ; 89 |
+| p7 best 3 | 18 1 0.03 6 0.2673 | 61.8 (61.4-63.4) | 0.39 / 0.67 / 0.77 / 0.64 | 61.8 (60.4-64.4) | 0.18 / 0.52 / 0.50 / 0.76 | 92 ; 103 |
+| seed | 17 1 0.03 6 0.2673 | 63.4 (62.4-65.4) | 0.41 / 0.65 / 0.58 / 0.60 | 68.2 (62.4-87.4) | 0.11 / 0.41 / 0.41 / 0.55 | 129 ; 158 |
+
+- All three picks pass every cap on p7 on all five seeds, and their neighbours do too. So does the seed. p7's bests 1-3 pass the
+  neighbour check on p7, not on the two-run plants.
+- **Ranks** are places among the settings within the caps on seed 1, of 236 and 256. Ties are wide: pick 1 shares its two-run key with
+  10 others. Releases come from 1 s polls, so totals step in whole seconds, and grid order decides within a tie.
+
+**Pick 1 on p7, mean total 61.2 s, against three readings of "p7's own best":**
+
+| p7's best taken as | setting | mean total | pick 1 slower by |
+|---|---|---|---|
+| its first robust pick (as above) | C18 M1 K0.05 D6 R0.2673 | 60.2 | 1.0 |
+| fastest within the caps itself on all five seeds (200 of 256), neighbours not asked | C18 M1 K0.05 D5.5 R0.2673 | 58.0 | 3.2 |
+| rank 1 on seed 1, over `up_max` and `petg_peak` itself | C18 M1 K0.03 D5 R0.2673 | 56.6 | 4.6 |
+
+**The top of the two-run list** (total seeds 1-5; the peaks the worst of them; `up` is the 220 to 240 step, cap 1.0, PETG cap 1.0):
+
+| setting | total mean | PETG / up |
+|---|---|---|
+| C17 M1 K0.03 D5 | 59.0 | 0.58 / 1.37 |
+| C17 M2 K0.03 D5 | 58.4 | 0.93 / 1.40 |
+| C17 M3 K0.03 D5 | 58.4 | 1.00 / 1.29 |
+| C17 M2 K0.05 D5.5 | 58.8 | 1.13 / 1.22 |
+| C18 M0 K0 D5 | 60.2 | 0.22 / 1.15 |
+
+The first of them on p7: passes 4 of 5 seeds, total 57.4-58.4, `up` +1.13.
+
+**For the script (B3):** checking one candidate at a time took about 6 of the gate run's 7 minutes; `robust.over_seeds` on a whole batch
+is several times faster.
+
+**Guessed** (A1 to A4):
+- A2: the output names are `fit_L<L>.npy` in `--out`; e0 and m0 are NaN without `steps1`; Marlin logs stay an option, as reproducing
+  p7 needs them.
+- A3: `rank.py` also takes `--soak`, which §3 doesn't list but its test needs. `--centre C R` gives C-2 to C+2 and R, 1.31 R (the old
+  grid's two values), so it isn't centred in R. Marlin mode keeps its key, and the default scenario is still Marlin's. `robust.py` now
+  takes a candidate with no side mass, and its positional usage line, which never worked, is gone.
+- A4: room and `M104` time are G2's as well as the approach. The grid is at its default centre, as no calibration exists yet. "As `rank`
+  would" and "p7's own best" are the picking above, and "slower" compares mean `M104`-to-release. The scripts stay in `.local/`, as the
+  spec gives A4 no commit but this entry.
