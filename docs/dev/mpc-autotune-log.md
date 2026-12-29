@@ -88,3 +88,24 @@ is several times faster.
 - A4: room and `M104` time are G2's as well as the approach. The grid is at its default centre, as no calibration exists yet. "As `rank`
   would" and "p7's own best" are the picking above, and "slower" compares mean `M104`-to-release. The scripts stay in `.local/`, as the
   spec gives A4 no commit but this entry.
+
+## GATE 1 read (2026-12-29, Claude Opus 5.6)
+
+Same data file, from "Added by the GATE 1 read". Ken's confirmation is not in yet.
+
+**Ruling 8 on A4's numbers.** `gate1.py` run again gives the same output, line for line. The three picks are within every cap on p7
+on seeds 1-5. Pick 1 is 1.0, 3.2 or 4.6 s slower than p7's best, by the three readings of it.
+
+**The grid's centre.** A4 used today's C 16, R 0.2673. Kalico's calibration maths on the four plants gives R 0.13-0.16 and C 15-19.6, by
+sensor noise (0 to 0.2 K), so `rank`'s grid would hold neither R 0.2673 nor the seed. A4's picking repeated from two such centres:
+
+| centre C, R | robust picks (C M K D R) | p7 total mean, s | worst p7 peaks K: PETG / cold / 220 to 240 / dip | p7's fastest on seed 1, s |
+|---|---|---|---|---|
+| 19.5, 0.16 | 21.5 3 0.1 5 0.16; 19.5 3 0.1 4.5 0.16; 20.5 3 0.07 4.5 0.16 | 57.0; 57.6; 58.6 | 0.55 / 0.35 / 0.99 / 0.79 | 55.4 |
+| 17.4, 0.14 | 19.4 3 0.07 5 0.1833; 17.4 3 0.07 4.5 0.1833; 17.4 3 0.1 5 0.1833 | 58.0; 58.6; 59.0 | 0.56 / 0.35 / 0.37 / 0.85 | 56.4 |
+
+All six pass 5/5 on both pairs of plants. All six have M 3, the grid's largest; three have K 0.1, also its largest.
+
+**A.** The seed's 87.4 s in A4 comes from A 0.0622: the printer and §2 have 0.0654. A4's picks on p7, 20 noise seeds, worst total at A 0.0591 /
+0.0622 / 0.0654: pick 1 63.4 / 62.4 / 61.4; pick 2 87.4 (one seed; the next is under 72.4) / 66.4 / 64.4; pick 3 64.4 / 63.4 / 62.4. Pick 1
+goes over the 1.0 K step cap on 1 seed of 20 at A 0.0622 (1.03 K on p7, 1.24 K on the two-run plants).

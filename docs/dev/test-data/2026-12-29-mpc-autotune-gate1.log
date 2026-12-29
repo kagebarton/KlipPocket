@@ -81,3 +81,71 @@ p7: 100 dropped, 49 of them outside the caps themselves on some seed; caps broke
   C18 M1 K0.05 D5.5 R0.2673  mean total 58.0
   C18 M1 K0.05 D6.5 R0.35    mean total 58.0
   C18 M1 K0.03 D5.5 R0.2673  mean total 58.4
+
+# Added by the GATE 1 read, same day, same harness. Scripts beside the others: centre.py, p7best.py, calib.py, tail.py.
+
+## calib.py: Kalico's own calibration maths on a simulated full-power heat-up to 200 C, room 12.3 (means of 10 noise seeds)
+sensor noise 0 K:    C 19.5-19.6  R 0.155-0.160   (all four plants)
+sensor noise 0.05 K: C 18.7       R 0.147-0.157
+sensor noise 0.10 K: C 17.3-17.5  R 0.128-0.140
+sensor noise 0.20 K: C 15.1-15.6  R 0.130-0.137
+peak after the heater goes off: 215-217 C
+
+## centre.py 19.5 0.16 and 17.4 0.14: A4's picking from the two-run plants, grid centred there, A 0.0622
+centre (19.5, 0.16) R grid [0.16, 0.2095] 637 of 780 within caps on seed 1
+  rank 1: (19.5, 3, 0.1, 4.0, 0.16) key 60.2
+  pick (21.5, 3, 0.1, 5.0, 0.16) rank 32
+     two pass 5/5  total 57.4-62.4 mean 58.6  wait 12.0-17.0  peaks: petg +0.53 cold +0.39 up +0.48 dip 0.51  up_rel 20-20
+     p7  pass 5/5  total 56.4-57.4 mean 57.0  wait 11.0-12.0  peaks: petg +0.34 cold +0.15 up +0.99 dip 0.79  up_rel 19-20
+  pick (19.5, 3, 0.1, 4.5, 0.16) rank 44
+     two pass 5/5  total 58.4-62.4 mean 59.6  wait 13.0-17.0  peaks: petg +0.58 cold +0.47 up +0.43 dip 0.60  up_rel 20-21
+     p7  pass 5/5  total 57.4-58.4 mean 57.6  wait 12.0-13.0  peaks: petg +0.34 cold +0.20 up +0.65 dip 0.68  up_rel 19-20
+  pick (20.5, 3, 0.07, 4.5, 0.16) rank 65
+     two pass 5/5  total 58.4-64.4 mean 60.0  wait 13.0-19.0  peaks: petg +0.70 cold +0.39 up +0.48 dip 0.56  up_rel 20-20
+     p7  pass 5/5  total 57.4-60.4 mean 58.6  wait 12.0-15.0  peaks: petg +0.55 cold +0.35 up +0.79 dip 0.73  up_rel 19-20
+centre (17.4, 0.14) R grid [0.14, 0.1833] 698 of 780 within caps on seed 1
+  rank 1: (19.4, 2, 0.05, 4.0, 0.1833) key 60.2
+  pick (19.4, 3, 0.07, 5.0, 0.1833) rank 31
+     two pass 5/5  total 58.4-60.4 mean 59.2  wait 13.0-15.0  peaks: petg +0.67 cold +0.38 up +0.52 dip 0.69  up_rel 21-22
+     p7  pass 5/5  total 57.4-58.4 mean 58.0  wait 12.0-13.0  peaks: petg +0.56 cold +0.35 up +0.36 dip 0.75  up_rel 20-21
+  pick (17.4, 3, 0.07, 4.5, 0.1833) rank 34
+     two pass 5/5  total 59.4-60.4 mean 59.6  wait 14.0-15.0  peaks: petg +0.61 cold +0.47 up +0.54 dip 0.59  up_rel 22-23
+     p7  pass 5/5  total 58.4-59.4 mean 58.6  wait 13.0-14.0  peaks: petg +0.52 cold +0.31 up +0.29 dip 0.85  up_rel 21-22
+  pick (17.4, 3, 0.1, 5.0, 0.1833) rank 38
+     two pass 5/5  total 59.4-60.4 mean 59.8  wait 14.0-15.0  peaks: petg +0.66 cold +0.38 up +0.53 dip 0.60  up_rel 23-24
+     p7  pass 5/5  total 58.4-59.4 mean 59.0  wait 13.0-14.0  peaks: petg +0.46 cold +0.23 up +0.37 dip 0.78  up_rel 21-23
+
+## p7best.py, the same two grids ranked on p7 itself
+centre (19.5, 0.16) 615 within caps; fastest seed-1 total 55.4
+   (19.5, 3, 0.07, 5.0, 0.2095) pass 3/5  total 55.4-56.4 mean 56.0  wait 10.0-11.0  peaks: petg +1.08 cold +1.07 up +0.75 dip 0.99  up_rel 19-20
+   (20.5, 3, 0.05, 5.0, 0.2095) pass 2/5  total 55.4-56.4 mean 56.2  wait 10.0-11.0  peaks: petg +0.89 cold +0.86 up +0.89 dip 1.09  up_rel 19-20
+   (21.5, 3, 0.07, 5.5, 0.2095) pass 4/5  total 55.4-56.4 mean 55.8  wait 10.0-11.0  peaks: petg +0.99 cold +0.93 up +0.84 dip 1.13  up_rel 19-20
+   (21.5, 3, 0.1, 6.0, 0.2095) pass 3/5  total 55.4-56.4 mean 55.8  wait 10.0-11.0  peaks: petg +1.14 cold +0.71 up +0.75 dip 0.93  up_rel 20-21
+   (17.5, 2, 0.03, 4.0, 0.2095) pass 3/5  total 56.4-57.4 mean 57.2  wait 11.0-12.0  peaks: petg +0.32 cold +0.41 up +1.02 dip 1.15  up_rel 19-20
+   (18.5, 2, 0.07, 4.5, 0.2095) pass 3/5  total 56.4-56.4 mean 56.4  wait 11.0-11.0  peaks: petg +0.95 cold +0.38 up +1.10 dip 1.05  up_rel 19-20
+   (19.5, 1, 0.03, 4.5, 0.2095) pass 3/5  total 56.4-57.4 mean 56.6  wait 11.0-12.0  peaks: petg +0.13 cold +0.37 up +1.20 dip 0.74  up_rel 19-20
+   (19.5, 2, 0.03, 4.5, 0.2095) pass 3/5  total 56.4-57.4 mean 56.6  wait 11.0-12.0  peaks: petg +0.46 cold +0.42 up +1.16 dip 0.93  up_rel 19-20
+centre (17.4, 0.14) 752 within caps; fastest seed-1 total 56.4
+   (17.4, 2, 0.1, 4.0, 0.1833) pass 5/5  total 56.4-57.4 mean 57.2  wait 11.0-12.0  peaks: petg +0.31 cold +0.41 up +0.89 dip 0.87  up_rel 19-20
+   (18.4, 2, 0.07, 4.0, 0.1833) pass 3/5  total 56.4-57.4 mean 56.6  wait 11.0-12.0  peaks: petg +0.42 cold +0.38 up +1.10 dip 0.90  up_rel 19-20
+   (18.4, 3, 0.05, 4.0, 0.1833) pass 5/5  total 56.4-57.4 mean 56.8  wait 11.0-12.0  peaks: petg +0.57 cold +0.58 up +0.84 dip 0.92  up_rel 19-20
+   (18.4, 3, 0.07, 4.0, 0.1833) pass 2/5  total 56.4-56.4 mean 56.4  wait 11.0-11.0  peaks: petg +0.88 cold +0.85 up +1.12 dip 1.06  up_rel 19-20
+   (19.4, 2, 0.07, 4.5, 0.1833) pass 5/5  total 56.4-58.4 mean 57.0  wait 11.0-13.0  peaks: petg +0.21 cold +0.36 up +0.91 dip 0.74  up_rel 19-20
+   (19.4, 2, 0.1, 4.5, 0.1833) pass 3/5  total 56.4-57.4 mean 56.6  wait 11.0-12.0  peaks: petg +0.53 cold +0.47 up +1.08 dip 0.91  up_rel 19-20
+   (19.4, 3, 0.07, 4.5, 0.1833) pass 5/5  total 56.4-57.4 mean 56.6  wait 11.0-12.0  peaks: petg +0.64 cold +0.44 up +0.82 dip 0.91  up_rel 19-20
+   (17.4, 3, 0.07, 4.0, 0.1833) pass 5/5  total 56.4-57.4 mean 56.8  wait 11.0-12.0  peaks: petg +0.68 cold +0.72 up +0.75 dip 0.86  up_rel 20-20
+
+## tail.py: A4's picks and the seed, 20 noise seeds, A -5% / as measured / the configured 0.0654 (its other settings trimmed)
+p7   A0.0591 pick1    pass 20/20 total mean 61.5 med 61.4 max 63.4 nan 0 >72: 0 | cold 0.37 up 0.99 dip 0.71 petg 0.28
+p7   A0.0591 pick2    pass 20/20 total mean 65.8 med 64.4 max 87.4 nan 0 >72: 1 | cold 0.39 up 0.66 dip 0.72 petg 0.34
+p7   A0.0591 pick3    pass 20/20 total mean 62.4 med 62.4 max 64.4 nan 0 >72: 0 | cold 0.48 up 0.60 dip 0.83 petg 0.14
+p7   A0.0591 seed     pass 20/20 total mean 71.3 med 65.9 max 92.4 nan 0 >72: 6 | cold 0.53 up 0.69 dip 0.53 petg 0.09
+p7   A0.0622 pick1    pass 19/20 total mean 60.6 med 60.4 max 62.4 nan 0 >72: 0 | cold 0.42 up 1.03 dip 0.75 petg 0.55
+p7   A0.0622 pick2    pass 20/20 total mean 63.0 med 62.4 max 66.4 nan 0 >72: 0 | cold 0.67 up 0.68 dip 0.81 petg 0.59
+p7   A0.0622 pick3    pass 20/20 total mean 61.6 med 61.4 max 63.4 nan 0 >72: 0 | cold 0.53 up 0.61 dip 0.85 petg 0.48
+p7   A0.0622 seed     pass 20/20 total mean 65.2 med 63.4 max 87.4 nan 0 >72: 2 | cold 0.57 up 0.69 dip 0.55 petg 0.25
+p7   A0.0654 pick1    pass 19/20 total mean 59.8 med 59.4 max 61.4 nan 0 >72: 0 | cold 0.70 up 1.04 dip 0.83 petg 0.91
+p7   A0.0654 pick2    pass 20/20 total mean 62.2 med 62.4 max 64.4 nan 0 >72: 0 | cold 0.96 up 0.70 dip 0.81 petg 0.61
+p7   A0.0654 pick3    pass 20/20 total mean 60.9 med 60.9 max 62.4 nan 0 >72: 0 | cold 0.72 up 0.71 dip 0.83 petg 0.78
+p7   A0.0654 seed     pass 20/20 total mean 61.9 med 61.9 max 64.4 nan 0 >72: 0 | cold 0.69 up 0.73 dip 0.57 petg 0.35
+two  A0.0622 pick1    pass 19/20 total mean 61.5 med 61.4 max 62.4 nan 0 >72: 0 | cold 0.61 up 1.24 dip 0.63 petg 0.77
