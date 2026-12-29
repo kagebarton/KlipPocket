@@ -2,7 +2,8 @@
 
 Model: Claude Sonnet 5.6 (landing). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2026-12-29): Phase 1 is done and lands on `aquila` now; Phase 2 is dropped; no Kalico PR** (decisions 17-19).
+**Status (2026-12-29): Phase 1 is done and lands on `aquila` now; Phase 2 is dropped as designed
+and comes back as a PC script, its own feature; no Kalico PR** (decisions 17-20).
 Next step: "Landing" in §4.
 
 Branch: `feat/mpc-lag`, cut from `aquila` at `591b538`. All of this feature's work lives on the branch:
@@ -115,6 +116,7 @@ every MPC option.
     the printer, which one calibrate run doesn't give. A changed hotend is re-tuned on the PC: log a hold and a PETG start,
     then `refit.py` and `rank.py`. `refit.py` must first be pointed at the new logs and drop the Marlin ones, which are this
     hotend's. The garage logs alone did fit within 0.6 K (log, "T1 read"). Decision 13's margins apply to that ranking.
+    **Amended the same day by decision 20:** dropped in Kalico, back as a PC script.
 18. **Phase 1 lands on `aquila` now** (Ken, 2026-12-29), then the branch is retired. Why: until it lands, an `aquila` build stops
     Klipper on the phone's MPC lines.
 19. **No Kalico PR; the controller stays in the fork** (Ken, 2026-12-29). Decision 10's fork-only stands and §7's upstream
@@ -126,6 +128,10 @@ every MPC option.
     - Base it on Kalico `main` (its MPC file is the same as v2026.12.00's). Commits need a Signed-off-by with a real name.
     - Open PRs on the same file: #1128 (ambient learning gate), #966 (`USE_DELTA` calibration), #580 (PTC power) and
       #1059 (several fans). None adds dead time or side mass.
+20. **The auto-tune is a PC script** (Ken, 2026-12-29), for his own use after a hotend change (nozzle, block, heater or
+    thermistor). It works from fresh runs alone, without the Marlin logs. It gets its own branch and plan, after the landing;
+    the starting point is §7. Why a script: `heat.py` already heats over Wi-Fi with its own cutoffs and the PC tools
+    already fit and rank, so nothing runs on the phone and nothing needs Kalico v2026.12.
 
 Assumed (Ken may overrule): hotend only, the bed stays on PID. D, M and K default to 0. D is
 0-8 s and out-of-range values are rejected, as in `9df7e90b3`. A confirmation trial aborts at
@@ -242,8 +248,9 @@ T0, T2, T3, T4 and GATE 2 are dropped; their text is in this file at `41112b3`.
    reads: `mpc-stock-golden.json`, `2026-12-21-mpc-150.log`, `2026-12-26-mpc-g1-repeat.log` and `2026-12-27-mpc-g2.log`. The
    harness tests must pass on `aquila` too.
 3. Before pushing `aquila`: show Ken the diff between its `printer.cfg` and the one on the phone, and wait for his OK.
-4. Open issues on `aquila`: take `feat/mpc-lag` off Open branches, name the archive tag, and add an entry: MPC is fork-only
-   (decisions 17-19), and a Kalico bump must re-apply the hooks and run `test_mpc_lag.py`. v2026.12.00 gives two conflicts in
+4. Open issues on `aquila`: take `feat/mpc-lag` off Open branches, name the archive tag, and add two entries. One: the auto-tune
+   script is next, its brief is §7 of the archived plan. Two: MPC is fork-only
+   (decision 19), and a Kalico bump must re-apply the hooks and run `test_mpc_lag.py`. v2026.12.00 gives two conflicts in
    `control_mpc.py`, both "keep both sides", and none in `heaters.py`.
 5. Retire the branch. Deleting it needs Ken's OK.
 
@@ -257,5 +264,26 @@ T0, T2, T3, T4 and GATE 2 are dropped; their text is in this file at `41112b3`.
 None. The Kalico bump still waits for upstream KlipPocket (Ken, 2026-12-27), but nothing here depends on it any more.
 
 ## 7. Later
+
+### Auto-tune from the PC (decision 20): brief for its plan
+
+Large: it heats and moves the printer. Branch `feat/mpc-autotune` from `aquila` after the landing. Opus writes the plan there.
+
+One command: preflight, heat and log, fit, rank, try the best 2-3 on the printer with `MPC_SET`, report the winner as
+`[extruder]` lines. Joins `heat.py` (now only in `.local/printer-session/` on Ken's PC; it and `test_heat.py` get committed),
+`refit.py` and `rank.py`.
+
+- **First step, on the PC, decides whether the rest is built:** fit from the G1 repeat and G2 alone, then rank. The top settings
+  should include the seed or settings that also pass on p7. For now only the fit is known: 0.38-0.53 K on those two runs and
+  0.65-0.80 K on G3b, which it never saw (log, "T1 read"). If two runs don't pin the plant, find which extra run does.
+- **To settle in the plan:** how a hotend with unknown values gets its first safe heat-up (stock `MPC_CALIBRATE` for C, R, A and
+  F is the obvious candidate); whether the script writes `printer.cfg` or Ken pastes the lines.
+- **Carried over:** decision 1's limits (27.0 s at the wiper, 2 K), decision 5 (nothing passes: keep the old values, report
+  every trial), decision 13's margins, abort at target + 5 K.
+- **Known risk:** if the PC or Wi-Fi drops, the script's cutoffs are gone and the heaters stay on until Klipper's idle timeout,
+  about 10 min after its last command. `verify_heater` and `max_temp` still act.
+- **Gate:** in the garage, a tune from scratch, then a PETG start with its values within decision 1's limits.
+
+### Other
 
 - MPC for the bed.
