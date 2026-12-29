@@ -137,3 +137,24 @@ R x 0.6 (`test_slowed_values.py`): Kalico's first-pass maths on simulated 200 C 
 
 The factor stays 0.6. `test_tune.py` and `test_heat.py`: 42 passed, 15 subtests, 71 s. Not run on the printer: Klipper's
 `RESTART` and `MPC_CALIBRATE` over Moonraker are modelled by the fake only.
+
+## B3. Fit and pick settings from a tune's runs (2026-12-29, Claude Sonnet 5.6)
+
+`tune.py rank` (`picking.py`): fits delays 3 and 2 s on the folder's two runs, stops unless each replays within 0.6 K on
+both, and picks on a grid around the calibration's C and R, widening past edges. The configured `heater_power` now
+reaches the simulator, the fit and the replay check (`kalico_loop.simulate(power=)`, `refit.load_sets(power)`); before,
+all three had 53 W built in. At 53 W the numbers are unchanged.
+
+`test_picking.py`, the whole command on the G1 repeat and G2, centre C 19.5, R 0.16, A 0.0622, 3 min on 16 cores:
+replay 0.47 / 0.40 (G1 repeat) and 0.45 / 0.46 K (G2). The first pass gives the "GATE 1 read" picks, then:
+
+| pass | grid | within the caps | picks (C M K D R), total s |
+|---|---|---|---|
+| 1 | D 4-6.5, M to 3, K to 0.1 | 637 of 780 | 21.5 3 0.1 5 0.16, 58.6; 19.5 3 0.1 4.5 0.16, 59.6; 20.5 3 0.07 4.5 0.16, 60.0 |
+| 2 | M to 5, K to 0.16 | 1041 of 1860 | 20.5 3 0.13 5 0.16, 58.4; 20.5 3 0.16 5 0.16, 57.6; 21.5 3 0.1 5 0.16, 58.6 |
+| 3 | K to 0.22 | 1293 of 2460 | the same three, none on an edge |
+
+The pass 3 picks on p7 (same scenario, seeds 1-5): all pass 5/5; totals 57.0 / 56.6 / 57.0 s; worst 220 to 240 peaks
++0.67 / +0.86 / +0.99 K (cap 1.0). Some neighbour of each breaks a cap on p7.
+
+All harness tests: 107 passed, 15 subtests, 6 min 22 s.

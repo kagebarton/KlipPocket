@@ -82,6 +82,8 @@ class TuneTest(test_heat.FakeMoonraker):
     def run_tune(self, *argv: str, answers: str = "yes") -> tuple[int, str]:
         output = io.StringIO()
         common = ["--host", "127.0.0.1", "--port", str(self.server.server_port), "--root", self.dir.name]
+        if argv[0] == "rank":
+            common = common[-2:]
         with redirect_stdout(output), mock.patch("builtins.input", return_value=answers):
             code = tune.main([*argv, *common])
         return code, output.getvalue()

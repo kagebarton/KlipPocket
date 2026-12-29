@@ -44,6 +44,9 @@ SWEEP = [(2.0, 240.0), (400.0, 220.0), (550.0, 240.0)]
 A_MEASURED = 0.0654  # the Marlin A (ambient transfer), unchanged by the lag
 CENTRE = (16.0, 0.2673)  # C and R the near grid is built around: Marlin's
 NEAR_R_UP = 0.35 / 0.2673  # the near grid's second R, over the centre's
+NEAR_D = (4.0, 4.5, 5.0, 5.5, 6.0, 6.5)
+NEAR_M = (1, 2, 3)
+NEAR_K = (0.03, 0.05, 0.07, 0.1)
 NAMES = ["cold_rel", "cold_max", "up_rel", "up_max", "down_under", "petg_wait", "petg_peak", "petg_total"]
 CAPS = dict(cold_max=1.5, up_max=1.0, down_under=1.0)
 PETG_CAP = 1.0
@@ -52,13 +55,14 @@ PETG_CAP = 1.0
 @dataclass(frozen=True)
 class Scenario:
     """What a setting is judged in: the plants (files in fits/, or absolute paths), the room, the timing of the
-    PETG start and the seed of the sensor noise."""
+    PETG start, the seed of the sensor noise and the heater's power."""
 
     plants: tuple[str, ...] = PLANTS
     room: float = kl.T_AMBIENT
     soak: float = 210.0  # s, when M104 S240 is sent: the hotend has been heading for 120 C until then
     approach: float = 30.0  # s, from M104 S240 to the head at the wiper, where M109 is sent
     seed: int = 1
+    power: float = kl.P_HEATER  # W
 
 
 @functools.cache
@@ -70,7 +74,9 @@ def metrics_one(fit, setting, mode, scenario):
     release = kl.release_marlin if mode == "marlin" else kl.release_kalico
 
     def simulate(schedule, tmax):
-        return kl.simulate(fit, setting, schedule, tmax, mode, seed=scenario.seed, room=scenario.room)
+        return kl.simulate(
+            fit, setting, schedule, tmax, mode, seed=scenario.seed, room=scenario.room, power=scenario.power
+        )
 
     sw = simulate(SWEEP, 700.0)
     t, y = sw["t_plant"], sw["sensor"]
@@ -125,15 +131,15 @@ def _work(args):
     return setting, evaluate(setting, mode, scenario)
 
 
-def grid(name, centre=CENTRE, A=A_MEASURED):
-    """The settings to try. centre (C, R) moves the near grid only."""
+def grid(name, centre=CENTRE, A=A_MEASURED, Ds=NEAR_D, Ms=NEAR_M, Ks=NEAR_K):
+    """The settings to try. centre (C, R) and the D, M and K values move the near grid only."""
     if name == "kit":  # the kit's sweep.py grid
-        Cs, MKs, Ds, Rs = (13, 14, 15, 16, 17, 18, 19), None, (3, 3.5, 4, 4.5, 5, 5.5, 6, 7), (0.2673, 0.35, 0.45)
+        Cs, Ds, Rs = (13, 14, 15, 16, 17, 18, 19), (3, 3.5, 4, 4.5, 5, 5.5, 6, 7), (0.2673, 0.35, 0.45)
         mks = [(0.0, 0.0)] + [(M, K) for M in (1, 2, 3, 4) for K in (0.05, 0.1, 0.15, 0.2, 0.3)]
     else:  # around the centre
         C, R = centre
-        Cs, Ds, Rs = [C + i for i in range(-2, 3)], (4.0, 4.5, 5.0, 5.5, 6.0, 6.5), (R, round(R * NEAR_R_UP, 4))
-        mks = [(0.0, 0.0)] + [(M, K) for M in (1, 2, 3) for K in (0.03, 0.05, 0.07, 0.1)]
+        Cs, Rs = [round(C + i, 4) for i in range(-2, 3)], (R, round(R * NEAR_R_UP, 4))
+        mks = [(0.0, 0.0)] + [(M, K) for M in Ms for K in Ks]
     return [setting_of(C, M, K, D, R, A) for C, (M, K), D, R in itertools.product(Cs, mks, Ds, Rs)]
 
 

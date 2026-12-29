@@ -2,6 +2,7 @@
 """Find the MPC values of a newly fitted hotend from the PC (mpc-autotune-plan.md).
 
   tune.py log --room C   heat and record, about 1 h 45 min, much of it cooling. HOMES AND MOVES THE HEAD.
+  tune.py rank [FOLDER]  fit and pick on this PC, a few minutes. Needs the harness venv (setup.sh).
 
 Run it with the hotend empty, from cold, with someone near the printer. Each step reads what the one before
 left in <repo>/.local/mpc/tune/<date-time>/. Heating and the safety cutoffs are heat.py's.
@@ -183,15 +184,47 @@ def cmd_log(args: argparse.Namespace) -> int:
     return code
 
 
+def run_folder(args: argparse.Namespace, needs: str) -> Path | None:
+    """The folder asked for, or the newest one that has what the step before writes."""
+    folder = args.folder or max((found.parent for found in args.root.glob(f"*/{needs}")), default=None)
+    if folder is None or not (folder / needs).is_file():
+        print(f"no {needs} in {folder or args.root}: run the step before first")
+        return None
+    return folder
+
+
+def cmd_rank(args: argparse.Namespace) -> int:
+    folder = run_folder(args, "log.json")
+    if folder is None:
+        return 1
+    import picking  # numpy and the kit: the harness venv's, and only this command needs them
+
+    try:
+        picking.rank_folder(folder)
+    except picking.PickError as err:
+        print(f"no picks: {err}")
+        return 1
+    print(f"next: tune.py try {folder}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    log = commands.add_parser("log", help="heat and record")
+    # What each command takes, shared by those that read a run folder or talk to the printer.
+    folders = argparse.ArgumentParser(add_help=False)
+    folders.add_argument("--root", type=Path, default=ROOT, help="where the run folders are")
+    printer = argparse.ArgumentParser(add_help=False)
+    printer.add_argument("--host", default="192.168.1.3", help="the phone (default %(default)s)")
+    printer.add_argument("--port", type=int, default=7125)
+
+    log = commands.add_parser("log", help="heat and record", parents=[folders, printer])
     log.add_argument("--room", type=float, required=True, help="room temperature from a thermometer")
     log.set_defaults(run=cmd_log)
-    log.add_argument("--host", default="192.168.1.3", help="the phone (default %(default)s)")
-    log.add_argument("--port", type=int, default=7125)
-    log.add_argument("--root", type=Path, default=ROOT, help="where the run folders go")
+
+    rank = commands.add_parser("rank", help="fit and pick, on this PC", parents=[folders])
+    rank.add_argument("folder", type=Path, nargs="?", help="default: the newest")
+    rank.set_defaults(run=cmd_rank)
     args = parser.parse_args(argv)
     return args.run(args)
 

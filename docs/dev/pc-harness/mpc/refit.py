@@ -72,9 +72,10 @@ def make_set(name, t, temp, target, duty, room, delay=0.0, smoothed=False):
     )
 
 
-def load_sets(marlin: list[str], runs: list[tuple[str, float, float]]) -> list[dict]:
+def load_sets(marlin: list[str], runs: list[tuple[str, float, float]], power: float = common.P) -> list[dict]:
     """The Marlin logs and then the Kalico runs (path, room, stop time). With both kinds, the Kalico runs' weights
-    are scaled so that both printers' logs add the same to the cost."""
+    are scaled so that both printers' logs add the same to the cost. power: the heater_power the Kalico runs were
+    recorded with, W; the kit's plant has 53 W built in, so their duty is scaled to it."""
     sets = []
     for name in marlin:
         a = common.load(name)
@@ -83,7 +84,8 @@ def load_sets(marlin: list[str], runs: list[tuple[str, float, float]]) -> list[d
         rows = replay_check.load_run(path)
         rows = rows[rows[:, 0] <= t_end]
         name = os.path.basename(path)
-        sets.append(make_set(name, rows[:, 0], rows[:, 2], rows[:, 1], rows[:, 3], room, PWM_DELAY, smoothed=True))
+        duty = rows[:, 3] * power / common.P
+        sets.append(make_set(name, rows[:, 0], rows[:, 2], rows[:, 1], duty, room, PWM_DELAY, smoothed=True))
     if not (marlin and runs):
         return sets
 
@@ -146,6 +148,12 @@ def fit(delay_s, sets, pool):
     return d, x
 
 
+def save(path, d: int, x: np.ndarray, sets: list[dict]) -> None:
+    """A fit as the kit's file; see the module docstring for the layout."""
+    steps1 = next((t for run, t in zip(sets, start_temps(x, sets)) if run["name"] == "steps1.log"), (np.nan, np.nan))
+    np.save(path, np.concatenate([[d], x[:11], steps1]))
+
+
 def parse_run(text: str) -> tuple[str, float, float]:
     path, room, t_end = text.rsplit(":", 2)
     return path, float(room), float(t_end)
@@ -170,9 +178,7 @@ def main() -> None:
                 part = err[at:at + len(run["u"])] / np.where(run["weight"] > 0, run["weight"], 1.0)
                 at += len(run["u"])
                 print(f"   {run['name']}: open loop rms {np.sqrt(np.mean(part**2)):.2f} mean {part.mean():+.2f}")
-            steps1 = next(
-                (t for run, t in zip(sets, start_temps(x, sets)) if run["name"] == "steps1.log"), (np.nan, np.nan))
-            np.save(os.path.join(a.out, f"fit_L{delay_s:.1f}.npy"), np.concatenate([[d], x[:11], steps1]))
+            save(os.path.join(a.out, f"fit_L{delay_s:.1f}.npy"), d, x, sets)
 
 
 if __name__ == "__main__":

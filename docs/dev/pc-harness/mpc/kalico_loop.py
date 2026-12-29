@@ -144,7 +144,10 @@ def generic_3950():
     return (lambda t: generic.calc_temp(beta.calc_adc(t))), (lambda t: beta.calc_temp(generic.calc_adc(t)))
 
 
-def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, room=T_AMBIENT, start=None, read=None):
+def simulate(
+    fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, room=T_AMBIENT, start=None, read=None,
+    power=P_HEATER,
+):
     """Run the closed loop for tmax seconds.
 
     fit: from load_fit. setting: dict with C, R, A (block heat capacity, sensor responsiveness, ambient transfer)
@@ -152,6 +155,8 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, roo
     room: the room's temperature. start: the hotend's at t = 0 (default: the room's); heater, block, side mass and
     sensor all start there. read: what the controller reads for a plant temperature (default: the same), as from
     generic_3950(); targets and `smoothed` are then on the reading's scale, `sensor` stays on the plant's.
+    power: the heater's, W, both the controller's heater_power and what the plant gets at full duty (the plant
+    must have been fitted with the same, refit.load_sets).
     Returns a dict of arrays: t_plant and sensor (the plant's sensor at every plant step, no noise), t_tick,
     smoothed (the heater's smoothed reading at each tick), duty (what the heater holds after each tick), target.
     """
@@ -167,7 +172,7 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, roo
         block_heat_capacity=setting["C"],
         sensor_responsiveness=setting["R"],
         ambient_transfer=setting["A"],
-        heater_power=P_HEATER,
+        heater_power=power,
         steady_state_rate=cfg["steady"],
         dead_time=setting.get("D", 0.0),
         side_heat_capacity=setting.get("M", 0.0),
@@ -208,7 +213,8 @@ def simulate(fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, roo
         while pending and T_BASE + tau + 1e-9 >= pending[0][0]:
             applied = pending.pop(0)[1]
         prev_s = state[3]
-        pos = advance(state, pp, ring, pos, applied, 1, dt, delay, room, out)
+        # advance's plant is in P_HEATER units, as the kit's is.
+        pos = advance(state, pp, ring, pos, applied * power / P_HEATER, 1, dt, delay, room, out)
         sensor[i] = out[0]
     return dict(
         t_plant=np.arange(n_steps) * dt, sensor=sensor, t_tick=np.arange(n_ticks) * tick,

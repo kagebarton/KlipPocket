@@ -50,7 +50,7 @@ def load_run(path: str) -> np.ndarray:
 
 def replay(
     rows: np.ndarray, plant: str, setting: dict, schedule: list, t_end: float,
-    room: float | None = None, start: float | None = None, generic_3950: bool = False,
+    room: float | None = None, start: float | None = None, generic_3950: bool = False, power: float = kl.P_HEATER,
 ) -> tuple[np.ndarray, np.ndarray]:
     """(times, simulation minus log) over the logged samples up to t_end. start is on the log's scale."""
     rows = rows[rows[:, 0] <= t_end]
@@ -60,7 +60,7 @@ def replay(
         start = unread(start)
     run = kl.simulate(
         kl.load_fit(plant), setting, schedule, t_end, mode="kalico",
-        room=start if room is None else room, start=start, read=read,
+        room=start if room is None else room, start=start, read=read, power=power,
     )
     return rows[:, 0], np.interp(rows[:, 0], run["t_tick"], run["smoothed"]) - rows[:, 2]
 

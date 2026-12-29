@@ -16,21 +16,27 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rank  # noqa: E402
 
 C_STEP, D_STEP = 1.0, 0.5
-K_GRID = (0.03, 0.05, 0.07, 0.1)  # the near grid's K values (K0 only with M0)
 SEEDS = (1, 2, 3, 4, 5)
+BATCH = 40  # candidates checked together by first_robust
 
 
-def neighbours(C, M, K, D, R):
+def candidate(setting):
+    """A rank.py setting as (C, M, K, D, R)."""
+    return setting["C"], setting["M"], setting["K"], setting["D"], setting["R"]
+
+
+def neighbours(C, M, K, D, R, k_grid=rank.NEAR_K):
+    """The candidate and one grid step either way in C, D and K. k_grid: the K values with a side mass."""
     out = [(C, M, K, D, R)]
     for dc in (-C_STEP, C_STEP):
-        out.append((C + dc, M, K, D, R))
+        out.append((round(C + dc, 4), M, K, D, R))
     for dd in (-D_STEP, D_STEP):
         out.append((C, M, K, D + dd, R))
     if M:  # without a side mass there is no K to move
-        i = K_GRID.index(K)
+        i = k_grid.index(K)
         for j in (i - 1, i + 1):
-            if 0 <= j < len(K_GRID):
-                out.append((C, M, K_GRID[j], D, R))
+            if 0 <= j < len(k_grid):
+                out.append((C, M, k_grid[j], D, R))
     return out
 
 
@@ -39,18 +45,40 @@ def _work(args):
     return n, seed, rank.evaluate(rank.setting_of(*n, A), "kalico", dataclasses.replace(scenario, seed=seed))
 
 
-def over_seeds(cands, pool, scenario=rank.Scenario(), A=rank.A_MEASURED):
+def evaluate_all(jobs, pool, scenario, A, cache):
+    """Put the metrics of each (candidate, noise seed) in jobs that cache doesn't have into it."""
+    new = [job for job in dict.fromkeys(jobs) if job not in cache]
+    for n, seed, v in pool.map(_work, [(n, seed, scenario, A) for n, seed in new], chunksize=4):
+        cache[n, seed] = v
+
+
+def over_seeds(cands, pool, scenario=rank.Scenario(), A=rank.A_MEASURED, cache=None, k_grid=rank.NEAR_K):
     """{(C, M, K, D, R): [metrics per noise seed]} for each candidate and its neighbours."""
-    jobs = [(n, s, scenario, A) for n in {n for c in cands for n in neighbours(*c)} for s in SEEDS]
-    table = {}
-    for n, _, v in pool.map(_work, jobs, chunksize=2):  # map keeps the jobs' order, so seeds stay in SEEDS'
-        table.setdefault(n, []).append(v)
-    return table
+    cache = {} if cache is None else cache
+    near = dict.fromkeys(n for c in cands for n in neighbours(*c, k_grid=k_grid))
+    evaluate_all([(n, seed) for n in near for seed in SEEDS], pool, scenario, A, cache)
+    return {n: [cache[n, seed] for seed in SEEDS] for n in near}
 
 
-def is_robust(cand, table):
+def is_robust(cand, table, k_grid=rank.NEAR_K):
     """True if the candidate and every neighbour are within the caps on every seed."""
-    return all(rank.passes(v, "kalico") for n in neighbours(*cand) for v in table[n])
+    return all(rank.passes(v, "kalico") for n in neighbours(*cand, k_grid=k_grid) for v in table[n])
+
+
+def first_robust(ranked, pool, scenario, A, cache, k_grid, count=3):
+    """The first `count` of ranked (best first) that are robust."""
+    found = []
+    for at in range(0, len(ranked), BATCH):
+        batch = ranked[at:at + BATCH]
+        # One seed drops most of them, at a fifth of the cost.
+        near = {c: neighbours(*c, k_grid=k_grid) for c in batch}
+        evaluate_all([(n, SEEDS[0]) for c in batch for n in near[c]], pool, scenario, A, cache)
+        batch = [c for c in batch if all(rank.passes(cache[n, SEEDS[0]], "kalico") for n in near[c])]
+        table = over_seeds(batch, pool, scenario, A, cache, k_grid)
+        found += [c for c in batch if is_robust(c, table, k_grid)]
+        if len(found) >= count:
+            break
+    return found[:count]
 
 
 if __name__ == "__main__":
