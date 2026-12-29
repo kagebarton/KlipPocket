@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -55,6 +55,9 @@ QUERY_TIMEOUT_S = 5.0
 OFF_TRIES = 6
 OFF_RETRY_S = 3.0
 ROOM_TOLERANCE_K = 5.0  # g1: how far from --room the hotend may start
+# Bed centre at Z1, where Marlin's tune measured the full-fan value.
+PARK = ("G28", "G90", "G1 Z10 F240", "G1 X117.5 Y117.5 F5000", "G1 Z1 F240")
+FAN_HOLDS = (("fan-off", "M107"), ("fan-half", "M106 S128"), ("fan-full", "M106 S255"))
 
 HEATERS = ("extruder", "heater_bed")
 SETTERS = {"M104": "extruder", "M109": "extruder", "M140": "heater_bed", "M190": "heater_bed"}
@@ -81,6 +84,31 @@ class Reading:
     temp: float
     target: float
     power: float
+
+
+@dataclass
+class FanHolds:
+    losses: dict[str, float]  # W/K by phase: fan-off, fan-half, fan-full
+    heated: float  # when M109 S240 was sent
+    fan_off_end: float  # the last sample of the fan-off hold
+
+
+@dataclass
+class PetgStart:
+    soaked: float  # when M104 S120 was sent
+    sent: float  # M104 S240
+    arrived: float  # the head at the wiper
+    released: float  # M109 returned
+    over: float  # the peak over 240, K
+    off: float  # when M104 S0 was sent
+
+    @property
+    def wait(self) -> float:
+        return self.released - self.arrived
+
+    @property
+    def total(self) -> float:
+        return self.released - self.sent
 
 
 def is_shut_down(status: dict) -> bool:
@@ -134,17 +162,31 @@ class Moonraker:
 class Session:
     def __init__(self, moonraker: Moonraker, log: TextIO, limits: dict[str, float]) -> None:
         self.moonraker = moonraker
-        self.log = log
         self.limits = limits
-        self.start = time.monotonic()
+        self.ceilings: dict[str, float] = {}  # heaters a running command drives by itself
         self.targets: dict[str, float] = {}
         self.armed: set[str] = set()
         self.floors: dict[str, float] = {}  # targets set by the finished commands
         self.active = time.monotonic()  # when Klipper last saw motion from this run
         self.answered = threading.Event()  # clear while a command is on its way
         self.answered.set()
+        self.new_log(log)
+
+    def new_log(self, log: TextIO) -> None:
+        """Write to this file from here on, with the time from 0 again."""
+        self.log = log
+        self.start = time.monotonic()
         self.samples: list[tuple[float, str, Reading]] = []  # time, phase, hotend
         log.write("t_s,phase,hotend_c,hotend_target,hotend_duty,bed_c,bed_target,bed_duty\n")
+
+    @contextlib.contextmanager
+    def ceiling_only(self, heater: str, ceiling: float) -> Iterator[None]:
+        """For a command that drives the heater itself: abort only over `ceiling`, reading or target."""
+        self.ceilings[heater] = ceiling
+        try:
+            yield
+        finally:
+            del self.ceilings[heater]
 
     def now(self) -> float:
         return time.monotonic() - self.start
@@ -177,6 +219,10 @@ class Session:
         return readings["extruder"]
 
     def _guard(self, name: str, reading: Reading) -> None:
+        if name in self.ceilings:
+            if max(reading.temp, reading.target) > self.ceilings[name]:
+                raise HeatError(f"{name} at {reading.temp:.1f} C is over the {self.ceilings[name]:.0f} C ceiling")
+            return
         # Hard ceiling, whatever the target says. A test that never heats this heater has none.
         ceiling = self.limits[name]
         if ceiling and reading.temp > ceiling + OVER_K:
@@ -243,15 +289,24 @@ class Session:
         self.say(f"done {script}")
         return result["done"]
 
-    def hold(self, seconds: float, phase: str) -> None:
-        self.say(f"{phase}: {seconds:.0f} s")
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
+    def _watch(self, phase: str, done: Callable[[Reading], bool]) -> None:
+        while True:
             due = time.monotonic() + PERIOD_S
             if due - self.active >= KEEPALIVE_S:
                 self.dwell()
-            self.sample(phase)
+            if done(self.sample(phase)):
+                return
             time.sleep(max(0.0, due - time.monotonic()))
+
+    def hold(self, seconds: float, phase: str) -> None:
+        self.say(f"{phase}: {seconds:.0f} s")
+        end = time.monotonic() + seconds
+        self._watch(phase, lambda _: time.monotonic() >= end)
+
+    def cool(self, temp: float, phase: str) -> None:
+        """Sample until the hotend is down to `temp`."""
+        self.say(f"{phase}: waiting for the hotend to cool to {temp:.0f} C")
+        self._watch(phase, lambda reading: reading.temp <= temp)
 
     def peak(self, since: float) -> float:
         return max(r.temp for t, _, r in self.samples if t >= since)
@@ -338,8 +393,8 @@ def restore_idle_timeout(session: Session, seconds: float) -> None:
     )
 
 
-def preflight(moonraker: Moonraker, test: str, room: float | None) -> tuple[dict, float]:
-    """Refuse to start on a printer in the wrong state. Returns the hotend settings and room temperature."""
+def check_idle(moonraker: Moonraker) -> dict:
+    """The [extruder] settings of a printer that is ready, not printing and not heating."""
     status = moonraker.status()
     if status["webhooks"]["state"] != "ready":
         raise HeatError(f"Klipper is {status['webhooks']['state']}")
@@ -347,23 +402,35 @@ def preflight(moonraker: Moonraker, test: str, room: float | None) -> tuple[dict
         raise HeatError("a print is running")
     if any(status[name]["target"] != 0 for name in HEATERS):
         raise HeatError("a heater already has a target")
-    settings = moonraker.query("configfile=settings")["configfile"]["settings"]["extruder"]
+    return moonraker.query("configfile=settings")["configfile"]["settings"]["extruder"]
+
+
+def check_cold(moonraker: Moonraker, room: float) -> None:
+    hotend = moonraker.status()["extruder"]["temperature"]
+    if abs(hotend - room) > ROOM_TOLERANCE_K:
+        raise HeatError(
+            f"not a cold start (hotend {hotend:.1f} C, room {room:.1f} C):"
+            f" wait until within {ROOM_TOLERANCE_K:.0f} K"
+        )
+
+
+def check_mesh(moonraker: Moonraker) -> None:
+    if "default" not in moonraker.query("bed_mesh=profiles")["bed_mesh"]["profiles"]:
+        raise HeatError("no saved bed mesh 'default' (do G0 first)")
+
+
+def preflight(moonraker: Moonraker, test: str, room: float | None) -> tuple[dict, float]:
+    """Refuse to start on a printer in the wrong state. Returns the hotend settings and room temperature."""
+    settings = check_idle(moonraker)
     if settings.get("sensor_type") != "Marlin beta 3950" or settings.get("control") != "mpc":
         raise HeatError("build 2's [extruder] lines are not on the printer")
-    hotend = status["extruder"]["temperature"]
     if test in ("g1", "g3b"):
         if room is None:
             raise HeatError(f"{test} works out the loss from the room temperature: pass --room")
-        if abs(hotend - room) > ROOM_TOLERANCE_K:
-            raise HeatError(
-                f"not a cold start (hotend {hotend:.1f} C, room {room:.1f} C):"
-                f" wait until within {ROOM_TOLERANCE_K:.0f} K"
-            )
+        check_cold(moonraker, room)
     if test == "g2":
-        profiles = moonraker.query("bed_mesh=profiles")["bed_mesh"]["profiles"]
-        if "default" not in profiles:
-            raise HeatError("no saved bed mesh 'default' (do G0 first)")
-    return settings, hotend if room is None else room
+        check_mesh(moonraker)
+    return settings, moonraker.status()["extruder"]["temperature"] if room is None else room
 
 
 def check150(session: Session, settings: dict, room: float) -> None:
@@ -403,18 +470,16 @@ def g1(session: Session, settings: dict, room: float) -> None:
         )
 
 
-def g2(session: Session, settings: dict, room: float) -> None:
-    # Marlin's start_petg.seq in Kalico's commands. G29 L0/F10/A is the saved mesh; the fade is in [bed_mesh].
-    for script in (
-        "M107",
-        "M140 S75",
-        "M104 S120",
-        "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=119 MAXIMUM=121",
-        "M190 S75",
-    ):
+def petg_start(session: Session) -> PetgStart:
+    """Marlin's start_petg.seq in Kalico's commands, up to the release at the wiper and the tail after it.
+    G29 L0/F10/A is the saved mesh; the fade is in [bed_mesh]. HOMES AND MOVES THE HEAD."""
+    for script in ("M107", "M140 S75"):
+        session.run(script, "preheat")
+    soaked = session.now()
+    for script in ("M104 S120", "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=119 MAXIMUM=121", "M190 S75"):
         session.run(script, "preheat")
     session.hold(SOAK_S, "soak")
-    start = session.now()
+    sent = session.now()
     for script in (
         "M104 S240",
         "G28",
@@ -427,37 +492,54 @@ def g2(session: Session, settings: dict, room: float) -> None:
     arrived = session.run("M400", "approach")  # the clock starts when the head is at the wiper
     released = session.run("M109 S240", "wait")
     session.hold(TAIL_S, "tail")
-    over = session.peak(start) - 240
+    over = session.peak(sent) - 240
+    off = session.now()
     for script in ("M104 S0", "M140 S0", "G1 Z10 F240", "BED_MESH_CLEAR"):
         session.run(script, "end")
-    wait = released - arrived
-    verdict = "PASS" if wait <= 27.0 and over <= 2.0 else "FAIL"
-    session.say(f"wait at the wiper {wait:.1f} s (at most 27.0), peak {over:+.1f} K (at most +2)")
-    session.say(f"M104 to release {released - start:.1f} s (information only): {verdict}")
+    return PetgStart(soaked, sent, arrived, released, over, off)
 
 
-def g3b(session: Session, settings: dict, room: float) -> None:
-    session.run("M107", "start")
-    # Bed centre at Z1, where Marlin's tune measured the full-fan value.
-    for script in ("G28", "G90", "G1 Z10 F240", "G1 X117.5 Y117.5 F5000", "G1 Z1 F240"):
+def g2(session: Session, settings: dict, room: float) -> None:
+    start = petg_start(session)
+    verdict = "PASS" if start.wait <= 27.0 and start.over <= 2.0 else "FAIL"
+    session.say(f"wait at the wiper {start.wait:.1f} s (at most 27.0), peak {start.over:+.1f} K (at most +2)")
+    session.say(f"M104 to release {start.total:.1f} s (information only): {verdict}")
+
+
+def park(session: Session) -> None:
+    for script in PARK:
         session.run(script, "approach")
+
+
+def fan_holds(session: Session, settings: dict, room: float, min_loss: float) -> FanHolds:
+    """From cold: heat to 240 and work out the loss over a hold at each part-fan value. Ends with the
+    heater and part fan off and the head lifted. A fan-off loss under min_loss W/K aborts."""
+    session.run("M107", "start")
+    park(session)
+    heated = session.now()
     session.run("M109 S240", "heat")
     session.say("WATCH THE HOTEND FAN until this run ends: if it stops at any point, the run is void")
     losses = {}
-    for phase, fan in (("fan-off", "M107"), ("fan-half", "M106 S128"), ("fan-full", "M106 S255")):
+    for phase, fan in FAN_HOLDS:
         session.run(fan, phase)
         session.hold(HOLD_S, phase)
+        if phase == "fan-off":
+            fan_off_end = session.samples[-1][0]
         temps = session.temps(phase)
         session.say(f"{phase}: lowest {min(temps):.1f} C, highest {max(temps):.1f} C")
         losses[phase] = heat_loss(session, phase, settings, room)
-        if phase == "fan-off" and losses[phase] < HOTEND_FAN_MIN_LOSS:
+        if phase == "fan-off" and losses[phase] < min_loss:
             raise HeatError(
-                f"loss {losses['fan-off']:.4f} W/K with the part fan off is under {HOTEND_FAN_MIN_LOSS}:"
+                f"loss {losses[phase]:.4f} W/K with the part fan off is under {min_loss}:"
                 " is the hotend fan running?"
             )
-
     for script in ("M104 S0", "M107", "G1 Z10 F240"):
         session.run(script, "end")
+    return FanHolds(losses, heated, fan_off_end)
+
+
+def g3b(session: Session, settings: dict, room: float) -> None:
+    losses = fan_holds(session, settings, room, HOTEND_FAN_MIN_LOSS).losses
     session.say("heater and part fan are off: WATCH THE HOTEND FAN until this run ends")
     session.hold(COOL_S, "cool")
 

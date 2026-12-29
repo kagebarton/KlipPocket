@@ -120,3 +120,20 @@ would otherwise fire as soon as a heat wait longer than 60 s returned (`idle_tim
 runs, and a heat wait is not motion). Arming also needs motion: a run that only sets a target would never start the timer.
 `link` is new, for CHECK-LINK. `test_heat.py`: 33 passed, 11 subtests, 47 s; its fake now models the idle timeout. The other
 harness tests before B1: 60 passed, 87 s. Not run on the printer.
+
+## B2. Record a new hotend's runs (2026-12-29, Claude Sonnet 5.6)
+
+`tune.py log`, with `heat.py`'s PETG start, fan holds and idle checks split out for it. It writes `cal.csv`, `g3b.csv`,
+`g2.csv` and `log.json` in `.local/mpc/tune/<date-time>/`; the two fitted runs each start cold at t = 0. `g3b.csv`'s fit
+window ends with its fan-off hold. `MPC_CALIBRATE` runs under a ceiling only (reading or target over 245 C).
+
+R x 0.6 (`test_slowed_values.py`): Kalico's first-pass maths on simulated 200 C heat-ups of p7, sensor noise 0, 0.05,
+0.1 and 0.2 K, three seeds each, then a cold start to 240 and a PETG start, room 12.3. A is the loss holding 215.
+
+| plant | C | R | A | worst K over: 240 cold / 120 soak / 240 PETG | the same at full R |
+|---|---|---|---|---|---|
+| p7 L3.0 | 14.1-19.6 | 0.092-0.169 | 0.0632 | 1.11 / 1.32 / 0.22 | 2.86 / 4.08 / 3.95 |
+| p7 L2.0 | 14.1-19.5 | 0.092-0.169 | 0.0628 | 1.30 / 1.31 / 0.56 | 1.71 / 3.48 / 2.85 |
+
+The factor stays 0.6. `test_tune.py` and `test_heat.py`: 42 passed, 15 subtests, 71 s. Not run on the printer: Klipper's
+`RESTART` and `MPC_CALIBRATE` over Moonraker are modelled by the fake only.

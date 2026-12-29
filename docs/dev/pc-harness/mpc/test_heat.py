@@ -18,7 +18,6 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
-from urllib.parse import urlsplit
 
 import heat
 
@@ -60,6 +59,7 @@ class Printer:
         self.moved: float | None = None  # the last motion; None until the first, as the timer isn't set
         self.idled = 0  # times the idle timeout fired
         self.heat_wait_s = 0.0  # extra time a heat wait takes
+        self.pending: dict = {}  # what SAVE_CONFIG would write
 
     def step(self) -> None:
         with self.lock:
@@ -73,6 +73,18 @@ class Printer:
                 self.moved = None
                 self.idled += 1
                 self.target = dict.fromkeys(self.target, 0.0)
+
+    def configfile(self) -> dict:
+        extruder = {
+            "sensor_type": self.sensor, "control": "mpc", "max_temp": 300.0,
+            "heater_power": 53.0, "ambient_transfer": 0.0654,
+            "fan_ambient_transfer": [0.0654, 0.1018],
+        }
+        return {
+            "settings": {"extruder": extruder},
+            "save_config_pending": bool(self.pending),
+            "save_config_pending_items": self.pending,
+        }
 
     def run(self, script: str) -> None:
         """One request: its lines run without anything else getting in between."""
@@ -148,27 +160,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         printer = self.printer
         printer.step()
-        query = urlsplit(self.path).query
-        if query.startswith("configfile"):
-            extruder = {
-                "sensor_type": printer.sensor, "control": "mpc",
-                "heater_power": 53.0, "ambient_transfer": 0.0654,
-                "fan_ambient_transfer": [0.0654, 0.1018],
-            }
-            status = {"configfile": {"settings": {"extruder": extruder}}}
-        elif query.startswith("idle_timeout"):
-            status = {"idle_timeout": {"idle_timeout": printer.idle_timeout}}
-        elif query.startswith("bed_mesh"):
-            status = {"bed_mesh": {"profiles": printer.profiles}}
-        else:
-            status = {"webhooks": {"state": printer.state}, "print_stats": {"state": printer.print_state}}
-            for name in printer.temp:
-                target = printer.target[name]
-                # The duty that holds 240 C in a 20 C room against this loss.
-                power = printer.losses[printer.fan] * 220 / 53 if target else 0.0
-                status[name] = {"temperature": printer.temp[name], "target": target, "power": power}
-                if name in printer.hidden:
-                    del status[name]["target"]
+        # Every object, whatever was asked for.
+        status = {
+            "webhooks": {"state": printer.state},
+            "print_stats": {"state": printer.print_state},
+            "configfile": printer.configfile(),
+            "idle_timeout": {"idle_timeout": printer.idle_timeout},
+            "bed_mesh": {"profiles": printer.profiles},
+        }
+        for name in printer.temp:
+            target = printer.target[name]
+            # The duty that holds 240 C in a 20 C room against this loss.
+            power = printer.losses[printer.fan] * 220 / 53 if target else 0.0
+            status[name] = {"temperature": printer.temp[name], "target": target, "power": power}
+            if name in printer.hidden:
+                del status[name]["target"]
         self.reply(200, {"result": {"status": status}})
 
     def do_POST(self) -> None:
@@ -188,9 +194,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"result": "ok"})
 
 
-class HeatTest(unittest.TestCase):
+class FakeMoonraker(unittest.TestCase):
+    """A fake printer behind a local Moonraker, and a folder for the logs."""
+
+    printer_class = Printer
+
     def setUp(self) -> None:
-        self.printer = Printer()
+        self.printer = self.printer_class()
         handler = type("Bound", (Handler,), {"printer": self.printer})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.server.daemon_threads = True
@@ -202,16 +212,18 @@ class HeatTest(unittest.TestCase):
         self.server.server_close()
         self.dir.cleanup()
 
+    def assert_off(self) -> None:
+        self.assertEqual(self.printer.target, {"extruder": 0.0, "heater_bed": 0.0})
+        self.assertEqual(self.printer.fan, 0)
+
+
+class HeatTest(FakeMoonraker):
     def run_heat(self, test: str, *extra: str) -> tuple[int, str]:
         argv = [test, "--host", "127.0.0.1", "--port", str(self.server.server_port), "--out", self.dir.name, *extra]
         output = io.StringIO()
         with redirect_stdout(output):
             code = heat.main(argv)
         return code, output.getvalue()
-
-    def assert_off(self) -> None:
-        self.assertEqual(self.printer.target, {"extruder": 0.0, "heater_bed": 0.0})
-        self.assertEqual(self.printer.fan, 0)
 
     def moonraker(self) -> heat.Moonraker:
         return heat.Moonraker("127.0.0.1", self.server.server_port)
