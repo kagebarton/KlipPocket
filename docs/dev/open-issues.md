@@ -11,19 +11,7 @@ One line per open feature branch (cut from `aquila`; plan and log are on the bra
 ## Issues
 
 Real findings not worth fixing now. Each entry names the files, the cause, and why it was left.
-
-## DWIN screen: Z shows the offset for about 0.25 s after a babystep
-
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/state.py`, the X/Y/Z lines (live position minus
-  `homing_origin`).
-- **What:** `SET_GCODE_OFFSET Z_ADJUST=0.05 MOVE=1` changes `homing_origin` at once, while
-  `motion_report.live_position` follows the nozzle a moment later. Live minus origin reads 10.00 - 0.05 = 9.95
-  until the nozzle arrives, then 10.00. Seen on the PC test, 2026-12-06 (sampler table in `dwin-ui-plan.md`, B3).
-- **Why not fixed:** it lasts at most one 1 s tick, once per babystep, and the value is a real position
-  (the nozzle's, against the new offset). Reading `toolhead.position` always would remove it, but that runs
-  ahead of the nozzle by the planner's buffer during a print, which Marlin's display does not.
-- **If it matters later:** use `toolhead.position` only while no print is active, or hold the previous Z for one
-  tick after the origin changes.
+The DWIN screen's are on its repo: <https://github.com/kagebarton/klipper-dwin-display/issues>.
 
 ## WebRTC: the start-up probe fails in about half of first viewers
 
@@ -64,34 +52,6 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
 - **Why not fixed:** it is upstream's. Fix for their report: call `restartStream()` in that catch, and give each `start()` a
   generation number so a result after `terminate()` is dropped.
 
-
-## DWIN screen: a bounce after a base page change is a new click
-
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/__init__.py`, `_refresh` calling `_forget_press`.
-- **What:** a print starting or ending forgets the knob's press. If that lands between a release and its bounce (under
-  30 ms), the bounce's down is a new press, and its release clicks on the new page.
-- **Why not fixed:** the change has to fall inside one bounce, and the click opens the page's first selection (the file
-  list from home, Tune while printing); nothing moves or heats.
-- **If it matters later:** keep the forgotten press's release time and treat a down within 30 ms of it as used up.
-
-## DWIN screen: turns queued in a stall can apply out of order
-
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/__init__.py`, `_on_turn`.
-- **What:** a turn that finds a release waiting counts the click first, so it takes the mutex twice. A turn queued
-  behind it, run while that click waits or draws, gets in between and applies first. At a popup, opposite turns can then
-  leave the wrong button selected.
-- **Why not fixed:** it takes a click and two turns within one stall or one draw. Nothing runs until the next click,
-  which the user makes with the popup in front of them.
-- **If it matters later:** apply the click and the turn under one hold of the mutex.
-
-## DWIN screen: the Info page's "Bed" line shows the travel limits
-
-- **Where:** `app/src/main/klipper_dwin_display/dwin_display/info.py`, `lines` (the "Bed" pair).
-- **What:** it prints `toolhead.axis_maximum`, so the Aquila reads 252 x 245 x 250. The bed is 235 x 235 (Marlin's
-  `X_BED_SIZE`/`Y_BED_SIZE`); X and Y travel past it, X to the probe dock. Z is right. Seen at the printer, 2026-12-26.
-- **Why not fixed:** cosmetic; Ken said to leave it for later (2026-12-26).
-- **If it matters later:** Klipper has no bed-size option. Put 235 x 235 beside `MACHINE_NAME` in `screens.py`, keeping Z
-  from `axis_maximum`, or rename the line to "Travel".
 
 ## First start after an update: Moonraker can fail to load "template"
 
