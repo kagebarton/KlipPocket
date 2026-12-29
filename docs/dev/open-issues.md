@@ -5,6 +5,7 @@
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
 - `feat/mpc-lag`: MPC dead time and side mass for Kalico (`mpc-lag-plan.md`, `mpc-lag-log.md`). The seed values' 150 C run on the printer passed (2026-12-26). Until it lands, `aquila`'s `printer.cfg` differs from the phone's (MPC, timelapse; Ken accepted this 2026-12-26) and the phone keeps build 4: an `aquila` build stops Klipper on the MPC lines. Merge `aquila` in first.
+- `feat/dwin-split`: move the DWIN screen to its own repo, `kagebarton/klipper-dwin-display`, and sync a copy back (`dwin-split-plan.md`). Planned 2026-12-29, not built; the repo does not exist yet.
 
 **Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). Code comments and entries that cite these plans mean those.
 
@@ -110,3 +111,33 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   sleeps 1.5 s and expects no request on its fake server. Cause not looked into.
 - **Why not fixed:** seen once; a rerun passes. An upstream candidate if it comes back.
 - **If it matters later:** check whether a poller left over from another test reaches the server.
+
+## Print macros for the Orca presets: drafted, not installed
+
+- **Where:** the draft is `docs/dev/print-macros/macros.cfg`, for `firmware/printer-configs/voxelab-aquila-kalico.cfg`; the
+  presets are in `~/.config/OrcaSlicer/user/default/machine/` on Ken's Linux PC.
+- **What:** `PRINT_START`, `PRIME`, `FILAMENT_SWAP` and `PRINT_END` replace the inline machine G-code. New `PAUSE`, `RESUME`
+  and `CANCEL_PRINT` fix two faults in today's: a pause leaves the hot nozzle on the part and the 10 min idle timeout then
+  drops heat and position; a cancel leaves the nozzle on the part. `PRIME` purges 15 mm if the filament is the one last
+  purged, else 40 mm, starting at the old one's temperature if that was hotter; the name is kept in `[save_variables]`.
+- **Why not done:** Ken, 2026-12-27: implement when a high-temperature filament print needs a PLA first layer.
+- **Tested:** offline only (2026-12-27): `offline-test.gcode` through Kalico's batch mode, homing faked, no heat. Orca 2.5.5
+  test slices ran the swap once, at the right layer, and added no heating commands before the macros. The remembered
+  filament was tested the same way on 2026-12-28 (changed, repeated, swapped, cancelled mid-swap), but not yet sliced.
+- **To do then:**
+  1. Ken decides whether both presets end at the purge box (X178.5 Y245, as drafted; "Aquila 0.4mm" ends at X20 Y200
+     today), and the size (Large by the rules; Medium was proposed).
+  2. Replace `PAUSE`, `RESUME` and `CANCEL_PRINT` in `printer.cfg` with the draft; keep `G12`, which it calls. Put it on the
+     phone before changing the presets: the old presets work with the new macros, not the other way round.
+  3. With Orca closed, set the machine G-code:
+     - Start: `PRINT_START BED=[first_layer_bed_temperature]`, then
+       `PRIME FILAMENT="{filament_preset[initial_extruder]}" TEMP=[first_layer_temperature]`, the same in both presets.
+     - Filament change: `FILAMENT_SWAP FILAMENT="{filament_preset[next_extruder]}"
+       TEMP={first_layer_temperature[next_extruder]} RETRACT={retraction_length[next_extruder]}`, on one line
+     - Check in a test slice that `filament_preset` fills in.
+     - End: `PRINT_END`
+  4. On the printer: a cancel, a pause and resume, then one small print with the swap.
+- **Traps:** lines after `PAUSE` in a macro run at once, so the purge has to be in `RESUME`. The presets inherit "manual
+  filament change" from Creality's profile; without it Orca also runs the swap before the first layer. The wipe after a swap
+  is skipped once the print is about 5 mm tall, because it is done at Z1. `PRIME` compares preset names: two colours of one
+  preset count as the same, and filament changed by hand is not seen unless `SET_NOZZLE_FILAMENT` is run.
