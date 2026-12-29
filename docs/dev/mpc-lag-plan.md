@@ -1,17 +1,16 @@
 # Plan: MPC dead time and side mass for Kalico
 
-Model: Claude Sonnet 5.5 (build). Claude Opus 5.5 (spec, gates, reviews).
+Model: Claude Sonnet 5.6 (landing). Claude Opus 5.6 (spec, gates, reviews).
+
+**Status (2026-12-29): Phase 1 is done and lands on `aquila` now; Phase 2 is dropped; no Kalico PR** (decisions 17-19).
+Next step: "Landing" in §4.
 
 Branch: `feat/mpc-lag`, cut from `aquila` at `591b538`. All of this feature's work lives on the branch:
 the code, this plan, `mpc-lag-log.md`, the PC harness, test data, and later the edits to
-`dwin-ui-plan.md` and `voxelab-aquila-kalico.cfg`. `aquila` is left untouched until the merge after
-GATE 2 (Ken, 2026-12-21: `aquila` may lag the other dev computer's unpushed work). Read the plan from
-another branch with `git show feat/mpc-lag:docs/dev/mpc-lag-plan.md`.
+`voxelab-aquila-kalico.cfg`. Read the plan from another branch with `git show feat/mpc-lag:docs/dev/mpc-lag-plan.md`.
 
 Port the two MPC extensions from Ken's Marlin build to Kalico's MPC: the heater dead time
-(`MPC_DEADTIME`, `M306 D`) and the side mass (`MPC_SIDE_MASS`, `M306 M`/`K`). Then teach
-`MPC_CALIBRATE` to find all five model values (C, R, D, M, K) by itself, with A and F measured as
-today. Fork-only.
+(`MPC_DEADTIME`, `M306 D`) and the side mass (`MPC_SIDE_MASS`, `M306 M`/`K`). Fork-only.
 
 Context: `dwin-ui-plan.md` "Later" (MPC dwell time), `aquila-plan.md` §8 Phase 2, the header and
 `[extruder]` of `firmware/printer-configs/voxelab-aquila-kalico.cfg`.
@@ -110,6 +109,23 @@ every MPC option.
     `rank.py --one` before the PETG start. The seed passes with A matched to the real loss and
     fails with A 50% high (log, "CHECK-150 analysis").
     **Result 2026-12-26: A holds** (0.0622, 4.9% under, hotend fan running), so the seed runs as it is.
+17. **Phase 2 is dropped** (Ken, 2026-12-29): no `MPC_CALIBRATE LAG=1`, no GATE 2, no DWIN tune item. This replaces
+    decisions 2-6 where they concern the tune. Why: the hotend is tuned and passed GATE 1 with 11 s to spare, so the
+    feature pays off only when the hotend changes. The fit needed a cold heat-up, 220/240 steps and 120 C soaks to replay
+    the printer, which one calibrate run doesn't give. A changed hotend is re-tuned on the PC: log a hold and a PETG start,
+    then `refit.py` and `rank.py`. `refit.py` must first be pointed at the new logs and drop the Marlin ones, which are this
+    hotend's. The garage logs alone did fit within 0.6 K (log, "T1 read"). Decision 13's margins apply to that ranking.
+18. **Phase 1 lands on `aquila` now** (Ken, 2026-12-29), then the branch is retired. Why: until it lands, an `aquila` build stops
+    Klipper on the phone's MPC lines.
+19. **No Kalico PR; the controller stays in the fork** (Ken, 2026-12-29). Decision 10's fork-only stands and §7's upstream
+    offer is off. The cost is re-applying the hooks when a Kalico bump touches them. If this is ever reopened:
+    - It would not need the calibration, but would need a run nobody has made: the same PETG start on this printer under
+      Kalico with stock MPC, dead time only, and the seed. Kalico's rules ask for measured benefit and for options users
+      can reasonably configure.
+    - Dead time alone may be enough (simulation only; log, "Decision 2026-12-29"). Marlin needed the side mass on the printer.
+    - Base it on Kalico `main` (its MPC file is the same as v2026.12.00's). Commits need a Signed-off-by with a real name.
+    - Open PRs on the same file: #1128 (ambient learning gate), #966 (`USE_DELTA` calibration), #580 (PTC power) and
+      #1059 (several fans). None adds dead time or side mass.
 
 Assumed (Ken may overrule): hotend only, the bed stays on PID. D, M and K default to 0. D is
 0-8 s and out-of-range values are rejected, as in `9df7e90b3`. A confirmation trial aborts at
@@ -164,24 +180,9 @@ Both copies get the same edits: `app/src/main/kalico/klippy/extras/` and
   values set, it matches a reference written straight from Marlin's equations. Run it at every
   Kalico vendor merge (it isn't in the Gradle suite).
 
-### 3.3 `MPC_CALIBRATE LAG=1` (Phase 2; T3 on Kalico v2026.12)
+### 3.3 `MPC_CALIBRATE LAG=1`: dropped (decision 17)
 
-`mpc_tune.py` (new) does the work. `MpcCalibrate.run` calls it when `LAG=1`.
-
-1. Wait for ambient, then heat up at full power (stock), recording time, temperature and power.
-2. Hold at the target with the current model, measuring A and F (stock fan breakpoints). The first
-   settle is extended by `3*M/K`, capped at 300 s (`97b188063`).
-3. During the hold, in reactor slices of 50 ms or less: fit the plant with a numpy-only
-   least-squares fit, then rank a C, R, D, M, K grid around the fit with the same simulator as
-   §3.2.
-4. Confirm the top 2-3 on the printer: `MPC_SET` each setting, soak at 120 C, step to the target,
-   and record the release and the overshoot. Abort at target + 5 K: heater off, old control
-   restored, trial failed.
-5. Keep the fastest release with overshoot at most 2 K and save C, R, D, M, K, A and F through
-   `configfile`. If none passes, decision 5 applies.
-
-Macro in `voxelab-aquila-kalico.cfg`: `MPC_TUNE_HOTEND` runs `G28`, `M140 S0`, the bed centre at
-Z1, `MPC_CALIBRATE HEATER=extruder TARGET=240 LAG=1`, then Z10.
+The design is in this file at `41112b3`.
 
 ## 4. Steps
 
@@ -225,68 +226,36 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
   1. Also a cold start to 240 for the log. If it fails: Marlin values, then a re-rank with the new
   logs. **Passed 2026-12-27**: 16.0 s at the wiper, +0.0 K (log, "G2 read").
 
-### Phase 2: calibration
+### Phase 2: calibration, dropped (decision 17)
 
-- **T0. Kalico v2026.12** merged into `aquila` from upstream, then into `feat/mpc-lag`. Re-apply the
-  hooks if they conflict. Test: `test_mpc_lag.py`, T2's tests and the full unit suite. Needed before T3, not T2.
-  Trial merge of `control_mpc.py` alone (2026-12-29, v2026.12.00): two conflicts, `cmd_MPC_SET` and the top of
-  `temperature_update`, both fixed by keeping both sides. Not run; `heaters.py` changes too and was not checked.
-- **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
-  15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
-  First run 2026-12-27: failed on G2. **Passed 2026-12-27 on the refitted plants** (`fits/p7_L2.0`, `p7_L3.0`; log,
-  "T1 refit"), confirmed on review with decision 13's margins kept (log, "T1 read"). `rank.py` still ranks on the
-  kit's plants: T2 moves it. T2's ranking is a shortlist for the printer, not a final order.
-- **T2. `feat: fit and rank MPC lag settings`** (on Kalico v2026.11, ruled 2026-12-29): the `mpc_tune.py` fitter, simulator and grid. PC
-  tests:
-  - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
-    plant whose ranking picks the same top settings as the full three-log fit
-  - every slice takes 50 ms or less on the PC
-  - grid size and resolution are set from the measured time (open question 1)
-- **T3. `feat: tune MPC lag in MPC_CALIBRATE`**: the `LAG=1` flow, the confirmations, the save rules
-  and the macro. Test: a harness run end to end against a plant-driven stub heater, covering a
-  pass, the no-pass path (saves nothing), an abort at +5 K, and no `LAG` (stock, unchanged).
-- **T4. Phone timing** (no heating): run the ranking on stored CHECK-150 data on the Redmi; the whole
-  grid must finish within the hold.
-- **GATE 2** (Ken, garage): `MPC_TUNE_HOTEND` finishes within 30 min and saves; then the PETG start
-  meets decision 1 with the saved values. Replay that start on the p7 plants before any refit (decision 13). Then merge into `aquila`, with the `dwin-ui-plan.md`
-  pointer and the DWIN "Later" note from P0.
+T1 (the replay gate) passed 2026-12-27 on the refitted plants (`fits/p7_L2.0`, `p7_L3.0`; log, "T1 refit", "T1 read").
+T0, T2, T3, T4 and GATE 2 are dropped; their text is in this file at `41112b3`.
 
-Reviews: L1, T2 and T3 get `/code-review high` (new algorithm, heater control); L3 and T0 are
-covered by Self-Review.
+### Landing (Sonnet; `feature-process` §5 and §7)
+
+1. On this branch: merge `origin/aquila`. Then:
+   - `rank.py`: rank on the p7 plants in `fits/`, not the kit's p6. Check: the seed still passes the caps.
+   - `voxelab-aquila-kalico.cfg`: the header and `[extruder]` still call the values a seed not confirmed on the printer. Say they
+     passed GATE 1 (2026-12-27).
+   Test: `pytest docs/dev/pc-harness/mpc`, then CI green.
+2. Copy the code, config and harness commits onto `aquila`. Leave out the plan and log, and the test data **except** what the harness
+   reads: `mpc-stock-golden.json`, `2026-12-21-mpc-150.log`, `2026-12-26-mpc-g1-repeat.log` and `2026-12-27-mpc-g2.log`. The
+   harness tests must pass on `aquila` too.
+3. Before pushing `aquila`: show Ken the diff between its `printer.cfg` and the one on the phone, and wait for his OK.
+4. Open issues on `aquila`: take `feat/mpc-lag` off Open branches, name the archive tag, and add an entry: MPC is fork-only
+   (decisions 17-19), and a Kalico bump must re-apply the hooks and run `test_mpc_lag.py`. v2026.12.00 gives two conflicts in
+   `control_mpc.py`, both "keep both sides", and none in `heaters.py`.
+5. Retire the branch. Deleting it needs Ken's OK.
 
 ## 5. Risks
 
-- **Simulator optimism.** It read overshoot 0.6-1.3 K low in Marlin. Mitigation: the margins, the
-  printer confirmation, and the no-pass rule.
-- **One run may not pin the plant.** The Marlin fit used three logs. T2 tests this. Fallback: keep
-  the Marlin plant's structure and time constants, and fit only the gains.
-- **Phone CPU.** A Redmi Note 4 may be 10-50 times slower than the PC. Fallback: take C and R from
-  the fit and grid only D, M and K, or a coarser grid.
-- **Stalling Klipper.** A long computation would starve the reactor. Mitigation: slices. Kalico's
-  `MAX_MAINTHREAD_TIME` already cuts the heater if the main thread stops.
 - **Kalico merges.** Hook conflicts are loud. A behaviour change elsewhere is caught only if
   `test_mpc_lag.py` is run, so it goes on the vendor-merge checklist.
-- **Two branches in flight.** The garage APK has to come from `feat/mpc-lag` with `aquila` (and so
-  the camera work) merged in.
-- **Plan out of sight.** Until the merge, `aquila` and other branches don't show this plan, and
-  `dwin-ui-plan.md` on `aquila` still says "not worked out yet". A cold resume must check out or
-  `git show` this branch.
-- **Remote, unattended heating.** `verify_heater` stays active, the +5 K abort, and the camera.
 
 ## 6. Open questions
 
-1. Grid size and resolution, after T4 measures the phone.
-2. Whether a single calibrate run pins the plant (T2). If not, which fallback (§5).
-3. ~~If upstream hasn't bumped Kalico to v2026.12 by T0: wait, or bump on the fork.~~ **Ruled (Ken, 2026-12-27): wait** for
-   upstream; no bump on the fork. **Amended (Ken, 2026-12-29):** only T0 and T3 onward wait; T2 starts now on
-   v2026.11. Kalico v2026.12.00 leaves the model math alone but reworks the calibration flow T3 plugs into.
-4. Whether to include the filament loss in the in-flight plan (Marlin leaves it out; kept out for
-   now).
-5. Whether GATE 1 also runs the PLA start (210). Marlin never measured it at K0.05.
+None. The Kalico bump still waits for upstream KlipPocket (Ken, 2026-12-27), but nothing here depends on it any more.
 
 ## 7. Later
 
-- **DWIN menu item for the tune** (Ken, 2026-12-21): a Control-menu entry that runs
-  `MPC_TUNE_HOTEND`. To be noted in `dwin-ui-plan.md` "Later" at the merge.
 - MPC for the bed.
-- Offering it upstream (KlipPocket or Kalico) after GATE 2.

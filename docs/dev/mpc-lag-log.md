@@ -968,3 +968,33 @@ not supported; 35.37 gives the same 0.83 / 0.85 as 35.12. At the same time after
 3. The plants have not predicted a run they were not fitted to within 0.6 K. Ken ruled: decision 13's margins stay until they do.
 
 **Guessed:** none.
+
+## Decision 2026-12-29: stock and dead-time-only baselines, Kalico overlap (Claude Opus 5.6)
+
+No printer run, no code change. 53 harness tests pass. Scripts: `.local/mpc/analysis-2026-12-29-baseline/` on this computer, not
+committed. `rank.py`'s scenarios and caps in Kalico mode, on p7 L2.0 and L3.0, worse of the two; A 0.0654 unless noted.
+
+Range of the wait and the cold release, and worst peaks, over noise seeds 1-8:
+
+| setting | within caps | PETG wait s | PETG peak K | cold peak K | 220 to 240 peak K | cold release s |
+|---|---|---|---|---|---|---|
+| seed C17 M1 K0.03 D6 R0.2673 | 8/8 | 29-31 | 0.5 | 0.9 | 0.7 | 26-29 |
+| dead time only, C17 D5 R0.35 | 0/8 | 25-26 | 1.7 | 0.8 | 2.0 | 21 |
+| C17 D5.5 R0.35 | 2/8 | 26-27 | 1.0 | 0.8 | 1.4 | 22-23 |
+| C17 D6 R0.35 | 8/8 | 27-29 | 0.4 | 0.9 | 1.0 | 25-49 |
+| C17 D6.5 R0.35 | 8/8 | 30-32 | 0.4 | 1.0 | 0.6 | 44-55 |
+| C19 D5.5 R0.2673 | 8/8 | 27-29 | 0.1 | 0.9 | 0.7 | 43-52 |
+| C19 D6 R0.2673 | 8/8 | 29-56 | 0.4 | 0.9 | 0.6 | 47-54 |
+| stock, C15 R0.1 | 8/8 | 62-67 | 0.7 | 1.2 | 0.5 | 60-64 |
+| stock, C17 R0.08 | 8/8 | 66-73 | 0.6 | 1.3 | 0.6 | 70-72 |
+
+Noise seed 1 only: the old lumped values (C20.99 R0.1397 A0.0821, no lag) wait 23 s and peak 4.0-5.6 K. Stock grid C 15-27 by
+R 0.04-0.27: 4 of 42 within the caps, the best waiting 66 s. Dead-time-only grid C 16-20, D 4.5-7, R 0.2-0.35: 60 of 75.
+
+- The simulator is not a measurement here: it reads the seed's wait as 30 s in this scenario, whose approach is 30 s; G2 measured
+  16.0 s after a 45.4 s approach. Stock and dead time only have not been run on this printer at 240 C under Kalico.
+- Trial merges of the controller (`control_mpc.py`, `heaters.py`, on v2026.11.00): v2026.12.00, `main` (`d13618c6`), #1128, #966 and
+  #580 conflict in `control_mpc.py` only; #1059 doesn't conflict. The PR branches carry their own base, so their
+  conflicts include v2026.12's.
+
+**Guessed:** none.
