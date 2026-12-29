@@ -42,7 +42,8 @@ WizardKind = collections.namedtuple(
 # Done is the likely click once the corners are level.
 TRAM = WizardKind("tram", TRAM_PROBING, TRAM_RESULT, TRAM_FAILED, "tram", again=True,
                   opens_yes=lambda corners: not tram.leveled(corners))
-# Saving costs nothing, so the mesh's question opens on Save.
+# Saving costs nothing, so the mesh's question opens on Save, except where it
+# restarts (Ui.save_restarts).
 MESH = WizardKind("mesh", MESH_PROBING, MESH_RESULT, MESH_FAILED, "save_mesh",
                   opens_yes=lambda rows: True)
 BED_TUNE = WizardKind("autotune_bed", TUNE_RUNNING, TUNE_RESULT, TUNE_FAILED, "save_config",
@@ -240,10 +241,11 @@ class Ui:
     """All UI state: the base page and its selected button, the stack of open
     menus and popups, the open edit, the status-line notice, the Move menu's
     E counter and the screen settings. `build(name)` returns the Menu of that
-    name."""
+    name. `save_restarts`: SAVE_CONFIG cannot save without restarting."""
 
-    def __init__(self, build):
+    def __init__(self, build, save_restarts=False):
         self._build = build
+        self.save_restarts = save_restarts
         # The E value of the Extrude rows: 0 each time Move or the quick menu
         # opens, then the sum of the E moves sent since, less those refused. No
         # G-code: Klipper moves E relative here.
@@ -348,7 +350,7 @@ class Ui:
         page = self._running(kind)
         if page:
             page.name, page.result, page.note = kind.result, result, note
-            page.yes = kind.opens_yes(result)
+            page.yes = kind.opens_yes(result) and not (kind is MESH and self.save_restarts)
 
     def wizard_failed(self, kind, message):
         """The wizard's job failed with `message`; see wizard_done."""

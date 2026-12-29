@@ -3,6 +3,8 @@
 # Values are rounded the way they are drawn, so two snapshots differ in a key
 # exactly when that field would look different on the screen.
 
+import sys
+
 from . import mesh, tram, tune
 
 PRINTING_STATES = ("printing", "paused")
@@ -144,6 +146,12 @@ def read(printer, eventtime, last_m73):
     for i, axis in enumerate("xyz"):
         snap[axis] = _rounded(position[i] - origin[i]) if axis in homed else None
     return snap
+
+
+def save_restarts():
+    """Whether SAVE_CONFIG restarts even when told RESTART=0, as stock Klipper's
+    does. Kalico runs as the package `klippy`, which names itself."""
+    return getattr(sys.modules.get("klippy"), "APP_NAME", None) != "Kalico"
 
 
 def limits(printer, eventtime):

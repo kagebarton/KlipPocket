@@ -54,7 +54,8 @@ _FIXED = {
     # The only restart that also clears a shutdown; Klipper's RESTART is host only.
     "restart": "FIRMWARE_RESTART",
     "save_config": "SAVE_CONFIG",
-    # Kalico's: stock Klipper would restart.
+    # RESTART=0 is Kalico's: stock Klipper ignores it and restarts, which the
+    # mesh's question says there (state.save_restarts).
     "save_mesh": "SAVE_CONFIG RESTART=0",
 }
 
