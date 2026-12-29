@@ -111,3 +111,12 @@ All six pass 5/5 on both pairs of plants. All six have M 3, the grid's largest; 
 goes over the 1.0 K step cap on 1 seed of 20 at A 0.0622 (1.03 K on p7, 1.24 K on the two-run plants).
 
 **Ken, 2026-12-29:** GATE 1 confirmed as a pass, and `rank` is to widen its grid when a pick lands on an edge (ruling 9).
+
+## B1. Heaters off within a minute if the PC goes away (2026-12-29, Claude Sonnet 5.6)
+
+`heat.py` sets the idle timeout to 60 s for a run and puts the old value back after the heaters and part fan are off. It
+dwells (`G4 P1`) every 20 s in a hold, and appends a dwell to each command's own script, because Kalico's idle timeout
+would otherwise fire as soon as a heat wait longer than 60 s returned (`idle_timeout.py`: it holds off only while a command
+runs, and a heat wait is not motion). Arming also needs motion: a run that only sets a target would never start the timer.
+`link` is new, for CHECK-LINK. `test_heat.py`: 33 passed, 11 subtests, 47 s; its fake now models the idle timeout. The other
+harness tests before B1: 60 passed, 87 s. Not run on the printer.

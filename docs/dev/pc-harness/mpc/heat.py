@@ -6,6 +6,7 @@
   heat.py g2         G2/G3: the PETG start. HOMES AND MOVES THE HEAD.
   heat.py g3b --room C  G3b: heat loss with the part fan off, half and full, about 25 min,
                      hotend empty. HOMES AND MOVES THE HEAD.
+  heat.py link       CHECK-LINK: hold 50 C for 3 min, nothing moves. Kill it to see the heater drop.
 
 Temperature and power go to <repo>/.local/mpc/logs/<test>-<time>.csv twice a second.
 Heaters are turned off when the run ends, on any error, on Ctrl-C, Ctrl-Z or Ctrl-\\, on a reading 5 K over target, and on a
@@ -13,8 +14,10 @@ target dropped from outside the run. If a heater-off cannot get through (queued 
 it sends an emergency stop instead. It does not exit until Klipper confirms the heaters are off.
 The part fan is stopped after them.
 
-If Wi-Fi or this PC goes away, nothing here can reach the printer: Klipper's idle timeout
-turns the heaters off 10 min after its last command finishes. Do not let the PC sleep.
+If Wi-Fi or this PC goes away, nothing here can reach the printer. So for the run Klipper's idle
+timeout is 60 s, and the script keeps it from expiring: it turns the heaters off about a minute
+after the last command finishes. The old value goes back at the end; a killed or cut-off run
+leaves 60 s in force until Klipper restarts. Do not let the PC sleep.
 """
 
 import argparse
@@ -28,6 +31,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -39,6 +43,11 @@ LOSS_WINDOW_S = 180.0  # the settled end of the hold
 SOAK_S = 90.0  # start_petg.seq: M105;90
 TAIL_S = 50.0  # start_petg.seq: M105;50
 COOL_S = 300.0  # g3b: the cool-down to watch the hotend fan through
+LINK_S = 180.0  # link: the hold that must survive
+IDLE_TIMEOUT_S = 60.0  # how long the heaters stay on without the PC
+KEEPALIVE_S = 20.0  # between dwells that keep that timeout from expiring
+# Klipper counts motion, not status queries or heat waits, as activity: a dwell is the smallest motion.
+DWELL = "G4 P1"
 # g3b, W/K: halfway between G1 with the hotend fan running (0.0622) and without it (0.043)
 HOTEND_FAN_MIN_LOSS = 0.053
 COMMAND_TIMEOUT_S = 1200.0  # the longest wait is the bed reaching 75 C in a cold garage
@@ -55,6 +64,7 @@ LIMITS = {
     "g1": {"extruder": 240.0, "heater_bed": 0.0},
     "g2": {"extruder": 240.0, "heater_bed": 75.0},
     "g3b": {"extruder": 240.0, "heater_bed": 0.0},
+    "link": {"extruder": 50.0, "heater_bed": 0.0},
 }
 MPC_KEYS = (
     "sensor_type", "control", "heater_power", "block_heat_capacity", "sensor_responsiveness",
@@ -107,6 +117,9 @@ class Moonraker:
     def gcode(self, script: str, timeout: float) -> None:
         self._request("/printer/gcode/script", {"script": script}, timeout)
 
+    def idle_timeout(self) -> float:
+        return self.query("idle_timeout=idle_timeout")["idle_timeout"]["idle_timeout"]
+
     def emergency_stop(self) -> None:
         self._request("/printer/emergency_stop", {}, QUERY_TIMEOUT_S)
 
@@ -127,6 +140,7 @@ class Session:
         self.targets: dict[str, float] = {}
         self.armed: set[str] = set()
         self.floors: dict[str, float] = {}  # targets set by the finished commands
+        self.active = time.monotonic()  # when Klipper last saw motion from this run
         self.answered = threading.Event()  # clear while a command is on its way
         self.answered.set()
         self.samples: list[tuple[float, str, Reading]] = []  # time, phase, hotend
@@ -185,6 +199,14 @@ class Session:
         if name in self.armed and reading.temp > reading.target + OVER_K:
             raise HeatError(f"{name} {reading.temp:.1f} C is over {reading.target:.0f} + {OVER_K:.0f} K")
 
+    def dwell(self, *before: str) -> None:
+        """Send the commands, then a dwell: restarts (or first arms) the idle timeout."""
+        self.moonraker.gcode("\n".join((*before, DWELL)), QUERY_TIMEOUT_S)
+        self.active = time.monotonic()
+
+    def arm_idle_timeout(self) -> None:
+        self.dwell(f"SET_IDLE_TIMEOUT TIMEOUT={IDLE_TIMEOUT_S:g}")
+
     def run(self, script: str, phase: str) -> float:
         """Send one command, sample until Klipper answers, and return when it did."""
         self.say(f"send {script}")
@@ -198,7 +220,8 @@ class Session:
 
         def send() -> None:
             try:
-                self.moonraker.gcode(script, COMMAND_TIMEOUT_S)
+                # One script, so that a heat wait longer than the idle timeout can't end in it firing.
+                self.moonraker.gcode(f"{script}\n{DWELL}", COMMAND_TIMEOUT_S)
             except HeatError as err:
                 result["error"] = err
             finally:
@@ -214,6 +237,7 @@ class Session:
             thread.join(max(0.0, due - time.monotonic()))
         if "error" in result:
             raise result["error"]
+        self.active = time.monotonic()
         if heater:
             self.floors[heater] = target
         self.say(f"done {script}")
@@ -224,6 +248,8 @@ class Session:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             due = time.monotonic() + PERIOD_S
+            if due - self.active >= KEEPALIVE_S:
+                self.dwell()
             self.sample(phase)
             time.sleep(max(0.0, due - time.monotonic()))
 
@@ -286,18 +312,30 @@ def heaters_off(session: Session) -> None:
         time.sleep(OFF_RETRY_S)
 
 
-def part_fan_off(session: Session) -> None:
-    """For after the heaters are off. A shut down Klipper has stopped the fan already."""
+def send_after_off(session: Session, script: str, done: str, failed: str) -> None:
+    """For after the heaters are off. A shut down Klipper needs nothing sent: its fans are stopped
+    and its restart restores the config."""
     for _ in range(OFF_TRIES):
         try:
             if not is_shut_down(session.moonraker.status()):
-                session.moonraker.gcode("M107", QUERY_TIMEOUT_S)
-            session.say("part fan off")
+                session.moonraker.gcode(script, QUERY_TIMEOUT_S)
+            session.say(done)
             return
         except HeatError as err:
-            session.say(f"M107: {err}")
+            session.say(f"{script}: {err}")
             time.sleep(OFF_RETRY_S)
-    session.say("PART FAN NOT CONFIRMED OFF: turn it off in Mainsail")
+    session.say(failed)
+
+
+def part_fan_off(session: Session) -> None:
+    send_after_off(session, "M107", "part fan off", "PART FAN NOT CONFIRMED OFF: turn it off in Mainsail")
+
+
+def restore_idle_timeout(session: Session, seconds: float) -> None:
+    send_after_off(
+        session, f"SET_IDLE_TIMEOUT TIMEOUT={seconds:g}", f"idle timeout back to {seconds:g} s",
+        "IDLE TIMEOUT NOT RESTORED: restart Klipper",
+    )
 
 
 def preflight(moonraker: Moonraker, test: str, room: float | None) -> tuple[dict, float]:
@@ -448,7 +486,50 @@ def g3b(session: Session, settings: dict, room: float) -> None:
         )
 
 
-TESTS = {"check150": check150, "g1": g1, "g2": g2, "g3b": g3b}
+def link(session: Session, settings: dict, room: float) -> None:
+    session.say(f"to cut the link: kill -9 {os.getpid()}")
+    session.run("M109 S50", "heat")
+    session.hold(LINK_S, "hold")
+    session.say("the heater stayed on: CHECK-LINK's first half passed")
+
+
+TESTS = {"check150": check150, "g1": g1, "g2": g2, "g3b": g3b, "link": link}
+
+
+def guarded(session: Session, body: Callable[[], None]) -> int:
+    """Run body on a short idle timeout with the stop keys trapped. However it ends, the heaters and
+    the part fan are off afterwards and the timeout is back."""
+    # Ctrl-Z and Ctrl-\\ too: a suspended or killed run would leave the heaters on.
+    stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP)
+
+    def ignore_stops() -> None:
+        for number in stops:
+            signal.signal(number, signal.SIG_IGN)
+
+    def interrupt(signum: int, frame: object) -> None:
+        ignore_stops()  # a second one must not cut the heater-off short
+        raise KeyboardInterrupt
+
+    previous = {number: signal.signal(number, interrupt) for number in stops}
+    idle_timeout = None
+    try:
+        idle_timeout = session.moonraker.idle_timeout()
+        session.arm_idle_timeout()
+        body()
+        return 0
+    except HeatError as err:
+        session.say(f"ABORT: {err}")
+    except KeyboardInterrupt:
+        session.say("ABORT: interrupted")
+    finally:
+        ignore_stops()  # nothing may cut the heater-off short
+        heaters_off(session)
+        part_fan_off(session)
+        if idle_timeout is not None:
+            restore_idle_timeout(session, idle_timeout)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -467,39 +548,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not started: {err}")
         return 1
 
-    # Ctrl-Z and Ctrl-\\ too: a suspended or killed run would leave the heaters on.
-    stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP)
-
-    def ignore_stops() -> None:
-        for number in stops:
-            signal.signal(number, signal.SIG_IGN)
-
-    def interrupt(signum: int, frame: object) -> None:
-        ignore_stops()  # a second one must not cut the heater-off short
-        raise KeyboardInterrupt
-
     args.out.mkdir(parents=True, exist_ok=True)
     path = args.out / f"{args.test}-{time.strftime('%Y%m%d-%H%M%S')}.csv"
     with path.open("w") as log:
         session = Session(moonraker, log, LIMITS[args.test])
         session.say(f"{args.test}, room {room:.1f} C, log {path}")
         session.say("extruder " + ", ".join(f"{key}={settings.get(key)}" for key in MPC_KEYS))
-        previous = {number: signal.signal(number, interrupt) for number in stops}
-        code = 1
-        try:
-            TESTS[args.test](session, settings, room)
-            code = 0
-        except HeatError as err:
-            session.say(f"ABORT: {err}")
-        except KeyboardInterrupt:
-            session.say("ABORT: interrupted")
-        finally:
-            ignore_stops()  # nothing may cut the heater-off short
-            heaters_off(session)
-            part_fan_off(session)
-            for number, handler in previous.items():
-                signal.signal(number, handler)
-    return code
+        return guarded(session, lambda: TESTS[args.test](session, settings, room))
 
 
 if __name__ == "__main__":

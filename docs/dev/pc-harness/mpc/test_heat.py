@@ -1,7 +1,8 @@
 """heat.py against a fake Moonraker on this PC: python3 -m unittest test_heat (from this folder).
 
-The fake keeps the three Klipper behaviours the script depends on: commands queue behind each
-other, HEATER_INTERRUPT skips the queue and ends a heat wait, and a move cannot be interrupted.
+The fake keeps the Klipper behaviours the script depends on: commands queue behind each other,
+HEATER_INTERRUPT skips the queue and ends a heat wait, a move cannot be interrupted, and the idle
+timeout counts from the last motion, drops the heaters only between commands, and first arms on motion.
 """
 
 import io
@@ -55,6 +56,10 @@ class Printer:
         self.estopped = False
         self.down = 0  # requests still to be refused
         self.hidden: set[str] = set()  # heaters whose target is left out of the status
+        self.idle_timeout = 600.0
+        self.moved: float | None = None  # the last motion; None until the first, as the timer isn't set
+        self.idled = 0  # times the idle timeout fired
+        self.heat_wait_s = 0.0  # extra time a heat wait takes
 
     def step(self) -> None:
         with self.lock:
@@ -64,39 +69,55 @@ class Printer:
             for name, temp in self.temp.items():
                 goal = self.target[name] or ROOM
                 self.temp[name] = temp + max(-change, min(change, goal - temp))
+            if self.moved is not None and not self.queue.locked() and now - self.moved > self.idle_timeout:
+                self.moved = None
+                self.idled += 1
+                self.target = dict.fromkeys(self.target, 0.0)
 
     def run(self, script: str) -> None:
-        self.sent.append(script)
-        if script == "HEATER_INTERRUPT":
+        """One request: its lines run without anything else getting in between."""
+        lines = script.split("\n")
+        if lines == ["HEATER_INTERRUPT"]:
+            self.sent.append(script)
             self.interrupts += 1
             return
-        self.on_arrival(script)
+        self.on_arrival(lines[0])
         with self.queue:
-            if self.state != "ready":
-                raise RuntimeError(f"Klipper is {self.state}")
-            self.on_command(script)
-            word, *args = script.split()
-            value = float(args[0][1:]) if args and args[0].startswith("S") and args[0][1:].isdigit() else 0.0
-            name = "heater_bed" if word in ("M140", "M190") else "extruder"
-            if word in ("M104", "M109", "M140", "M190"):
-                self.target[name] = value
-            if word in ("M106", "M107"):
-                self.fan = int(value)
-            if word == "TURN_OFF_HEATERS":
-                self.target = dict.fromkeys(self.target, 0.0)
-            if word in ("M109", "M190", "TEMPERATURE_WAIT"):
-                # TEMPERATURE_WAIT SENSOR=extruder MINIMUM=119 MAXIMUM=121
-                goal = float(args[1].split("=")[1]) + 1 if word == "TEMPERATURE_WAIT" else self.target[name]
-                seen = self.interrupts
-                while True:
-                    self.step()
-                    if abs(self.temp[name] - goal) <= 1.0:
-                        break
-                    if seen != self.interrupts or self.state != "ready":
-                        raise RuntimeError("Command interrupted")
-                    time.sleep(0.01)
-            if word in ("G28", "M400"):
-                time.sleep(self.slow_moves)
+            for line in lines:
+                self.sent.append(line)
+                if self.state != "ready":
+                    raise RuntimeError(f"Klipper is {self.state}")
+                self.on_command(line)
+                self.execute(line)
+
+    def execute(self, line: str) -> None:
+        word, *args = line.split()
+        value = float(args[0][1:]) if args and args[0].startswith("S") and args[0][1:].isdigit() else 0.0
+        name = "heater_bed" if word in ("M140", "M190") else "extruder"
+        if word in ("M104", "M109", "M140", "M190"):
+            self.target[name] = value
+        if word in ("M106", "M107"):
+            self.fan = int(value)
+        if word == "TURN_OFF_HEATERS":
+            self.target = dict.fromkeys(self.target, 0.0)
+        if word == "SET_IDLE_TIMEOUT":
+            self.idle_timeout = float(args[0].split("=")[1])
+        if word in ("M109", "M190", "TEMPERATURE_WAIT"):
+            # TEMPERATURE_WAIT SENSOR=extruder MINIMUM=119 MAXIMUM=121
+            goal = float(args[1].split("=")[1]) + 1 if word == "TEMPERATURE_WAIT" else self.target[name]
+            seen = self.interrupts
+            end = time.monotonic() + self.heat_wait_s
+            while True:
+                self.step()
+                if abs(self.temp[name] - goal) <= 1.0 and time.monotonic() >= end:
+                    break
+                if seen != self.interrupts or self.state != "ready":
+                    raise RuntimeError("Command interrupted")
+                time.sleep(0.01)
+        if word in ("G28", "M400"):
+            time.sleep(self.slow_moves)
+        if word in ("G1", "G4", "G28", "M400", "M106", "M107"):
+            self.moved = time.monotonic()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,6 +156,8 @@ class Handler(BaseHTTPRequestHandler):
                 "fan_ambient_transfer": [0.0654, 0.1018],
             }
             status = {"configfile": {"settings": {"extruder": extruder}}}
+        elif query.startswith("idle_timeout"):
+            status = {"idle_timeout": {"idle_timeout": printer.idle_timeout}}
         elif query.startswith("bed_mesh"):
             status = {"bed_mesh": {"profiles": printer.profiles}}
         else:
@@ -281,7 +304,8 @@ class HeatTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("ABORT: interrupted", output)
         sent = self.printer.sent
-        self.assertEqual(sent[-2:], ["TURN_OFF_HEATERS", "M107"], sent)
+        after = sent[sent.index("TURN_OFF_HEATERS"):]
+        self.assertEqual(after, ["TURN_OFF_HEATERS", "M107", "SET_IDLE_TIMEOUT TIMEOUT=600"], sent)
         self.assert_off()
 
     def test_overshoot_with_the_part_fan_on_stops_it(self) -> None:
@@ -507,6 +531,44 @@ class HeatTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("over 240 + 5", output)
         self.assert_off()
+
+    def test_the_idle_timeout_is_short_for_the_run_only(self) -> None:
+        seen = []
+        self.printer.on_command = lambda script: seen.append(self.printer.idle_timeout) if "M109" in script else None
+        code, output = self.run_heat("check150")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(seen, [60.0])
+        self.assertEqual(self.printer.idle_timeout, 600.0)
+
+    def test_an_abort_puts_the_idle_timeout_back(self) -> None:
+        self.press_during("M109 S150", signal.SIGINT)
+        code, output = self.run_heat("check150")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.printer.idle_timeout, 600.0)
+
+    def test_dwells_keep_a_long_hold_and_a_long_heat_wait_heated(self) -> None:
+        self.printer.heat_wait_s = 0.6
+        with mock.patch.multiple(heat, IDLE_TIMEOUT_S=0.3, KEEPALIVE_S=0.1):
+            code, output = self.run_heat("check150")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.printer.idled, 0)
+
+    def test_a_link_check_holds_50_c_and_moves_nothing(self) -> None:
+        with mock.patch.multiple(heat, IDLE_TIMEOUT_S=0.3, KEEPALIVE_S=0.1, LINK_S=0.8):
+            code, output = self.run_heat("link")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.printer.idled, 0)
+        self.assertFalse({line.split()[0] for line in self.printer.sent} & {"G1", "G28"})
+
+    def test_a_pc_that_goes_away_leaves_the_heaters_to_the_idle_timeout(self) -> None:
+        # A heat target and no motion at all: the timer has to be armed by the script itself.
+        session = heat.Session(self.moonraker(), io.StringIO(), heat.LIMITS["check150"])
+        with mock.patch.object(heat, "IDLE_TIMEOUT_S", 0.2), redirect_stdout(io.StringIO()):
+            session.arm_idle_timeout()
+            session.run("M104 S150", "heat")
+            time.sleep(0.4)  # nothing more from this PC
+            self.printer.step()
+        self.assertEqual(self.printer.target["extruder"], 0.0)
 
     def test_refusals_leave_the_printer_alone(self) -> None:
         g1 = ("g1", "--room", "20")
