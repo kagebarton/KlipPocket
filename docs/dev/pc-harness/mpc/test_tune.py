@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -33,6 +33,10 @@ class TunePrinter(test_heat.Printer):
         self.restarts = True  # False: Klipper never comes back
         self.coast_to = 217.0  # where the hotend peaks after MPC_CALIBRATE's full-power heat-up
         self.coasting = False
+        self.blank_until = 0.0  # Klipper reads 0.0 until a sensor has reported
+
+    def reading(self, name: str) -> float:
+        return 0.0 if time.monotonic() < self.blank_until else super().reading(name)
 
     def step(self) -> None:
         if self.coasting:
@@ -52,6 +56,7 @@ class TunePrinter(test_heat.Printer):
             self.target = dict.fromkeys(self.target, 0.0)
             self.state = "startup"
             self.ready_at = time.monotonic() + 0.2
+            self.blank_until = self.ready_at + 0.3
         else:
             super().execute(line)
 
@@ -108,11 +113,16 @@ class TuneTest(test_heat.FakeMoonraker):
         self.assertEqual(self.printer.target, {"extruder": 0.0, "heater_bed": 0.0})
         self.assertFalse((self.folder() / "log.json").exists())
 
+    def assert_warned(self, output: str) -> None:
+        """After the abort and the heater-off, so that it is not lost above them."""
+        self.assertIn(tune.RESTART_WARNING, output.split("ABORT:")[1].split("heaters off, confirmed")[1])
+
     def test_log_runs_all_its_steps_and_writes_what_rank_reads(self) -> None:
         code, output = self.log()
         self.assertEqual(code, 0, output)
         self.assert_off()
         self.assertEqual(self.printer.idle_timeout, 600.0)
+        self.assertIn(tune.RESTART_WARNING, output)
         steps = (
             "G28", "G1 Z1 F240", "MPC_CALIBRATE HEATER=extruder TARGET=200", "RESTART",
             "SET_IDLE_TIMEOUT TIMEOUT=60",
@@ -132,7 +142,7 @@ class TuneTest(test_heat.FakeMoonraker):
         self.assertEqual([run["file"] for run in result["runs"]], ["g3b.csv", "g2.csv"])
         for run in result["runs"]:
             rows = [line.split(",") for line in (folder / run["file"]).read_text().splitlines() if line[0].isdigit()]
-            self.assertLess(float(rows[0][2]), ROOM + 5.1, "starts cold")
+            self.assertAlmostEqual(float(rows[0][2]), ROOM, delta=5.1, msg="starts cold, not at a blank 0.0")
             self.assertLess(float(rows[0][0]), 1.0, "its own time base")
             self.assertLess(run["schedule"][-1][0], run["t_end"])
         # The fit sees the g3b run up to the end of its fan-off hold.
@@ -152,6 +162,7 @@ class TuneTest(test_heat.FakeMoonraker):
         cases = {
             "a print is running": lambda: setattr(self.printer, "print_state", "printing"),
             "SAVE_CONFIG is pending": lambda: setattr(self.printer, "pending", {"extruder": {}}),
+            tune.RESTART_WARNING: lambda: setattr(self.printer, "pending", {"extruder": CALIBRATION}),
             "no saved bed mesh": lambda: setattr(self.printer, "profiles", {}),
             "not a cold start": lambda: self.printer.temp.__setitem__("extruder", 40.0),
         }
@@ -175,6 +186,7 @@ class TuneTest(test_heat.FakeMoonraker):
         code, output = self.log()
         self.assert_aborted(code, output, "Unknown command")
         self.assertNotIn("M107\nG28", "\n".join(self.printer.sent))
+        self.assertNotIn(tune.RESTART_WARNING, output)  # nothing calibrated or set yet
 
     def test_log_lets_the_calibration_coast_but_not_past_its_ceiling(self) -> None:
         self.printer.coast_to = 244.0
@@ -185,6 +197,7 @@ class TuneTest(test_heat.FakeMoonraker):
         self.printer.coast_to = 250.0
         code, output = self.log()
         self.assert_aborted(code, output, "over the 245 C ceiling")
+        self.assert_warned(output)
         self.assertNotIn("RESTART", self.printer.sent)
         self.assertEqual(self.printer.idle_timeout, 600.0)
 
@@ -193,12 +206,14 @@ class TuneTest(test_heat.FakeMoonraker):
         with mock.patch.object(tune, "RESTART_TIMEOUT_S", 0.3):
             code, output = self.log()
         self.assert_aborted(code, output, "did not come back from RESTART")
+        self.assert_warned(output)
         self.assertNotIn("M109 S240", self.printer.sent)
 
     def test_log_aborts_in_the_fan_holds(self) -> None:
         self.on_line("M106 S255", self.overheat)
         code, output = self.log()
         self.assert_aborted(code, output, "over 240 + 5")
+        self.assert_warned(output)
         self.assertNotIn("M190 S75", self.printer.sent)
         self.assertEqual(self.printer.idle_timeout, 600.0)
 
@@ -210,7 +225,7 @@ class TuneTest(test_heat.FakeMoonraker):
 
 
 PICKS = {
-    "room": ROOM, "heater_power": 53.0, "sensor_type": "Marlin beta 3950", "fan": [0.0622, 0.0887, 0.1018],
+    "heater_power": 53.0, "sensor_type": "Marlin beta 3950", "fan": [0.0622, 0.0887, 0.1018],
     "picks": [
         {"C": 20.5, "M": 3, "K": 0.13, "D": 5.0, "R": 0.16, "A": 0.0622},
         {"C": 21.5, "M": 3, "K": 0.1, "D": 5.0, "R": 0.16, "A": 0.0622},
@@ -262,7 +277,7 @@ class TryTest(test_heat.FakeMoonraker):
         output = io.StringIO()
         common = ["--host", "127.0.0.1", "--port", str(self.server.server_port), "--root", self.dir.name]
         with redirect_stdout(output):
-            code = tune.main(["try", *argv, *common])
+            code = tune.main(["try", "--room", str(ROOM), *argv, *common])
         return code, output.getvalue()
 
     def offered(self, output: str) -> str:
@@ -279,7 +294,7 @@ class TryTest(test_heat.FakeMoonraker):
             "ambient_transfer: 0.0622", "dead_time: 5", "side_heat_capacity: 3", "side_transfer: 0.13",
             "cooling_fan: fan", "fan_ambient_transfer: 0.0622, 0.0887, 0.1018",
         ])
-        self.assertIn("only until Klipper restarts", output)
+        self.assertIn(tune.RESTART_WARNING, self.offered(output))
         self.assert_off()
         self.assertEqual(self.printer.idle_timeout, 600.0)
         trials = json.loads((self.folder / "try.json").read_text())
@@ -309,7 +324,7 @@ class TryTest(test_heat.FakeMoonraker):
         self.peaks = {20.5: 243.0, 21.5: 243.0, 22.5: 243.0}
         code, output = self.attempt()
         self.assertEqual(code, 0, output)
-        self.assertIn("nothing to offer", output)
+        self.assertIn(tune.RESTART_WARNING, output.split("nothing to offer")[1])
         self.assertNotIn("Paste", output)
         self.assertEqual(self.tried, [20.5, 21.5, 22.5])
 
@@ -334,7 +349,7 @@ class TryTest(test_heat.FakeMoonraker):
         code, output = self.attempt()
         self.assertEqual(code, 1, output)
         self.assertIn("pick 1: failed:", output)
-        self.assertIn("--only 2 3", output)
+        self.assertIn(tune.RESTART_WARNING, output.split("--only 2 3")[1])
         self.assertNotIn("Paste", output)
         self.assertEqual(self.tried, [20.5])
         self.assert_off()
@@ -351,6 +366,37 @@ class TryTest(test_heat.FakeMoonraker):
         code, output = self.attempt()
         self.assertEqual(code, 1, output)
         self.assertIn("heater_power 40", output)
+        self.assertEqual(self.printer.sent, [])
+        self.assertNotIn(tune.RESTART_WARNING, output)
+
+    def test_try_waits_out_a_blank_reading_before_the_cold_repeat(self) -> None:
+        plain = self.behave
+
+        def blank_after_the_first_starts(line: str) -> None:
+            if line == "BED_MESH_CLEAR" and len(self.tried) == 3:
+                self.printer.blank_until = time.monotonic() + 0.3
+            plain(line)
+
+        self.printer.on_command = blank_after_the_first_starts
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        (repeat,) = self.folder.glob("try1-repeat-*.csv")
+        rows = [line.split(",") for line in repeat.read_text().splitlines() if line[0].isdigit()]
+        self.assertAlmostEqual(float(rows[0][2]), ROOM, delta=5.1)
+
+    def test_try_wants_the_room_temperature(self) -> None:
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            tune.main(["try", "--root", self.dir.name])
+
+    def test_only_the_newest_run_is_taken(self) -> None:
+        """The newest one got no further than its folder: the older one's files may be another hotend's."""
+        (self.folder / "log.json").write_text("{}")
+        newest = Path(self.dir.name) / "20261230-090000"
+        newest.mkdir()
+        for argv, needs in ((["try", "--room", "20"], "picks.json"), (["rank"], "log.json")):
+            with self.subTest(argv[0]), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(tune.main([*argv, "--root", self.dir.name]), 1)
+                self.assertIn(f"no {needs} in {newest}", output.getvalue())
         self.assertEqual(self.printer.sent, [])
 
 

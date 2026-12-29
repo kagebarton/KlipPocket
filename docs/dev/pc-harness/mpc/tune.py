@@ -3,11 +3,13 @@
 
   tune.py log --room C   heat and record, about 1 h 45 min, much of it cooling. HOMES AND MOVES THE HEAD.
   tune.py rank [FOLDER]  fit and pick on this PC, a few minutes. Needs the harness venv (setup.sh).
-  tune.py try [FOLDER]   a PETG start on each pick, and the winner's again from cold; prints the [extruder]
+  tune.py try [FOLDER] --room C
+                         a PETG start on each pick, and the winner's again from cold; prints the [extruder]
                          lines. --only N... runs some of the picks. HOMES AND MOVES THE HEAD.
 
 Run it with the hotend empty, from cold, with someone near the printer. Each step reads what the one before
-left in <repo>/.local/mpc/tune/<date-time>/. Heating and the safety cutoffs are heat.py's.
+left in <repo>/.local/mpc/tune/<date-time>/, the newest unless FOLDER says otherwise. Heating and the safety
+cutoffs are heat.py's.
 """
 
 import argparse
@@ -38,6 +40,23 @@ QUESTIONS = (
     "Z has been redone",
     "the bed mesh has been redone, cold",
 )
+RESTART_WARNING = "unsaved MPC values are still in Klipper: RESTART it, and do NOT run SAVE_CONFIG"
+
+
+class TuneSession(heat.Session):
+    """Knows whether it may have left a calibration pending or MPC_SET values live."""
+
+    unsaved = False
+
+    def run(self, script: str, phase: str) -> float:
+        if script.startswith(("MPC_CALIBRATE", "MPC_SET")):
+            self.unsaved = True  # before it is sent: one cut off here may still have taken effect
+        return super().run(script, phase)
+
+
+def warn_unsaved(session: TuneSession) -> None:
+    if session.unsaved:
+        session.say(RESTART_WARNING)
 
 
 def mpc_set(values: dict) -> str:
@@ -53,6 +72,10 @@ def log_preflight(moonraker: heat.Moonraker, room: float) -> dict:
     settings = heat.check_idle(moonraker)
     if settings.get("control") != "mpc":
         raise heat.HeatError("[extruder] control is not mpc, which MPC_CALIBRATE needs")
+    query = "configfile=save_config_pending_items"
+    pending = moonraker.query(query)["configfile"]["save_config_pending_items"]
+    if "block_heat_capacity" in pending.get("extruder", {}):
+        raise heat.HeatError(RESTART_WARNING)  # an earlier run's calibration: not to be saved
     if moonraker.query("configfile=save_config_pending")["configfile"]["save_config_pending"]:
         raise heat.HeatError("a SAVE_CONFIG is pending and this run's restart would drop it: save or restart first")
     heat.check_mesh(moonraker)
@@ -72,7 +95,7 @@ def confirmed(settings: dict) -> bool:
     return True
 
 
-def calibrate(session: heat.Session) -> dict:
+def calibrate(session: TuneSession) -> dict:
     """MPC_CALIBRATE at 200 C over the bed centre, and what it would have saved: C, R, A and the fan losses."""
     session.run("M107", "start")
     heat.park(session)
@@ -92,7 +115,7 @@ def calibrate(session: heat.Session) -> dict:
         raise heat.HeatError(f"MPC_CALIBRATE left no values: {pending}") from err
 
 
-def restart_klipper(session: heat.Session) -> None:
+def restart_klipper(session: TuneSession) -> None:
     """So that the unsaved calibration can't be saved by accident later."""
     session.cool(RESTART_BELOW_C, "cool")
     session.say("send RESTART")
@@ -113,16 +136,17 @@ def restart_klipper(session: heat.Session) -> None:
         if time.monotonic() > end:
             raise heat.HeatError(f"Klipper did not come back from RESTART with nothing pending: {last}")
         time.sleep(heat.PERIOD_S)
+    session.unsaved = False
     session.arm_idle_timeout()  # the restart put the configured one back
 
 
-def from_cold(session: heat.Session, room: float, open_log: Callable[[str], TextIO], name: str) -> None:
+def from_cold(session: TuneSession, room: float, open_log: Callable[[str], TextIO], name: str) -> None:
     """Wait for the hotend to be cold, then start a new file: each fitted run is one, from t = 0."""
-    session.cool(room + heat.ROOM_TOLERANCE_K, "cool")
+    session.cool_to_room(room, "cool")
     session.new_log(open_log(name))
 
 
-def record(session: heat.Session, settings: dict, room: float, open_log: Callable[[str], TextIO]) -> dict:
+def record(session: TuneSession, settings: dict, room: float, open_log: Callable[[str], TextIO]) -> dict:
     """The runs of `log`. Returns what `rank` reads: log.json."""
     calibrated = calibrate(session)
     session.say(f"MPC_CALIBRATE: {calibrated}")
@@ -173,16 +197,18 @@ def cmd_log(args: argparse.Namespace) -> int:
         def open_log(name: str) -> TextIO:
             return files.enter_context((folder / name).open("w"))
 
-        session = heat.Session(moonraker, open_log("cal.csv"), LIMITS)
+        session = TuneSession(moonraker, open_log("cal.csv"), LIMITS)
         session.say(f"tune log, room {args.room:.1f} C, in {folder}")
 
         def body() -> None:
             result = record(session, settings, args.room, open_log)
             (folder / "log.json").write_text(json.dumps(result, indent=2) + "\n")
 
-        code = heat.guarded(session, body)
+        try:
+            code = heat.guarded(session, body)
+        finally:
+            warn_unsaved(session)
     if code == 0:
-        print("the slowed values stay live until Klipper restarts")
         print(f"next: tune.py rank {folder}")
     return code
 
@@ -231,7 +257,7 @@ def pick_values(picks: dict, number: int) -> dict:
 
 
 def try_picks(
-    session: heat.Session, picks: dict, numbers: list[int], room: float, trials: list[dict],
+    session: TuneSession, picks: dict, numbers: list[int], room: float, trials: list[dict],
     save: Callable[[], None], open_log: Callable[[str], TextIO],
 ) -> None:
     """A PETG start on each of `numbers`, then on the winner again from cold until one holds up."""
@@ -257,7 +283,7 @@ def try_picks(
         best = winner(trials)
         if best is None or any(t["repeat"] for t in trials if t["pick"] == best):
             break
-        session.cool(room + heat.ROOM_TOLERANCE_K, "cool")
+        session.cool_to_room(room, "cool")
         start(best, repeat=True)
     if best is not None:
         session.run(mpc_set(pick_values(picks, best)), "set")  # leave it the one that is live
@@ -291,7 +317,7 @@ def report(picks: dict, trials: list[dict], finished: bool) -> None:
         print(f"{option}: {values[key]:g}")
     print("cooling_fan: fan")
     print(f"fan_ambient_transfer: {', '.join(f'{v:g}' for v in values['fan'])}")
-    print("\nthese values are live on the printer only until Klipper restarts")
+    print()  # keeps what follows out of what gets pasted
 
 
 def cmd_try(args: argparse.Namespace) -> int:
@@ -318,24 +344,27 @@ def cmd_try(args: argparse.Namespace) -> int:
     def save() -> None:
         record_path.write_text(json.dumps(trials, indent=2) + "\n")
 
-    room = picks["room"] if args.room is None else args.room
     with contextlib.ExitStack() as files:
 
         def open_log(name: str) -> TextIO:
             return files.enter_context((folder / name).open("w"))
 
-        session = heat.Session(moonraker, open_log(f"try-{time.strftime('%H%M%S')}.csv"), LIMITS)
+        session = TuneSession(moonraker, open_log(f"try-{time.strftime('%H%M%S')}.csv"), LIMITS)
         session.say(f"tune try, picks {numbers}, in {folder}")
-        code = heat.guarded(
-            session, lambda: try_picks(session, picks, numbers, room, trials, save, open_log)
-        )
-    report(picks, trials, finished=code == 0)
+        try:
+            code = heat.guarded(
+                session, lambda: try_picks(session, picks, numbers, args.room, trials, save, open_log)
+            )
+            report(picks, trials, finished=code == 0)
+        finally:
+            warn_unsaved(session)  # last, under the report
     return code
 
 
 def run_folder(args: argparse.Namespace, needs: str) -> Path | None:
-    """The folder asked for, or the newest one that has what the step before writes."""
-    folder = args.folder or max((found.parent for found in args.root.glob(f"*/{needs}")), default=None)
+    """The folder asked for, or the newest run's, if it has what the step before writes. Never an older run:
+    after a failed step that would be another hotend's numbers."""
+    folder = args.folder or max((run for run in args.root.glob("*") if run.is_dir()), default=None)
     if folder is None or not (folder / needs).is_file():
         print(f"no {needs} in {folder or args.root}: run the step before first")
         return None
@@ -353,7 +382,7 @@ def cmd_rank(args: argparse.Namespace) -> int:
     except picking.PickError as err:
         print(f"no picks: {err}")
         return 1
-    print(f"next: tune.py try {folder}")
+    print(f"next: tune.py try {folder} --room C")
     return 0
 
 
@@ -377,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     attempt = commands.add_parser("try", help="test the picks on the printer", parents=[folders, printer])
     attempt.add_argument("folder", type=Path, nargs="?", help="default: the newest")
     attempt.add_argument("--only", type=int, nargs="+", metavar="N", help="these picks, not all of them")
-    attempt.add_argument("--room", type=float, help="for the cold repeat; default: as it was for log")
+    attempt.add_argument("--room", type=float, required=True, help="room temperature now, for the cold repeat")
     attempt.set_defaults(run=cmd_try)
     args = parser.parse_args(argv)
     return args.run(args)

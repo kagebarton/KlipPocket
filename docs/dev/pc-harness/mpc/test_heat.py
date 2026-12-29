@@ -74,6 +74,9 @@ class Printer:
                 self.idled += 1
                 self.target = dict.fromkeys(self.target, 0.0)
 
+    def reading(self, name: str) -> float:
+        return self.temp[name]
+
     def configfile(self) -> dict:
         extruder = {
             "sensor_type": self.sensor, "control": "mpc", "max_temp": 300.0,
@@ -81,7 +84,7 @@ class Printer:
             "fan_ambient_transfer": [0.0654, 0.1018],
         }
         return {
-            "settings": {"extruder": extruder},
+            "settings": {"extruder": extruder, "idle_timeout": {"timeout": 600.0}},
             "save_config_pending": bool(self.pending),
             "save_config_pending_items": self.pending,
         }
@@ -165,14 +168,13 @@ class Handler(BaseHTTPRequestHandler):
             "webhooks": {"state": printer.state},
             "print_stats": {"state": printer.print_state},
             "configfile": printer.configfile(),
-            "idle_timeout": {"idle_timeout": printer.idle_timeout},
             "bed_mesh": {"profiles": printer.profiles},
         }
         for name in printer.temp:
             target = printer.target[name]
             # The duty that holds 240 C in a 20 C room against this loss.
             power = printer.losses[printer.fan] * 220 / 53 if target else 0.0
-            status[name] = {"temperature": printer.temp[name], "target": target, "power": power}
+            status[name] = {"temperature": printer.reading(name), "target": target, "power": power}
             if name in printer.hidden:
                 del status[name]["target"]
         self.reply(200, {"result": {"status": status}})
@@ -556,6 +558,12 @@ class HeatTest(FakeMoonraker):
         self.press_during("M109 S150", signal.SIGINT)
         code, output = self.run_heat("check150")
         self.assertEqual(code, 1, output)
+        self.assertEqual(self.printer.idle_timeout, 600.0)
+
+    def test_the_configured_idle_timeout_goes_back_after_a_killed_run(self) -> None:
+        self.printer.idle_timeout = 60.0  # what the killed run left live
+        code, output = self.run_heat("check150")
+        self.assertEqual(code, 0, output)
         self.assertEqual(self.printer.idle_timeout, 600.0)
 
     def test_dwells_keep_a_long_hold_and_a_long_heat_wait_heated(self) -> None:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -19,6 +20,9 @@ if not os.path.isdir(kl.KIT):
     pytest.skip("run setup.sh to fetch the kit", allow_module_level=True)
 
 import picking  # noqa: E402
+import rank  # noqa: E402
+import refit  # noqa: E402
+import robust  # noqa: E402
 from test_kalico_loop import GATE1_RUNS  # noqa: E402
 
 SEED = dict(C=17.0, R=0.2673, A=0.0654, D=6.0, M=1.0, K=0.03)  # what both runs were recorded on
@@ -76,3 +80,78 @@ def test_the_grid_widens_past_the_edges_picks_are_on():
     assert picking.widened([(17, 2, 0.07, 6.5, 0.2)], Ds, Ms, Ks) == ((*Ds, 7.0, 7.5), Ms, Ks)
     # D stops at Kalico's limit, 8 s.
     assert picking.widened([(17, 2, 0.07, 7.5, 0.2)], (7.0, 7.5), Ms, Ks)[0] == (7.0, 7.5, 8.0)
+
+
+def test_a_run_that_started_over_room_replays_from_its_surroundings(tmp_path):
+    """refit.start_temps fits a cold run with its surroundings at its own start temperature, not the room's.
+    No heat at all: the recorded temperatures are the fitted model's, from 5 K over the room."""
+    room, start = 12.3, 17.3
+    plant = str(HERE / "fits" / "p7_L3.0.npy")
+    delay, pp, _, _ = kl.load_fit(plant)
+    t = np.arange(0.0, 400.0, 0.3)
+    nothing = np.zeros(len(t))
+    cold = refit.make_set("cold", t, np.full(len(t), start), nothing, nothing, room, smoothed=True)
+    (e0, m0), = refit.start_temps(np.zeros(11), [cold])
+    temps = refit.model(cold, delay, pp, e0, m0)
+    grid = np.arange(len(temps)) * refit.common.DT
+    rows = [f"{at:.2f},cool,{temp:.3f},0,0.0000" for at, temp in zip(grid[::4], temps[::4])]
+    (tmp_path / "g3b.csv").write_text("\n".join(["t_s,phase,hotend_c,hotend_target,hotend_duty", *rows]))
+    log = {"heater_power": 53.0, "runs": [
+        {"file": "g3b.csv", "room": room, "t_end": 390.0, "schedule": [], "setting": SEED}
+    ]}
+    picking.check_replay(tmp_path, log, (plant,))  # raises over 0.6 K rms
+
+
+def test_rank_removes_the_old_picks_before_it_can_fail(tmp_path, monkeypatch):
+    (tmp_path / "log.json").write_text(json.dumps(gate1_log()))
+    (tmp_path / "picks.json").write_text("{}")
+
+    def fail(*args):
+        raise picking.PickError("no fit")
+
+    monkeypatch.setattr(picking, "fit_plants", fail)
+    with pytest.raises(picking.PickError):
+        picking.rank_folder(tmp_path)
+    assert not (tmp_path / "picks.json").exists()
+
+
+def searched(monkeypatch, found_by_pass):
+    """pick_settings with the simulator taken out: every setting is within the caps, and pass n finds
+    found_by_pass[n] holding with its neighbours. Returns the picks and each pass's (D values, top M, top K)."""
+    good = np.zeros(len(rank.NAMES))
+    grids = []
+
+    def evaluate_all(jobs, pool, scenario, A, cache):
+        cache.update(dict.fromkeys(jobs, good))
+
+    def first_robust(ranked, pool, scenario, A, cache, k_grid, count):
+        found = found_by_pass[len(grids)]
+        grids.append((sorted({c[3] for c in ranked}), max(c[1] for c in ranked), max(c[2] for c in ranked)))
+        evaluate_all([(c, seed) for c in found for seed in robust.SEEDS], pool, scenario, A, cache)
+        return found
+
+    monkeypatch.setattr(robust, "evaluate_all", evaluate_all)
+    monkeypatch.setattr(robust, "first_robust", first_robust)
+    return picking.pick_settings(gate1_log(), ("plant",), None), grids
+
+
+INSIDE = (19.5, 2, 0.07, 5.0, 0.16)
+ON_AN_EDGE = (19.5, 3, 0.07, 5.0, 0.16)
+
+
+def test_a_pass_that_finds_nothing_widens_every_way(monkeypatch):
+    picks, grids = searched(monkeypatch, [[], [INSIDE]])
+    assert [(pick["C"], pick["M"]) for pick in picks] == [(19.5, 2)]
+    (Ds, M, K), (Ds2, M2, K2) = grids
+    assert (Ds2, M2, K2) == ([Ds[0] - 1.0, Ds[0] - 0.5, *Ds, Ds[-1] + 0.5, Ds[-1] + 1.0], M + 2, 0.16)
+
+
+def test_the_picks_of_the_last_pass_that_had_any_are_kept(monkeypatch):
+    picks, grids = searched(monkeypatch, [[ON_AN_EDGE], [], []])
+    assert [(pick["M"], pick["edges"]) for pick in picks] == [(3, ["M3"])]
+    assert len(grids) == 3
+
+
+def test_no_picks_on_any_pass_is_an_error_after_two_widenings(monkeypatch):
+    with pytest.raises(picking.PickError, match="widened grid"):
+        searched(monkeypatch, [[], [], []])

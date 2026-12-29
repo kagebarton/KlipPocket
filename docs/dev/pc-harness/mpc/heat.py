@@ -16,8 +16,8 @@ The part fan is stopped after them.
 
 If Wi-Fi or this PC goes away, nothing here can reach the printer. So for the run Klipper's idle
 timeout is 60 s, and the script keeps it from expiring: it turns the heaters off about a minute
-after the last command finishes. The old value goes back at the end; a killed or cut-off run
-leaves 60 s in force until Klipper restarts. Do not let the PC sleep.
+after the last command finishes. The configured value goes back at the end; a killed or cut-off run
+leaves 60 s in force until Klipper restarts or the next run ends. Do not let the PC sleep.
 """
 
 import argparse
@@ -57,7 +57,7 @@ COMMAND_TIMEOUT_S = 1200.0  # the longest wait is the bed reaching 75 C in a col
 QUERY_TIMEOUT_S = 5.0
 OFF_TRIES = 6
 OFF_RETRY_S = 3.0
-ROOM_TOLERANCE_K = 5.0  # g1: how far from --room the hotend may start
+ROOM_TOLERANCE_K = 5.0  # how far from --room a cold hotend may read
 # Bed centre at Z1, where Marlin's tune measured the full-fan value.
 PARK = ("G28", "G90", "G1 Z10 F240", "G1 X117.5 Y117.5 F5000", "G1 Z1 F240")
 FAN_HOLDS = (("fan-off", "M107"), ("fan-half", "M106 S128"), ("fan-full", "M106 S255"))
@@ -148,8 +148,9 @@ class Moonraker:
     def gcode(self, script: str, timeout: float) -> None:
         self._request("/printer/gcode/script", {"script": script}, timeout)
 
-    def idle_timeout(self) -> float:
-        return self.query("idle_timeout=idle_timeout")["idle_timeout"]["idle_timeout"]
+    def configured_idle_timeout(self) -> float:
+        """printer.cfg's, not the live one, which a killed run leaves at 60 s."""
+        return self.query("configfile=settings")["configfile"]["settings"]["idle_timeout"]["timeout"]
 
     def emergency_stop(self) -> None:
         self._request("/printer/emergency_stop", {}, QUERY_TIMEOUT_S)
@@ -310,6 +311,12 @@ class Session:
         """Sample until the hotend is down to `temp`."""
         self.say(f"{phase}: waiting for the hotend to cool to {temp:.0f} C")
         self._watch(phase, lambda reading: reading.temp <= temp)
+
+    def cool_to_room(self, room: float, phase: str) -> None:
+        """Sample until the hotend reads within ROOM_TOLERANCE_K of `room`, from either side: just after a
+        RESTART it reads 0.0, which is not a cold hotend."""
+        self.say(f"{phase}: waiting for the hotend to be within {ROOM_TOLERANCE_K:.0f} K of {room:.1f} C")
+        self._watch(phase, lambda reading: abs(reading.temp - room) <= ROOM_TOLERANCE_K)
 
     def peak(self, since: float) -> float:
         return max(r.temp for t, _, r in self.samples if t >= since)
@@ -601,7 +608,7 @@ def guarded(session: Session, body: Callable[[], None]) -> int:
     previous = {number: signal.signal(number, interrupt) for number in stops}
     idle_timeout = None
     try:
-        idle_timeout = session.moonraker.idle_timeout()
+        idle_timeout = session.moonraker.configured_idle_timeout()
         session.arm_idle_timeout()
         body()
         return 0

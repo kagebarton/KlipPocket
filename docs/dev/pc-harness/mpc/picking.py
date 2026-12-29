@@ -2,6 +2,7 @@
 they replay it, and pick the settings to try. PC only; needs the harness venv and kit (setup.sh).
 
 Reads <folder>/log.json, writes <folder>/fit/ and <folder>/picks.json, and removes the try.json of earlier picks.
+The earlier picks.json goes when it starts: a rank that fails leaves nothing to try.
 """
 import importlib
 import json
@@ -48,6 +49,7 @@ def check_replay(folder: Path, log: dict, plants: tuple[str, ...]) -> None:
             _, err = replay_check.replay(
                 rows, plant, run["setting"], run["schedule"], run["t_end"], room=run["room"],
                 power=log["heater_power"],
+                surroundings=float(rows[0, 2]),  # as refit.start_temps fitted a cold run
             )
             rms = float(np.sqrt(np.mean(err**2)))
             text = f"{Path(plant).name} replays {Path(run['file']).name} within {rms:.2f} K rms"
@@ -70,17 +72,18 @@ def edges(cand: tuple, Ds: tuple, Ms: tuple, Ks: tuple) -> list[str]:
 
 
 def widened(picks: list, Ds: tuple, Ms: tuple, Ks: tuple) -> tuple[tuple, tuple, tuple]:
-    """D, M and K with two more steps past each edge a pick is on. D stays within what Kalico accepts."""
+    """D, M and K with two more steps past each edge a pick is on; with no picks, D both ways and M and K up.
+    D stays within what Kalico accepts."""
     kl.modules()
     dead_time_max = importlib.import_module("kx.mpc_lag").DEAD_TIME_MAX
     low, high, step = min(Ds), max(Ds), robust.D_STEP
-    if any(M and M == max(Ms) for _, M, _, _, _ in picks):
+    if not picks or any(M and M == max(Ms) for _, M, _, _, _ in picks):
         Ms += (max(Ms) + M_STEP, max(Ms) + 2 * M_STEP)
-    if any(M and K == max(Ks) for _, M, K, _, _ in picks):
+    if not picks or any(M and K == max(Ks) for _, M, K, _, _ in picks):
         Ks += (round(max(Ks) + K_STEP, 4), round(max(Ks) + 2 * K_STEP, 4))
-    if any(D == low for _, _, _, D, _ in picks):
+    if not picks or any(D == low for _, _, _, D, _ in picks):
         Ds = tuple(d for d in (low - 2 * step, low - step) if d >= 0) + Ds
-    if any(D == high for _, _, _, D, _ in picks):
+    if not picks or any(D == high for _, _, _, D, _ in picks):
         Ds += tuple(d for d in (high + step, high + 2 * step) if d <= dead_time_max)
     return Ds, Ms, Ks
 
@@ -105,35 +108,42 @@ def describe(number: int, pick: dict) -> str:
 
 
 def pick_settings(log: dict, plants: tuple[str, ...], pool, widenings: int = MAX_WIDENINGS) -> list[dict]:
-    """The best PICKS settings whose neighbours hold too, on a grid around the calibration's C and R."""
+    """The best PICKS settings whose neighbours hold too, on a grid around the calibration's C and R. From the
+    last pass that had any: a wider grid can lose them."""
     centre = (round(log["calibrated"]["C"], 1), round(log["calibrated"]["R"], 4))
     A = round(log["fan_losses"][0], 4)
     scenario = rank.Scenario(plants, log["room"], log["soak"], log["approach"], power=log["heater_power"])
     Ds, Ms, Ks = rank.NEAR_D, rank.NEAR_M, rank.NEAR_K
     cache: dict = {}
+    picks: list[dict] = []
     for widening in range(widenings + 1):
         grid = [robust.candidate(s) for s in rank.grid("near", centre, A, Ds, Ms, Ks)]
         robust.evaluate_all([(c, scenario.seed) for c in grid], pool, scenario, A, cache)
         within = [c for c in grid if rank.passes(cache[c, scenario.seed], "kalico")]
         within.sort(key=lambda c: rank.key(cache[c, scenario.seed], "kalico"))
         found = robust.first_robust(within, pool, scenario, A, cache, Ks, PICKS)
-        if not found:
-            raise PickError(f"none of the {len(within)} settings within the caps holds with its neighbours")
-        picks = [
-            {**rank.setting_of(*c, A), **predicted(c, cache), "edges": edges(c, Ds, Ms, Ks)} for c in found
-        ]
         print(f"pass {widening + 1}: C {centre[0]:g}, R {centre[1]:g}, D {min(Ds):g}-{max(Ds):g},"
               f" M up to {max(Ms):g}, K up to {max(Ks):g}; {len(within)} of {len(grid)} within the caps")
-        for number, pick in enumerate(picks, 1):
-            print(describe(number, pick))
+        if found:
+            picks = [
+                {**rank.setting_of(*c, A), **predicted(c, cache), "edges": edges(c, Ds, Ms, Ks)} for c in found
+            ]
+            for number, pick in enumerate(picks, 1):
+                print(describe(number, pick))
+        else:
+            kept = ": keeping the picks above" if picks else ""
+            print(f"  none of them holds with its neighbours{kept}")
         grown = widened(found, Ds, Ms, Ks)
         if grown == (Ds, Ms, Ks) or widening == widenings:
             break
         Ds, Ms, Ks = grown
+    if not picks:
+        raise PickError("no setting within the caps holds with its neighbours, on the widened grid either")
     return picks
 
 
 def rank_folder(folder: Path) -> None:
+    (folder / "picks.json").unlink(missing_ok=True)
     log = json.loads((folder / "log.json").read_text())
     with multiprocessing.Pool() as pool:
         plants = fit_plants(folder, log, pool)
@@ -141,7 +151,6 @@ def rank_folder(folder: Path) -> None:
         picks = pick_settings(log, plants, pool)
     _, half, full = (round(v, 4) for v in log["fan_losses"])
     result = {
-        "room": log["room"],
         "heater_power": log["heater_power"],
         "sensor_type": log["sensor_type"],
         "fan": [picks[0]["A"], half, full],

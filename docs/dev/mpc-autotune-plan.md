@@ -2,7 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2026-12-29): GATE 1 passed; Phase 2 (B1-B4) built.** Next step: the Phase 2 review, then CHECK-LINK. Log: "B4".
+**Status (2026-12-29): GATE 1 passed; Phase 2 (B1-B4) built and its review findings fixed.** Next step: CHECK-LINK.
+Log: "B5".
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.
@@ -95,14 +96,16 @@ case tried. At full R it is 3-6 K, which can trip the abort. That is why R is sl
 
 **`tune.py rank`**, PC only: fit two plants on the recorded runs, and check that each run replays within 0.6 K (else stop and say
 which). Then rank with the measured A and approach time, drop picks whose neighbours fail (`robust.py`, noise seeds 1-5), and print the best
-three with their predicted totals and peaks. The grid is centred on the calibration's C and R. On today's hotend that is a lower R than the
+three with their predicted totals and peaks. The old `picks.json` is removed first. The grid is centred on the calibration's C and R. On today's hotend that is a lower R than the
 seed's, so the grid doesn't hold the seed, and needn't (log, "GATE 1 read"). When a pick is on an edge (ruling 9), add two steps past that
-edge and pick again, at most twice; if a pick is still on an edge, print that beside it. `robust.py`'s K steps must follow the grid's.
+edge and pick again, at most twice; if a pick is still on an edge, print that beside it. If a pass finds none, widen D both ways and M and K up, within the
+same two, and keep the last picks found. `robust.py`'s K steps must follow the grid's.
 
-**`tune.py try`**: for each pick, `MPC_SET` it with the heater off, then the PETG start. An abort marks that pick failed and ends the
+**`tune.py try --room C`**: for each pick, `MPC_SET` it with the heater off, then the PETG start. An abort marks that pick failed and ends the
 run; `--only N` runs the rest. The winner by ruling 6 repeats the PETG start from cold; if that breaks 2 K, the next pick takes its place. Then the
 report: every trial's wait, total and peak, and the `[extruder]` lines (C, R, A, the fan values, D, M, K; `ambient_transfer` equals
-the first fan value). The values are live only until Klipper restarts, and the report says so.
+the first fan value). Every ending of `log` or `try` that may leave a calibration pending or `MPC_SET` values live says: restart
+Klipper, no `SAVE_CONFIG`. A folder not named is the newest run's, never an older one.
 
 ## 4. Steps
 

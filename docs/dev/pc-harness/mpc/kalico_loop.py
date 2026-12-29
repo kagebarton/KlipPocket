@@ -146,14 +146,15 @@ def generic_3950():
 
 def simulate(
     fit, setting, schedule, tmax, mode="kalico", seed=1, noise=0.2, room=T_AMBIENT, start=None, read=None,
-    power=P_HEATER,
+    power=P_HEATER, surroundings=None,
 ):
     """Run the closed loop for tmax seconds.
 
     fit: from load_fit. setting: dict with C, R, A (block heat capacity, sensor responsiveness, ambient transfer)
     and D, M, K (dead time, side mass, side transfer; default 0). schedule: [(time, target)].
     room: the room's temperature. start: the hotend's at t = 0 (default: the room's); heater, block, side mass and
-    sensor all start there. read: what the controller reads for a plant temperature (default: the same), as from
+    sensor all start there. surroundings: what the block loses its heat to, at t = 0; it relaxes to the room
+    (default: the room's). read: what the controller reads for a plant temperature (default: the same), as from
     generic_3950(); targets and `smoothed` are then on the reading's scale, `sensor` stays on the plant's.
     power: the heater's, W, both the controller's heater_power and what the plant gets at full duty (the plant
     must have been fitted with the same, refit.load_sets).
@@ -182,7 +183,8 @@ def simulate(
 
     n_steps = int(round(tmax / dt))
     n_ticks = int((n_steps - 1) * dt / tick + 1e-9) + 1  # only the ticks the plant steps reach
-    state = np.array([start, start, start, start, room], float)  # heater, block, side mass, sensor, environment
+    surroundings = room if surroundings is None else surroundings
+    state = np.array([start, start, start, start, surroundings], float)  # heater, block, side mass, sensor, environment
     ring = np.zeros(delay + 1)
     pos = 0
     rng = np.random.default_rng(seed)

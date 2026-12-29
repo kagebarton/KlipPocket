@@ -119,3 +119,12 @@ The DWIN screen's are on its repo: <https://github.com/kagebarton/klipper-dwin-d
 - **At every Kalico bump:** run `docs/dev/pc-harness/mpc/setup.sh`, then
   `.local/mpc/venv/bin/python -m pytest docs/dev/pc-harness/mpc/test_mpc_lag.py`. These tests are not in the Gradle
   suite, so CI does not catch a change in behaviour.
+
+## MPC tune: `rank` only fits heater delays of 2 and 3 s
+
+- **Where:** `DELAYS` in `docs/dev/pc-harness/mpc/picking.py`.
+- **What:** the two plants' pure heater delays are those of today's hotend. A new hotend whose delay is well outside them
+  is still fitted at 2 and 3 s. The replay check stops a fit worse than 0.6 K rms, but one that passes it is ranked on
+  plants with the wrong delay, and only `try` on the printer shows it.
+- **Why not fixed:** Ken, 2026-12-29, at the Phase 2 review.
+- **If it matters later:** fit a wider set of delays and rank on the two with the lowest cost.

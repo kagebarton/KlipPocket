@@ -181,3 +181,32 @@ Phase 2 is built; the printer has seen none of it.
   starts over. A pick is judged on all its starts (worst wait and peak); "fastest" is the lowest mean total. First starts
   don't wait for cold, only the repeat does. The winner's values are set again at the end, so they are the live ones. `try`
   refuses if `heater_power` or `sensor_type` differs from the runs'. `--room` overrides the recorded one for the repeat.
+
+## B5. Phase 2 review fixes (2026-12-29, Claude Sonnet 5.6)
+
+Findings 1-8 of the Phase 2 review, a test for each; 9 is logged in `open-issues.md`.
+
+- 1+2: `log` and `try` end with "RESTART it, and do NOT run SAVE_CONFIG" once `MPC_CALIBRATE` or `MPC_SET` has been
+  sent and no `RESTART` has been confirmed since.
+- 3: a folder not named is the newest run's, refused if it lacks the file; `rank` removes `picks.json` as it starts.
+- 4: the idle timeout restored is `configfile.settings.idle_timeout.timeout`.
+- 5+6: "from cold" is within 5 K of room on both sides, `try`'s repeat included; `try` requires `--room`, and
+  `picks.json` no longer carries one.
+- 7: the replay check starts the surroundings at the run's start temperature (`kalico_loop.simulate(surroundings=)`).
+- 8: a pass with no picks widens D both ways and M and K up, within the same two; the last picks found are kept.
+
+Replay on the G1 repeat and G2 (delays 3 / 2 s), from the whole `rank` command:
+
+| run | start / room C | B3, K rms | now, K rms |
+|---|---|---|---|
+| G1 repeat | 17.6 / 14.6 | 0.47 / 0.40 | 0.52 / 0.51 |
+| G2 | 12.3 / 12.3 | 0.45 / 0.46 | 0.45 / 0.46 |
+
+The limit is 0.6. The picks of all three passes print as B3's.
+
+All harness tests: 124 passed, 18 subtests, 5 min 38 s. The new tests were not run against the B4 code to see them fail. Not run on the
+printer.
+
+**Guessed:** the warning replaces the two "live until Klipper restarts" lines. `log` also gives it, and refuses, when a
+calibration is already pending: it used to say "save or restart first". "Newest run" is the last folder name under
+`--root`. With no picks, the widening is two steps each way, as past an edge.
