@@ -337,7 +337,7 @@ def view(page, snap, model, info_lines=(), can_restart=False):
         button=model.button if page in (MAIN, PRINT) else None,
         title=None, rows=(), cursor=None, scroll=None, popup_yes=None, popup_text=None, corners=(),
         result_rows=(), note="", tune_temp=None, tune_target=None, info_lines=info_lines,
-        can_restart=can_restart,
+        can_restart=can_restart, save_restarts=model.save_restarts,
     )
     if isinstance(top, menu.Menu):
         shown["title"] = top.title
@@ -399,7 +399,8 @@ def draw_page(screen, page, view):
     elif page == TRAM_FAILED:
         _failed_frame(screen, TRAM_TITLE, "Tramming failed", view["popup_text"])
     elif page == MESH_RESULT:
-        _values_frame(screen, MESH_TITLE, view, "Save mesh?")
+        _values_frame(screen, MESH_TITLE, view,
+                      "Save and restart?" if view["save_restarts"] else "Save mesh?")
     elif page == MESH_FAILED:
         _failed_frame(screen, MESH_TITLE, "Mesh failed", view["popup_text"])
     elif page == TUNE_RUNNING:

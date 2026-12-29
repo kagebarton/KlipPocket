@@ -90,7 +90,7 @@ class DwinDisplay:
         self._last_m73 = state.LastM73()
         # Read at the first tick; the menus clamp to them.
         self._limits = None
-        self._ui = menu.Ui(self._build_menu)
+        self._ui = menu.Ui(self._build_menu, state.save_restarts())
         # The options are the screen settings' defaults; a value saved from
         # the screen replaces one at klippy:ready.
         for key, setting in menu.SETTINGS.items():
