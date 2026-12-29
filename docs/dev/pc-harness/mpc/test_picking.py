@@ -73,5 +73,6 @@ def test_the_grid_widens_past_the_edges_picks_are_on():
     assert picking.widened(inside, Ds, Ms, Ks) == (Ds, Ms, Ks)
     Ds2, Ms2, Ks2 = picking.widened([(17, 3, 0.1, 4.0, 0.2)], Ds, Ms, Ks)
     assert (Ds2, Ms2, Ks2) == ((3.0, 3.5, *Ds), (1, 2, 3, 4, 5), (0.07, 0.1, 0.13, 0.16))
+    assert picking.widened([(17, 2, 0.07, 6.5, 0.2)], Ds, Ms, Ks) == ((*Ds, 7.0, 7.5), Ms, Ks)
     # D stops at Kalico's limit, 8 s.
     assert picking.widened([(17, 2, 0.07, 7.5, 0.2)], (7.0, 7.5), Ms, Ks)[0] == (7.0, 7.5, 8.0)

@@ -1,7 +1,7 @@
 """`tune.py rank` (mpc-autotune-plan.md section 3): fit two plants to what `tune.py log` recorded, check that
 they replay it, and pick the settings to try. PC only; needs the harness venv and kit (setup.sh).
 
-Reads <folder>/log.json, writes <folder>/fit/ and <folder>/picks.json.
+Reads <folder>/log.json, writes <folder>/fit/ and <folder>/picks.json, and removes the try.json of earlier picks.
 """
 import importlib
 import json
@@ -73,17 +73,15 @@ def widened(picks: list, Ds: tuple, Ms: tuple, Ks: tuple) -> tuple[tuple, tuple,
     """D, M and K with two more steps past each edge a pick is on. D stays within what Kalico accepts."""
     kl.modules()
     dead_time_max = importlib.import_module("kx.mpc_lag").DEAD_TIME_MAX
-    on = {name[0] + ("-" if name == f"D{min(Ds):g}" else "") for pick in picks for name in edges(pick, Ds, Ms, Ks)}
-    if "M" in on:
+    low, high, step = min(Ds), max(Ds), robust.D_STEP
+    if any(M and M == max(Ms) for _, M, _, _, _ in picks):
         Ms += (max(Ms) + M_STEP, max(Ms) + 2 * M_STEP)
-    if "K" in on:
+    if any(M and K == max(Ks) for _, M, K, _, _ in picks):
         Ks += (round(max(Ks) + K_STEP, 4), round(max(Ks) + 2 * K_STEP, 4))
-    if "D-" in on:
-        low = min(Ds)
-        Ds = tuple(d for d in (low - 2 * robust.D_STEP, low - robust.D_STEP) if d >= 0) + Ds
-    if "D" in on:
-        high = max(Ds)
-        Ds += tuple(d for d in (high + robust.D_STEP, high + 2 * robust.D_STEP) if d <= dead_time_max)
+    if any(D == low for _, _, _, D, _ in picks):
+        Ds = tuple(d for d in (low - 2 * step, low - step) if d >= 0) + Ds
+    if any(D == high for _, _, _, D, _ in picks):
+        Ds += tuple(d for d in (high + step, high + 2 * step) if d <= dead_time_max)
     return Ds, Ms, Ks
 
 
@@ -143,9 +141,11 @@ def rank_folder(folder: Path) -> None:
         picks = pick_settings(log, plants, pool)
     _, half, full = (round(v, 4) for v in log["fan_losses"])
     result = {
+        "room": log["room"],
         "heater_power": log["heater_power"],
         "sensor_type": log["sensor_type"],
         "fan": [picks[0]["A"], half, full],
         "picks": picks,
     }
+    (folder / "try.json").unlink(missing_ok=True)  # its pick numbers were the old picks'
     (folder / "picks.json").write_text(json.dumps(result, indent=2) + "\n")

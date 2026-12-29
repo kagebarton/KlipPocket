@@ -158,3 +158,26 @@ The pass 3 picks on p7 (same scenario, seeds 1-5): all pass 5/5; totals 57.0 / 5
 +0.67 / +0.86 / +0.99 K (cap 1.0). Some neighbour of each breaks a cap on p7.
 
 All harness tests: 107 passed, 15 subtests, 6 min 22 s.
+
+## B4. Try the picks and print the config lines (2026-12-29, Claude Sonnet 5.6)
+
+`tune.py try`: per pick, `MPC_SET` then `heat.petg_start`; the winner by ruling 6 again from cold until one holds up; then
+every trial and the `[extruder]` lines. Trials are kept in `try.json`; `rank` removes it. The 27 s and 2 K limits are now
+`heat.WAIT_LIMIT_S` and `OVER_LIMIT_K`. All harness tests: 115 passed, 15 subtests, 5 min 41 s. Not run on the printer.
+Phase 2 is built; the printer has seen none of it.
+
+**Guessed** (B1 to B4):
+- B1: every command carries its own dwell, not only holds. `heat.py link` is new, to have something for CHECK-LINK. The
+  older `heat.py` tests get the 60 s timeout too.
+- B2: the run folder is `<date-time>`, so a second `log` the same day keeps the first. `log` also refuses when a
+  `SAVE_CONFIG` is already pending, as its `RESTART` would drop it. It asks six yes/no questions, showing the configured
+  `sensor_type`, `heater_power` and `max_temp`. "From cold" is within 5 K of `--room`, reached without the part fan, with no
+  time limit; `g3b`'s 5 min cool-down is replaced by that wait. `RESTART` gets 120 s.
+- B3: the heater's configured power goes into the simulator, fit and replay (the spec is silent; 53 W was built in). The
+  replay is driven with the run's live values (`MPC_CALIBRATE`'s A, R x 0.6). Grid centre C to 0.1, R to 4 places; A is the
+  fan-off loss to 4 places. Widening steps: M 1, K 0.03, D 0.5, D kept within 0-8; C and R never widen. Predicted total is
+  the mean over the noise seeds, wait and peaks the worst.
+- B4: a pick "fails" on a cutoff or a lost link, not on Ctrl-C. `--only` takes several numbers, and a pick tried again
+  starts over. A pick is judged on all its starts (worst wait and peak); "fastest" is the lowest mean total. First starts
+  don't wait for cold, only the repeat does. The winner's values are set again at the end, so they are the live ones. `try`
+  refuses if `heater_power` or `sensor_type` differs from the runs'. `--room` overrides the recorded one for the repeat.

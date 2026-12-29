@@ -44,6 +44,9 @@ SOAK_S = 90.0  # start_petg.seq: M105;90
 TAIL_S = 50.0  # start_petg.seq: M105;50
 COOL_S = 300.0  # g3b: the cool-down to watch the hotend fan through
 LINK_S = 180.0  # link: the hold that must survive
+# The PETG start's pass limits: from the wiper to M109 returning, and over 240.
+WAIT_LIMIT_S = 27.0
+OVER_LIMIT_K = 2.0
 IDLE_TIMEOUT_S = 60.0  # how long the heaters stay on without the PC
 KEEPALIVE_S = 20.0  # between dwells that keep that timeout from expiring
 # Klipper counts motion, not status queries or heat waits, as activity: a dwell is the smallest motion.
@@ -501,8 +504,11 @@ def petg_start(session: Session) -> PetgStart:
 
 def g2(session: Session, settings: dict, room: float) -> None:
     start = petg_start(session)
-    verdict = "PASS" if start.wait <= 27.0 and start.over <= 2.0 else "FAIL"
-    session.say(f"wait at the wiper {start.wait:.1f} s (at most 27.0), peak {start.over:+.1f} K (at most +2)")
+    verdict = "PASS" if start.wait <= WAIT_LIMIT_S and start.over <= OVER_LIMIT_K else "FAIL"
+    session.say(
+        f"wait at the wiper {start.wait:.1f} s (at most {WAIT_LIMIT_S:.1f}),"
+        f" peak {start.over:+.1f} K (at most +{OVER_LIMIT_K:g})"
+    )
     session.say(f"M104 to release {start.total:.1f} s (information only): {verdict}")
 
 

@@ -7,7 +7,7 @@ import io
 import json
 import os
 import sys
-import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -207,6 +207,151 @@ class TuneTest(test_heat.FakeMoonraker):
         code, output = self.log()
         self.assert_aborted(code, output, "over 240 + 5")
         self.assertEqual(self.printer.idle_timeout, 600.0)
+
+
+PICKS = {
+    "room": ROOM, "heater_power": 53.0, "sensor_type": "Marlin beta 3950", "fan": [0.0622, 0.0887, 0.1018],
+    "picks": [
+        {"C": 20.5, "M": 3, "K": 0.13, "D": 5.0, "R": 0.16, "A": 0.0622},
+        {"C": 21.5, "M": 3, "K": 0.1, "D": 5.0, "R": 0.16, "A": 0.0622},
+        {"C": 22.5, "M": 2, "K": 0.07, "D": 4.5, "R": 0.16, "A": 0.0622},
+    ],
+}
+
+
+class TryTest(test_heat.FakeMoonraker):
+    """Each pick behaves as set in `waits` (s at the wiper) and `peaks` (C); pick 1 is the fastest."""
+
+    printer_class = TunePrinter
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.folder = Path(self.dir.name) / "20261229-120000"
+        self.folder.mkdir()
+        (self.folder / "picks.json").write_text(json.dumps(PICKS))
+        self.waits = {20.5: 0.0, 21.5: 0.15, 22.5: 0.3}
+        self.peaks: dict[float, float] = {}
+        self.tried: list[float] = []  # the C of each PETG start
+        self.pick = 0.0
+        self.printer.on_command = self.behave
+        patch = mock.patch.object(heat, "WAIT_LIMIT_S", 0.6)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def behave(self, line: str) -> None:
+        if line.startswith("MPC_SET"):
+            self.pick = float(line.split("BLOCK_HEAT_CAPACITY=")[1].split()[0])
+        if line.startswith("M104 S120"):
+            self.tried.append(self.pick)
+            self.printer.heat_wait_s = 0.0
+        if line == "M400":
+            self.printer.heat_wait_s = self.waits[self.pick]
+            if self.pick in self.peaks:
+                self.coast(self.peaks[self.pick])
+
+    def coast(self, temp: float) -> None:
+        def hold() -> None:
+            self.printer.coasting = True
+            self.printer.temp["extruder"] = temp
+            time.sleep(0.15)
+            self.printer.coasting = False
+
+        threading.Timer(0.02, hold).start()
+
+    def attempt(self, *argv: str) -> tuple[int, str]:
+        output = io.StringIO()
+        common = ["--host", "127.0.0.1", "--port", str(self.server.server_port), "--root", self.dir.name]
+        with redirect_stdout(output):
+            code = tune.main(["try", *argv, *common])
+        return code, output.getvalue()
+
+    def offered(self, output: str) -> str:
+        return output.split("Paste into printer.cfg:")[1]
+
+    def test_try_repeats_the_fastest_from_cold_and_prints_its_lines(self) -> None:
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.tried, [20.5, 21.5, 22.5, 20.5])
+        self.assertIn("pick 1. Paste", output)
+        self.assertNotIn("MISSES", output)
+        self.assertEqual(self.offered(output).split("\n\n")[1].splitlines(), [
+            "[extruder]", "control: mpc", "block_heat_capacity: 20.5", "sensor_responsiveness: 0.16",
+            "ambient_transfer: 0.0622", "dead_time: 5", "side_heat_capacity: 3", "side_transfer: 0.13",
+            "cooling_fan: fan", "fan_ambient_transfer: 0.0622, 0.0887, 0.1018",
+        ])
+        self.assertIn("only until Klipper restarts", output)
+        self.assert_off()
+        self.assertEqual(self.printer.idle_timeout, 600.0)
+        trials = json.loads((self.folder / "try.json").read_text())
+        self.assertEqual([(t["pick"], t["repeat"]) for t in trials], [(1, False), (2, False), (3, False), (1, True)])
+
+    def test_a_pick_over_2_k_is_passed_over(self) -> None:
+        self.peaks[20.5] = 243.0
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn("pick 2. Paste", output)
+        self.assertIn("peak +3.0 K", output)
+
+    def test_a_quick_pick_goes_before_a_faster_total_that_misses_27_s(self) -> None:
+        trials = [
+            {"pick": 1, "repeat": False, "wait": 0.7, "total": 50.0, "peak": 0.0},
+            {"pick": 2, "repeat": False, "wait": 0.5, "total": 60.0, "peak": 0.0},
+        ]
+        self.assertEqual(tune.winner(trials), 2)
+
+    def test_the_fastest_within_2_k_is_offered_as_missing_27_s(self) -> None:
+        self.waits = {20.5: 0.7, 21.5: 0.85, 22.5: 1.0}
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn("pick 1, which MISSES the 0.6 s", output)  # the patched limit
+
+    def test_nothing_is_offered_when_no_pick_stays_within_2_k(self) -> None:
+        self.peaks = {20.5: 243.0, 21.5: 243.0, 22.5: 243.0}
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn("nothing to offer", output)
+        self.assertNotIn("Paste", output)
+        self.assertEqual(self.tried, [20.5, 21.5, 22.5])
+
+    def test_the_next_pick_takes_over_when_the_repeat_breaks_2_k(self) -> None:
+        plain = self.behave
+
+        def second_time_hot(line: str) -> None:
+            if line == "M400" and self.tried.count(20.5) == 2:
+                self.peaks[20.5] = 243.0
+            plain(line)
+
+        self.printer.on_command = second_time_hot
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.tried, [20.5, 21.5, 22.5, 20.5, 21.5])
+        self.assertIn("pick 2. Paste", output)
+        live = [line for line in self.printer.sent if line.startswith("MPC_SET")][-1]
+        self.assertIn("BLOCK_HEAT_CAPACITY=21.5 ", live)
+
+    def test_an_abort_fails_that_pick_and_only_runs_the_rest(self) -> None:
+        self.peaks[20.5] = 260.0
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn("pick 1: failed:", output)
+        self.assertIn("--only 2 3", output)
+        self.assertNotIn("Paste", output)
+        self.assertEqual(self.tried, [20.5])
+        self.assert_off()
+        self.printer.coasting = False
+
+        code, output = self.attempt("--only", "2", "3")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.tried, [20.5, 21.5, 22.5, 21.5])
+        self.assertIn("pick 1: failed:", output)
+        self.assertIn("pick 2. Paste", output)
+
+    def test_try_refuses_picks_made_for_another_heater(self) -> None:
+        (self.folder / "picks.json").write_text(json.dumps({**PICKS, "heater_power": 40.0}))
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn("heater_power 40", output)
+        self.assertEqual(self.printer.sent, [])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 
   tune.py log --room C   heat and record, about 1 h 45 min, much of it cooling. HOMES AND MOVES THE HEAD.
   tune.py rank [FOLDER]  fit and pick on this PC, a few minutes. Needs the harness venv (setup.sh).
+  tune.py try [FOLDER]   a PETG start on each pick, and the winner's again from cold; prints the [extruder]
+                         lines. --only N... runs some of the picks. HOMES AND MOVES THE HEAD.
 
 Run it with the hotend empty, from cold, with someone near the printer. Each step reads what the one before
 left in <repo>/.local/mpc/tune/<date-time>/. Heating and the safety cutoffs are heat.py's.
@@ -11,6 +13,7 @@ left in <repo>/.local/mpc/tune/<date-time>/. Heating and the safety cutoffs are 
 import argparse
 import contextlib
 import json
+import statistics
 import sys
 import time
 from collections.abc import Callable
@@ -184,6 +187,152 @@ def cmd_log(args: argparse.Namespace) -> int:
     return code
 
 
+def try_preflight(moonraker: heat.Moonraker, picks: dict) -> None:
+    settings = heat.check_idle(moonraker)
+    if settings.get("control") != "mpc":
+        raise heat.HeatError("[extruder] control is not mpc")
+    recorded = (picks["heater_power"], picks["sensor_type"])
+    if (float(settings["heater_power"]), settings["sensor_type"]) != recorded:
+        raise heat.HeatError(
+            f"the picks are for heater_power {recorded[0]:g} and sensor_type {recorded[1]}, not the configured ones"
+        )
+    heat.check_mesh(moonraker)
+
+
+def winner(trials: list[dict]) -> int | None:
+    """Ruling 6: of the picks within 2 K in every start, the fastest; one that also made 27 s every time goes
+    before one that didn't."""
+    starts: dict[int, list[dict]] = {}
+    for trial_ in trials:
+        starts.setdefault(trial_["pick"], []).append(trial_)
+    within = {
+        number: tried for number, tried in starts.items()
+        if all("failed" not in t and t["peak"] <= heat.OVER_LIMIT_K for t in tried)
+    }
+    quick = {
+        number: tried for number, tried in within.items() if all(t["wait"] <= heat.WAIT_LIMIT_S for t in tried)
+    }
+    best = quick or within
+    return min(best, key=lambda n: (statistics.fmean(t["total"] for t in best[n]), n), default=None)
+
+
+def describe_trial(trial_: dict) -> str:
+    name = f"pick {trial_['pick']}" + (", again from cold" if trial_["repeat"] else "")
+    if "failed" in trial_:
+        return f"{name}: failed: {trial_['failed']}"
+    return (
+        f"{name}: waited {trial_['wait']:.1f} s at the wiper, {trial_['total']:.1f} s from M104 to release,"
+        f" peak {trial_['peak']:+.1f} K"
+    )
+
+
+def pick_values(picks: dict, number: int) -> dict:
+    return {**picks["picks"][number - 1], "fan": picks["fan"]}
+
+
+def try_picks(
+    session: heat.Session, picks: dict, numbers: list[int], room: float, trials: list[dict],
+    save: Callable[[], None], open_log: Callable[[str], TextIO],
+) -> None:
+    """A PETG start on each of `numbers`, then on the winner again from cold until one holds up."""
+
+    def start(number: int, repeat: bool) -> None:
+        name = f"try{number}{'-repeat' if repeat else ''}-{time.strftime('%H%M%S')}.csv"
+        session.new_log(open_log(name))
+        entry = {"pick": number, "repeat": repeat}
+        try:
+            session.run(mpc_set(pick_values(picks, number)), "set")
+            petg = heat.petg_start(session)
+        except heat.HeatError as err:
+            trials.append({**entry, "failed": str(err)})
+            save()
+            raise
+        trials.append({**entry, "wait": petg.wait, "total": petg.total, "peak": petg.over})
+        save()
+        session.say(describe_trial(trials[-1]))
+
+    for number in numbers:
+        start(number, repeat=False)
+    while True:
+        best = winner(trials)
+        if best is None or any(t["repeat"] for t in trials if t["pick"] == best):
+            break
+        session.cool(room + heat.ROOM_TOLERANCE_K, "cool")
+        start(best, repeat=True)
+    if best is not None:
+        session.run(mpc_set(pick_values(picks, best)), "set")  # leave it the one that is live
+
+
+def report(picks: dict, trials: list[dict], finished: bool) -> None:
+    print("\ntrials:")
+    for trial_ in trials:
+        print(f"  {describe_trial(trial_)}")
+    if not finished:
+        left = [n for n in range(1, len(picks["picks"]) + 1) if n not in {t["pick"] for t in trials}]
+        if left:
+            print(f"not yet tried: run try again with --only {' '.join(map(str, left))}")
+        else:
+            print("to go on, run try again with --only N: that pick starts over, the others' results are kept")
+        return
+    best = winner(trials)
+    if best is None:
+        print(f"no pick stayed within {heat.OVER_LIMIT_K:g} K: nothing to offer")
+        return
+    wait = max(t["wait"] for t in trials if t["pick"] == best)
+    missed = "" if wait <= heat.WAIT_LIMIT_S else (
+        f", which MISSES the {heat.WAIT_LIMIT_S:g} s at the wiper (up to {wait:.1f} s)")
+    values = pick_values(picks, best)
+    print(f"pick {best}{missed}. Paste into printer.cfg:\n")
+    print("[extruder]\ncontrol: mpc")
+    for option, key in (
+        ("block_heat_capacity", "C"), ("sensor_responsiveness", "R"), ("ambient_transfer", "A"),
+        ("dead_time", "D"), ("side_heat_capacity", "M"), ("side_transfer", "K"),
+    ):
+        print(f"{option}: {values[key]:g}")
+    print("cooling_fan: fan")
+    print(f"fan_ambient_transfer: {', '.join(f'{v:g}' for v in values['fan'])}")
+    print("\nthese values are live on the printer only until Klipper restarts")
+
+
+def cmd_try(args: argparse.Namespace) -> int:
+    folder = run_folder(args, "picks.json")
+    if folder is None:
+        return 1
+    picks = json.loads((folder / "picks.json").read_text())
+    every = range(1, len(picks["picks"]) + 1)
+    numbers = args.only or list(every)
+    if not set(numbers) <= set(every):
+        print(f"not started: the picks are numbered 1 to {len(every)}")
+        return 1
+    moonraker = heat.Moonraker(args.host, args.port)
+    try:
+        try_preflight(moonraker, picks)
+    except heat.HeatError as err:
+        print(f"not started: {err}")
+        return 1
+
+    record_path = folder / "try.json"
+    earlier = json.loads(record_path.read_text()) if record_path.is_file() else []
+    trials = [t for t in earlier if t["pick"] not in numbers]  # a pick tried again starts over
+
+    def save() -> None:
+        record_path.write_text(json.dumps(trials, indent=2) + "\n")
+
+    room = picks["room"] if args.room is None else args.room
+    with contextlib.ExitStack() as files:
+
+        def open_log(name: str) -> TextIO:
+            return files.enter_context((folder / name).open("w"))
+
+        session = heat.Session(moonraker, open_log(f"try-{time.strftime('%H%M%S')}.csv"), LIMITS)
+        session.say(f"tune try, picks {numbers}, in {folder}")
+        code = heat.guarded(
+            session, lambda: try_picks(session, picks, numbers, room, trials, save, open_log)
+        )
+    report(picks, trials, finished=code == 0)
+    return code
+
+
 def run_folder(args: argparse.Namespace, needs: str) -> Path | None:
     """The folder asked for, or the newest one that has what the step before writes."""
     folder = args.folder or max((found.parent for found in args.root.glob(f"*/{needs}")), default=None)
@@ -225,6 +374,11 @@ def main(argv: list[str] | None = None) -> int:
     rank = commands.add_parser("rank", help="fit and pick, on this PC", parents=[folders])
     rank.add_argument("folder", type=Path, nargs="?", help="default: the newest")
     rank.set_defaults(run=cmd_rank)
+    attempt = commands.add_parser("try", help="test the picks on the printer", parents=[folders, printer])
+    attempt.add_argument("folder", type=Path, nargs="?", help="default: the newest")
+    attempt.add_argument("--only", type=int, nargs="+", metavar="N", help="these picks, not all of them")
+    attempt.add_argument("--room", type=float, help="for the cold repeat; default: as it was for log")
+    attempt.set_defaults(run=cmd_try)
     args = parser.parse_args(argv)
     return args.run(args)
 

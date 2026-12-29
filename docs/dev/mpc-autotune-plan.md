@@ -2,7 +2,7 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2026-12-29): GATE 1 passed, confirmed by Ken.** Next step: Phase 2, from B1. Log: "GATE 1 read".
+**Status (2026-12-29): GATE 1 passed; Phase 2 (B1-B4) built.** Next step: the Phase 2 review, then CHECK-LINK. Log: "B4".
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.
@@ -138,7 +138,8 @@ takes about 40 s; run it beside the others, not after them.
   misses 27 s, one that aborts, and none within 2 K.
 - **Review:** `/code-review high` on B1-B4 (Opus, fresh session), before anything runs on the printer.
 - **CHECK-LINK** (Ken at the printer, indoors is fine, 50 C, nothing moves): hold at 50 C for 3 min with the script running, and the
-  heater must stay on. Then `kill -9` the script: the heater must be off within about 70 s.
+  heater must stay on. Then `kill -9` the script: the heater must be off within about 70 s. The script is `heat.py link`; it prints its
+  PID. Restart Klipper after the kill, which puts the idle timeout back.
 - **GATE 2** (Ken, garage, today's hotend): `log`, `rank`, `try` from scratch. The script may show today's values but must not use them.
   Pass: a winner within 27.0 s and 2 K in both of its PETG starts. For information: its total against the seed's 61.4 s.
   Afterwards restart Klipper, which brings back today's values. Pasting the new ones is Ken's choice.
