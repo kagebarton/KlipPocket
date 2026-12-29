@@ -164,7 +164,7 @@ Both copies get the same edits: `app/src/main/kalico/klippy/extras/` and
   values set, it matches a reference written straight from Marlin's equations. Run it at every
   Kalico vendor merge (it isn't in the Gradle suite).
 
-### 3.3 `MPC_CALIBRATE LAG=1` (Phase 2, on Kalico v2026.12)
+### 3.3 `MPC_CALIBRATE LAG=1` (Phase 2; T3 on Kalico v2026.12)
 
 `mpc_tune.py` (new) does the work. `MpcCalibrate.run` calls it when `LAG=1`.
 
@@ -228,13 +228,15 @@ Each step ends with its test. Its results, and a **Guessed** line, go in `mpc-la
 ### Phase 2: calibration
 
 - **T0. Kalico v2026.12** merged into `aquila` from upstream, then into `feat/mpc-lag`. Re-apply the
-  hooks if they conflict. Test: `test_mpc_lag.py` and the full unit suite.
+  hooks if they conflict. Test: `test_mpc_lag.py`, T2's tests and the full unit suite. Needed before T3, not T2.
+  Trial merge of `control_mpc.py` alone (2026-12-29, v2026.12.00): two conflicts, `cmd_MPC_SET` and the top of
+  `temperature_update`, both fixed by keeping both sides. Not run; `heaters.py` changes too and was not checked.
 - **T1. Replay gate.** GATE 1's garage logs through `kalico_loop.py`: at most 0.6 K rms (decision
   15; no run made with the hotend fan unplugged counts). No Phase 2 ranking is trusted before this passes.
   First run 2026-12-27: failed on G2. **Passed 2026-12-27 on the refitted plants** (`fits/p7_L2.0`, `p7_L3.0`; log,
   "T1 refit"), confirmed on review with decision 13's margins kept (log, "T1 read"). `rank.py` still ranks on the
   kit's plants: T2 moves it. T2's ranking is a shortlist for the printer, not a final order.
-- **T2. `feat: fit and rank MPC lag settings`**: the `mpc_tune.py` fitter, simulator and grid. PC
+- **T2. `feat: fit and rank MPC lag settings`** (on Kalico v2026.11, ruled 2026-12-29): the `mpc_tune.py` fitter, simulator and grid. PC
   tests:
   - fitting from only the calibrate-shaped parts of the Marlin logs (heat-up plus hold) gives a
     plant whose ranking picks the same top settings as the full three-log fit
@@ -276,7 +278,8 @@ covered by Self-Review.
 1. Grid size and resolution, after T4 measures the phone.
 2. Whether a single calibrate run pins the plant (T2). If not, which fallback (§5).
 3. ~~If upstream hasn't bumped Kalico to v2026.12 by T0: wait, or bump on the fork.~~ **Ruled (Ken, 2026-12-27): wait** for
-   upstream; no bump on the fork. T0 and T2 wait with it; the T1 refit does not.
+   upstream; no bump on the fork. **Amended (Ken, 2026-12-29):** only T0 and T3 onward wait; T2 starts now on
+   v2026.11. Kalico v2026.12.00 leaves the model math alone but reworks the calibration flow T3 plugs into.
 4. Whether to include the filament loss in the in-flight plan (Marlin leaves it out; kept out for
    now).
 5. Whether GATE 1 also runs the PLA start (210). Marlin never measured it at K0.05.
