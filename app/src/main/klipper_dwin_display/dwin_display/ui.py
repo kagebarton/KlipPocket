@@ -19,7 +19,7 @@ UNIT_FONT, HUGE_FONT = FONT_16X32, FONT_28X56
 
 # Icon IDs in the ICO library: Marlin's numbers (common/dwin_set.h), plus 94
 # (sound) and 95 (raise Z), which it leaves empty. Every number named here is on the card in
-# firmware/dwin-set/.
+# DWIN_SET.
 ICON_PRINT, ICON_PREPARE, ICON_CONTROL, ICON_LEVEL = 1, 3, 5, 7
 ICON_HOTEND_TEMP, ICON_BED_TEMP = 9, 47
 ICON_SPEED, ICON_FAN_SPEED, ICON_FLOW, ICON_Z_OFFSET = 11, 48, 74, 12

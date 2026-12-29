@@ -1,7 +1,7 @@
 # Host side of the DWIN (Ender-3 V2 class) screen on the Voxelab Aquila.
 #
-# Needs the firmware built by scripts/build_aquila_dwin_firmware.sh, which adds
-# the dwin_* commands that pass bytes through to USART3 (PB10/PB11).
+# Needs firmware built with dwin_uart.c, which adds the dwin_* commands that
+# pass bytes through to USART3 (PB10/PB11).
 # Plan: docs/dev/dwin-ui-plan.md.
 import logging
 import time

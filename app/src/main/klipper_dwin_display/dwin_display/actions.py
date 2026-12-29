@@ -88,11 +88,11 @@ def raise_z_script(z, gcode_z, top):
     ))
 
 
-def script(effect, homed=True, z=0.0):
+def script(effect, homed=True, z=0.0, dock=False):
     """The G-code script for an effect. `homed`: all of X, Y and Z are, which
     the tramming and mesh effects check (their G28 is only if not), and `z` the
     toolhead's height (a tramming move rises to the clearance height only if
-    below it)."""
+    below it). `dock`: the probe is Kalico's [dockable_probe]."""
     name, arg = effect
     if name in _FIXED:
         return _FIXED[name]
@@ -123,14 +123,13 @@ def script(effect, homed=True, z=0.0):
         lines = ["BED_MESH_CLEAR"] + ([] if homed else ["G28"])
         if name == "tram":
             return "\n".join(lines + ["SCREWS_TILT_CALCULATE"])
-        # Kalico skips the probe's detach when probing raised an error, so
-        # the Klack can still be on the carriage; it is a no-op if docked.
+        # Kalico skips a dockable probe's detach when probing raised an error,
+        # so it can still be on the carriage; it is a no-op if docked.
         # Unhomed, G28 has left the height unknown: rise as from the bed.
         rise = []
         if not homed or z < TRAM_CLEAR_Z:
             rise = ["G1 Z%d F%d" % (TRAM_CLEAR_Z, TRAM_Z_FEED)]
-        return "\n".join(lines + [
-            "DETACH_PROBE",
+        return "\n".join(lines + (["DETACH_PROBE"] if dock else []) + [
             "SAVE_GCODE_STATE NAME=dwin_move",
             "G90",
         ] + rise + [
@@ -283,7 +282,8 @@ class Actions:
                 dropped = self._dropped(effect, base)
                 if not dropped:
                     if effect.name in NEEDS_HOME:
-                        text = script(effect, *self._toolhead())
+                        dock = self.printer.lookup_object("dockable_probe", None) is not None
+                        text = script(effect, *self._toolhead(), dock=dock)
                     elif effect.name == "raise_z":
                         text = raise_z_script(*self._heights())
                     else:
