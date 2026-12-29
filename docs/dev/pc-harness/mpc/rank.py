@@ -1,5 +1,5 @@
-"""Rank MPC settings in kalico_loop (mpc-lag-plan.md section 3.2), on the kit's two plant fits (p6_L3.0, p6_L2.0),
-taking the worse of the two for each setting.
+"""Rank MPC settings in kalico_loop (mpc-lag-plan.md section 3.2), on the two refitted plants in fits/ (p7_L3.0,
+p7_L2.0, see refit.py), taking the worse of the two for each setting.
 
 Scenarios (the kit's sweep.py, plus the PETG start):
   sweep: cold start to 240 at t=2 s, 240 -> 220 at 400 s, 220 -> 240 at 550 s
@@ -33,7 +33,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kalico_loop as kl  # noqa: E402
 
-PLANTS = ("p6_L3.0.npy", "p6_L2.0.npy")
+FITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fits")
+PLANTS = ("p7_L3.0.npy", "p7_L2.0.npy")
 SWEEP = [(2.0, 240.0), (400.0, 220.0), (550.0, 240.0)]
 PETG = [(0.5, 120.0), (210.0, 240.0)]
 A_MEASURED = 0.0654  # the Marlin A (ambient transfer), unchanged by the lag
@@ -47,7 +48,7 @@ _fits = {}
 def fits():
     if not _fits:
         for name in PLANTS:
-            _fits[name] = kl.load_fit(name)
+            _fits[name] = kl.load_fit(os.path.join(FITS, name))
     return [_fits[n] for n in PLANTS]
 
 

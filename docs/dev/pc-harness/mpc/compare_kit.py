@@ -1,6 +1,9 @@
 """Compare rank.py --mode marlin --grid kit (the real ControlMPC in Marlin tick mode) with the kit's own
 sweep.py on the same grid: the L2 sanity check ("in Marlin tick mode the ranking lands near C16 D5.5 M2 K0.05").
 
+The L2 check was run with rank.py on the kit's p6 fits. It now ranks on the refitted p7 plants, so to repeat the check
+point rank.PLANTS back at the kit's p6 files.
+
 Usage: compare_kit.py RANK_JSON
 """
 import itertools
