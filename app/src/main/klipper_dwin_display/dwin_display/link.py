@@ -1,6 +1,6 @@
 # Transport to the screen through the MCU's USART3 passthrough.
 #
-# Needs the firmware from scripts/build_aquila_dwin_firmware.sh (dwin_* commands).
+# Needs firmware built with dwin_uart.c (the dwin_* commands).
 import collections
 import logging
 
@@ -31,7 +31,12 @@ class Link:
         self.mcu = mcu
         self.oid = mcu.create_oid()
         mcu.add_config_cmd("config_dwin oid=%d baud=%d" % (self.oid, baud))
-        mcu.register_response(self._on_received, "dwin_received", self.oid)
+        # Klipper takes the response's whole format, Kalico its name.
+        if hasattr(mcu, "register_serial_response"):
+            mcu.register_serial_response(
+                self._on_received, "dwin_received oid=%c data=%*s", self.oid)
+        else:
+            mcu.register_response(self._on_received, "dwin_received", self.oid)
         mcu.register_config_callback(self._build_config)
         self.write_cmd = self.query_cmd = self.knob_cmd = None
         self._knob_pins = None

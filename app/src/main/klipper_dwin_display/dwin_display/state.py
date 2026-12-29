@@ -94,8 +94,10 @@ def read(printer, eventtime, last_m73):
     if tuple(position[:3]) == (0.0, 0.0, 0.0):
         position = toolhead["position"]
     origin = gcode["homing_origin"]
-    # Klipper's z_offset is Marlin's probe offset with the opposite sign.
-    probe_z = printer.lookup_object("probe").get_offsets()[2]
+    # Klipper's z_offset is Marlin's probe offset with the opposite sign. With
+    # no probe there is only the babystep to show.
+    probe = printer.lookup_object("probe", None)
+    probe_z = 0.0 if probe is None else probe.get_offsets()[2]
 
     shutdown = printer.is_shutdown()
 
@@ -146,11 +148,12 @@ def read(printer, eventtime, last_m73):
 
 def limits(printer, eventtime):
     """What the menus clamp to, read once: temperature tops, each axis's
-    (minimum, maximum), the longest single extruder move and, if
-    [screws_tilt_adjust] has the four screws, the nozzle positions of the
-    tramming moves (tram.nozzle_positions), else None, and whether the engine
-    has MPC (`mpc`), the config the macro that autotunes it (`mpc_tune`), and a
-    [bed_mesh] with the macro that probes it (`mesh`)."""
+    (minimum, maximum), the longest single extruder move and, if there is a
+    probe and [screws_tilt_adjust] has the four screws, the nozzle positions of
+    the tramming moves (tram.nozzle_positions), else None, and whether the
+    engine has MPC (`mpc`), the config the macro that autotunes it
+    (`mpc_tune`), and a probe, a [bed_mesh] and the macro that probes it
+    (`mesh`)."""
     heaters = printer.lookup_object("heaters")
     toolhead = printer.lookup_object("toolhead").get_status(eventtime)
     found = {
@@ -165,10 +168,12 @@ def limits(printer, eventtime):
     gcode = printer.lookup_object("gcode")
     found["mpc"] = "MPC_CALIBRATE" in gcode.ready_gcode_handlers
     found["mpc_tune"] = printer.lookup_object("gcode_macro " + tune.MPC_MACRO, None) is not None
-    found["mesh"] = (printer.lookup_object("bed_mesh", None) is not None
+    # Without a probe a mesh is measured by hand, which the screen cannot do.
+    probe = printer.lookup_object("probe", None)
+    found["mesh"] = (probe is not None
+                     and printer.lookup_object("bed_mesh", None) is not None
                      and printer.lookup_object("gcode_macro " + mesh.MACRO, None) is not None)
     found["tram"] = None
-    if screws is not None and len(screws.screws) == len(tram.CORNERS):
-        found["tram"] = tram.nozzle_positions(
-            screws.screws, printer.lookup_object("probe").get_offsets())
+    if probe is not None and screws is not None and len(screws.screws) == len(tram.CORNERS):
+        found["tram"] = tram.nozzle_positions(screws.screws, probe.get_offsets())
     return found
