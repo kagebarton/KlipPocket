@@ -4,7 +4,7 @@
 
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
-None.
+- `feat/mpc-autotune`: tune MPC from the PC after a hotend change, in three commands: `log`, `rank`, `try` (`mpc-autotune-plan.md`). Planned 2026-12-29, not built; its GATE 1 (PC only) decides whether the rest is.
 
 **Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). MPC dead time and side mass is `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (its log is `mpc-lag-log.md`). The DWIN screen's move to its own repo is `git show archive/feat/dwin-split:docs/dev/dwin-split-plan.md`; the screen's issues are now on <https://github.com/kagebarton/klipper-dwin-display/issues>. Code comments and entries that cite these plans mean those.
 
@@ -105,9 +105,8 @@ The DWIN screen's are on its repo: <https://github.com/kagebarton/klipper-dwin-d
 
 - **Where:** `docs/dev/pc-harness/mpc/` (`refit.py`, `rank.py`), and `heat.py` with `test_heat.py`, still only in
   `.local/printer-session/` on Ken's PC.
-- **What:** one command that heats, logs, fits, ranks and tries the best settings after a hotend change (Ken,
-  2026-12-29). Large; its own branch `feat/mpc-autotune`, planned before it is built. The brief is §7 of
-  `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md`.
+- **What:** a script that heats, logs, fits, ranks and tries the best settings after a hotend change (Ken, 2026-12-29).
+  Large; the plan is `git show feat/mpc-autotune:docs/dev/mpc-autotune-plan.md`.
 - **Until then:** `MPC_CALIBRATE` (console or knob) fits a model without dead time or side mass, and saving it sets
   both to 0, which replaces the values that passed on the printer.
 
