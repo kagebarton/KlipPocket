@@ -4,9 +4,9 @@
 
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
-- `feat/dwin-split`: move the DWIN screen to its own repo, `kagebarton/klipper-dwin-display`, and sync a copy back (`dwin-split-plan.md`). Planned 2026-12-29, not built; the repo does not exist yet.
+None.
 
-**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). MPC dead time and side mass is `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (its log is `mpc-lag-log.md`). Code comments and entries that cite these plans mean those.
+**Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). MPC dead time and side mass is `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (its log is `mpc-lag-log.md`). The DWIN screen's move to its own repo is `git show archive/feat/dwin-split:docs/dev/dwin-split-plan.md`; the screen's issues are now on <https://github.com/kagebarton/klipper-dwin-display/issues>. Code comments and entries that cite these plans mean those.
 
 ## Issues
 
