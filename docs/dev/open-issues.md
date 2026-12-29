@@ -117,21 +117,26 @@ Real findings not worth fixing now. Each entry names the files, the cause, and w
   presets are in `~/.config/OrcaSlicer/user/default/machine/` on Ken's Linux PC.
 - **What:** `PRINT_START`, `PRIME`, `FILAMENT_SWAP` and `PRINT_END` replace the inline machine G-code. New `PAUSE`, `RESUME`
   and `CANCEL_PRINT` fix two faults in today's: a pause leaves the hot nozzle on the part and the 10 min idle timeout then
-  drops heat and position; a cancel leaves the nozzle on the part.
+  drops heat and position; a cancel leaves the nozzle on the part. `PRIME` purges 15 mm if the filament is the one last
+  purged, else 40 mm, starting at the old one's temperature if that was hotter; the name is kept in `[save_variables]`.
 - **Why not done:** Ken, 2026-12-27: implement when a high-temperature filament print needs a PLA first layer.
 - **Tested:** offline only (2026-12-27): `offline-test.gcode` through Kalico's batch mode, homing faked, no heat. Orca 2.5.5
-  test slices ran the swap once, at the right layer, and added no heating commands before the macros.
+  test slices ran the swap once, at the right layer, and added no heating commands before the macros. The remembered
+  filament was tested the same way on 2026-12-28 (changed, repeated, swapped, cancelled mid-swap), but not yet sliced.
 - **To do then:**
   1. Ken decides whether both presets end at the purge box (X178.5 Y245, as drafted; "Aquila 0.4mm" ends at X20 Y200
      today), and the size (Large by the rules; Medium was proposed).
   2. Replace `PAUSE`, `RESUME` and `CANCEL_PRINT` in `printer.cfg` with the draft; keep `G12`, which it calls. Put it on the
      phone before changing the presets: the old presets work with the new macros, not the other way round.
   3. With Orca closed, set the machine G-code:
-     - Start: `PRINT_START BED=[first_layer_bed_temperature]`, then `PRIME TEMP=[first_layer_temperature]`; the PLA 1st
-       Layer preset adds `HOT={first_layer_temperature[1]}` to `PRIME`.
-     - Filament change: `FILAMENT_SWAP TEMP={first_layer_temperature[next_extruder]} RETRACT={retraction_length[next_extruder]}`
+     - Start: `PRINT_START BED=[first_layer_bed_temperature]`, then
+       `PRIME FILAMENT="{filament_preset[initial_extruder]}" TEMP=[first_layer_temperature]`, the same in both presets.
+     - Filament change: `FILAMENT_SWAP FILAMENT="{filament_preset[next_extruder]}"
+       TEMP={first_layer_temperature[next_extruder]} RETRACT={retraction_length[next_extruder]}`, on one line
+     - Check in a test slice that `filament_preset` fills in.
      - End: `PRINT_END`
   4. On the printer: a cancel, a pause and resume, then one small print with the swap.
 - **Traps:** lines after `PAUSE` in a macro run at once, so the purge has to be in `RESUME`. The presets inherit "manual
   filament change" from Creality's profile; without it Orca also runs the swap before the first layer. The wipe after a swap
-  is skipped once the print is about 5 mm tall, because it is done at Z1.
+  is skipped once the print is about 5 mm tall, because it is done at Z1. `PRIME` compares preset names: two colours of one
+  preset count as the same, and filament changed by hand is not seen unless `SET_NOZZLE_FILAMENT` is run.
