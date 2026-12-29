@@ -109,3 +109,5 @@ All six pass 5/5 on both pairs of plants. All six have M 3, the grid's largest; 
 **A.** The seed's 87.4 s in A4 comes from A 0.0622: the printer and §2 have 0.0654. A4's picks on p7, 20 noise seeds, worst total at A 0.0591 /
 0.0622 / 0.0654: pick 1 63.4 / 62.4 / 61.4; pick 2 87.4 (one seed; the next is under 72.4) / 66.4 / 64.4; pick 3 64.4 / 63.4 / 62.4. Pick 1
 goes over the 1.0 K step cap on 1 seed of 20 at A 0.0622 (1.03 K on p7, 1.24 K on the two-run plants).
+
+**Ken, 2026-12-29:** GATE 1 confirmed as a pass, and `rank` is to widen its grid when a pick lands on an edge (ruling 9).

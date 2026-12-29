@@ -2,7 +2,7 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2026-12-29): GATE 1 read by Opus as a pass, waiting for Ken to confirm.** Then Phase 2, from B1. Log: "GATE 1 read".
+**Status (2026-12-29): GATE 1 passed, confirmed by Ken.** Next step: Phase 2, from B1. Log: "GATE 1 read".
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.
@@ -30,7 +30,9 @@ Background, only if needed: `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan
 7. **The script prints `[extruder]` lines; Ken pastes them** into the phone's `printer.cfg`, and the same lines go into `aquila`'s copy.
    The script never edits the config.
 8. **GATE 1:** the three best picks from the two-run fit are all within the overshoot margins on p7, and the best of them is at most
-   5 s slower there than p7's own best. If not, find which extra run fixes it; if none does, stop.
+   5 s slower there than p7's own best. If not, find which extra run fixes it; if none does, stop. Passed, Ken confirmed 2026-12-29.
+9. **`rank` widens its grid** (at GATE 1) when a pick lands on the edge of a range it tried: the largest M or K, or either end of D. Those
+   ranges are today's hotend's, and ruling 3 applies to them too.
 
 Carried over from `mpc-lag-plan.md`: the simulator's margins (decision 13: cold start 1.5 K, steps and PETG start 1.0 K, dip 1.0 K)
 and the abort at target + 5 K. Its decision 5 is replaced by ruling 6.
@@ -94,7 +96,8 @@ case tried. At full R it is 3-6 K, which can trip the abort. That is why R is sl
 **`tune.py rank`**, PC only: fit two plants on the recorded runs, and check that each run replays within 0.6 K (else stop and say
 which). Then rank with the measured A and approach time, drop picks whose neighbours fail (`robust.py`, noise seeds 1-5), and print the best
 three with their predicted totals and peaks. The grid is centred on the calibration's C and R. On today's hotend that is a lower R than the
-seed's, so the grid doesn't hold the seed, and needn't (log, "GATE 1 read").
+seed's, so the grid doesn't hold the seed, and needn't (log, "GATE 1 read"). When a pick is on an edge (ruling 9), add two steps past that
+edge and pick again, at most twice; if a pick is still on an edge, print that beside it. `robust.py`'s K steps must follow the grid's.
 
 **`tune.py try`**: for each pick, `MPC_SET` it with the heater off, then the PETG start. An abort marks that pick failed and ends the
 run; `--only N` runs the rest. The winner by ruling 6 repeats the PETG start from cold; if that breaks 2 K, the next pick takes its place. Then the
@@ -129,8 +132,8 @@ takes about 40 s; run it beside the others, not after them.
 - **B1. `Drop the heaters within a minute if the PC goes away`**: the idle timeout and keepalive in `heat.py`. Test: the fake Moonraker.
 - **B2. `Record a new hotend's runs`**: `tune.py log`. Test: the fake Moonraker plays all six steps, an abort in each, and a refused
   preflight. Also run Kalico's own calibration maths on the p7 plants and check that R x 0.6 stays under 3 K; if not, change the factor and log it.
-- **B3. `Fit and pick settings from a tune's runs`**: `tune.py rank`. Test: on the G1 repeat and G2, centred at C 19.5, R 0.16, it
-  gives the GATE 1 read's picks.
+- **B3. `Fit and pick settings from a tune's runs`**: `tune.py rank`. Test: on the G1 repeat and G2, centred at C 19.5, R 0.16, its
+  first pass gives the GATE 1 read's picks, which are on the M edge, and it then widens.
 - **B4. `Try the picks and print the config lines`**: `tune.py try`. Test: the fake Moonraker with a pass, a pick over 2 K, one that
   misses 27 s, one that aborts, and none within 2 K.
 - **Review:** `/code-review high` on B1-B4 (Opus, fresh session), before anything runs on the printer.
@@ -156,5 +159,4 @@ saving `MPC_CALIBRATE`, and names the script.
 
 ## 6. Open questions
 
-For Ken, with GATE 1: should `rank` widen its grid when a pick has the largest M, or the smallest or largest D, it tried? Those two ranges
-are today's hotend's (M up to 3, D 4 to 6.5), which ruling 3 argues against. Recommended: yes, in B3.
+None before GATE 2.
