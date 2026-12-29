@@ -155,11 +155,16 @@ GATE1_RUNS = [  # test-data file, t_end, room, schedule (when the targets were s
 @pytest.mark.parametrize("name, t_end, room, schedule", GATE1_RUNS)
 def test_refitted_plants_replay_gate1_within_t1s_limit(plant, name, t_end, room, schedule):
     """T1 (mpc-lag-plan.md section 4): GATE 1's garage logs, at the seed settings, at most 0.6 K rms."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fits", plant)
+    assert gate1_rms(path, name, t_end, room, schedule) <= 0.6
+
+
+def gate1_rms(plant, name, t_end, room, schedule):
+    """Closed-loop rms of a plant file against one of GATE1_RUNS, at the seed settings."""
     rows = replay_check.load_run(os.path.join(mpc_stub.REPO, "docs", "dev", "test-data", name))
     setting = dict(C=17.0, R=0.2673, A=0.0654, D=6.0, M=1.0, K=0.03)
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fits", plant)
-    _, err = replay_check.replay(rows, path, setting, schedule, t_end, room=room)
-    assert np.sqrt(np.mean(err**2)) <= 0.6
+    _, err = replay_check.replay(rows, plant, setting, schedule, t_end, room=room)
+    return np.sqrt(np.mean(err**2))
 
 
 def test_generic_3950_reading_of_the_beta_3950_plant():

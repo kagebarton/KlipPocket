@@ -1,21 +1,22 @@
-"""Refit the kit's "p6" plant (mpc-tuning/plant.py) with the PETG starts and GATE 1's garage logs in it
-(mpc-lag-plan.md decision 15), and write fits/p7_L<L>.npy beside this script, in the kit's format
-[d, Ch, Cb, khb, A, tau, Cm, kbm, beta, gam, Ce, ke, e0, m0]. e0 and m0 are steps1's environment and side-mass
-start temperatures: the kit's validate.py reads them, kalico_loop doesn't. The fit's parameters sit partly on
-their bounds, so they describe the runs, not the hotend's parts.
+"""Fit the kit's "p6" plant (mpc-tuning/plant.py) to logged runs (mpc-lag-plan.md decision 15), and write
+<out>/fit_L<L>.npy in the kit's format [d, Ch, Cb, khb, A, tau, Cm, kbm, beta, gam, Ce, ke, e0, m0]. e0 and m0
+are the environment and side-mass start temperatures of the Marlin steps1 log: the kit's validate.py reads them,
+kalico_loop doesn't, and they are NaN without that log. The fit's parameters sit partly on their bounds, so they
+describe the runs, not the hotend's parts. The file names keep it off the committed p7 plants.
 
-The kit's fit_plant.py never saw a soak at 120 C, and its plants miss a PETG start on both printers' logs. Runs:
-  Marlin, room 23: cold1 (cold start and holds), steps1 (220/240 steps), real_start (a PLA then a PETG start),
-  real_petg_k05 (a PETG start)
-  Kalico, garage, hotend fan on: G1 repeat (cold start to 240), G2 (the PETG start)
+The runs are Kalico's (heat.py's csv, or a test-data log trimmed from it), each with its room temperature and the
+time to stop at (heaters off), and optionally Marlin logs from the kit (room 23). fits/p7_* came from:
+  --marlin cold1.log steps1.log real_start.log real_petg_k05.log
+  ../../test-data/2026-12-26-mpc-g1-repeat.log:14.6:399.2  ../../test-data/2026-12-27-mpc-g2.log:12.3:438.6
+The kit's fit_plant.py never saw a soak at 120 C, and its plants miss a PETG start on both printers' logs.
 The fit is open loop, on the logged power. A Kalico log's reading is Kalico's smoothed one, and its power lands
 one tick after it is logged, so the model is treated the same way. Samples weigh 3 times as much for 90 s after
-a target goes up, and the two printers' logs count equally: the garage logs are the shorter set and the hotend
-as it is now, and at the same weight per sample both replays miss T1's 0.6 K. A run that starts warm gets its
-own environment and side-mass start temperatures. The fit has local minima, so each delay is fitted from several
-starting points and the lowest cost kept.
+a target goes up. With both kinds of log, the two count equally: the garage logs are the shorter set and the
+hotend as it is now, and at the same weight per sample both replays miss T1's 0.6 K. A run that starts warm gets
+its own environment and side-mass start temperatures. The fit has local minima, so each delay is fitted from
+several starting points and the lowest cost kept.
 
-Usage: refit.py [--delays 2 3]     (needs the kit: setup.sh)
+Usage: refit.py --out DIR [--delays 2 3] [--marlin LOG ...] RUN:ROOM:T_END ...     (needs the kit: setup.sh)
 """
 import argparse
 import multiprocessing
@@ -37,13 +38,7 @@ sys.path.insert(0, kl.KIT)
 import common  # noqa: E402
 from plant import simj  # noqa: E402
 
-TEST_DATA = os.path.join(HERE, "..", "..", "test-data")
-MARLIN_LOGS = ("cold1.log", "steps1.log", "real_start.log", "real_petg_k05.log")
 MARLIN_ROOM = 23.0
-KALICO_LOGS = (  # test-data file, room, heaters-off time
-    ("2026-12-26-mpc-g1-repeat.log", 14.6, 399.2),
-    ("2026-12-27-mpc-g2.log", 12.3, 438.6),
-)
 PWM_DELAY = kl.MODES["kalico"]["pwm_delay"]
 WARM = 10.0  # K over the room: the run didn't start cold
 # Ch, Cb, khb, A, tau, Cm, kbm, beta, gam, Ce, ke: fit_plant.py's bounds and starting points
@@ -77,16 +72,20 @@ def make_set(name, t, temp, target, duty, room, delay=0.0, smoothed=False):
     )
 
 
-def load_sets():
-    """Every run, with the garage runs' weights scaled so that both printers' logs add the same to the cost."""
+def load_sets(marlin: list[str], runs: list[tuple[str, float, float]]) -> list[dict]:
+    """The Marlin logs and then the Kalico runs (path, room, stop time). With both kinds, the Kalico runs' weights
+    are scaled so that both printers' logs add the same to the cost."""
     sets = []
-    for name in MARLIN_LOGS:
+    for name in marlin:
         a = common.load(name)
         sets.append(make_set(name, a[:, 0], a[:, 1], a[:, 2], a[:, 3] / 127.0, MARLIN_ROOM))
-    for name, room, t_end in KALICO_LOGS:
-        rows = replay_check.load_run(os.path.join(TEST_DATA, name))
+    for path, room, t_end in runs:
+        rows = replay_check.load_run(path)
         rows = rows[rows[:, 0] <= t_end]
+        name = os.path.basename(path)
         sets.append(make_set(name, rows[:, 0], rows[:, 2], rows[:, 1], rows[:, 3], room, PWM_DELAY, smoothed=True))
+    if not (marlin and runs):
+        return sets
 
     def power(kalico):
         return sum((run["weight"] ** 2).sum() for run in sets if run["smoothed"] == kalico)
@@ -147,12 +146,20 @@ def fit(delay_s, sets, pool):
     return d, x
 
 
+def parse_run(text: str) -> tuple[str, float, float]:
+    path, room, t_end = text.rsplit(":", 2)
+    return path, float(room), float(t_end)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("runs", nargs="+", type=parse_run, metavar="RUN:ROOM:T_END")
+    ap.add_argument("--out", required=True, help="folder for the fit_L<L>.npy files")
+    ap.add_argument("--marlin", nargs="+", default=[], metavar="LOG", help="logs in the kit to fit as well")
     ap.add_argument("--delays", nargs="+", type=float, default=[2.0, 3.0], help="pure heater delays to fit, s")
-    a = ap.parse_args()
-    sets = load_sets()
-    os.makedirs(os.path.join(HERE, "fits"), exist_ok=True)
+    a = ap.parse_intermixed_args()
+    sets = load_sets(a.marlin, a.runs)
+    os.makedirs(a.out, exist_ok=True)
     with multiprocessing.Pool() as pool:
         for delay_s in a.delays:
             d, x = fit(delay_s, sets, pool)
@@ -163,9 +170,9 @@ def main() -> None:
                 part = err[at:at + len(run["u"])] / np.where(run["weight"] > 0, run["weight"], 1.0)
                 at += len(run["u"])
                 print(f"   {run['name']}: open loop rms {np.sqrt(np.mean(part**2)):.2f} mean {part.mean():+.2f}")
-            path = os.path.join(HERE, "fits", f"p7_L{delay_s:.1f}.npy")
-            steps1 = start_temps(x, sets)[MARLIN_LOGS.index("steps1.log")]
-            np.save(path, np.concatenate([[d], x[:11], steps1]))
+            steps1 = next(
+                (t for run, t in zip(sets, start_temps(x, sets)) if run["name"] == "steps1.log"), (np.nan, np.nan))
+            np.save(os.path.join(a.out, f"fit_L{delay_s:.1f}.npy"), np.concatenate([[d], x[:11], steps1]))
 
 
 if __name__ == "__main__":
