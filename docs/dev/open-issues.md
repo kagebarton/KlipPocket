@@ -5,6 +5,7 @@
 One line per open feature branch (cut from `aquila`; plan and log are on the branch, read them with `git show <branch>:docs/dev/<file>`). Add a line when a branch starts, take it off when it is retired (`feature-process` §7).
 
 - `feat/mpc-autotune`: tune MPC from the PC after a hotend change, in three commands: `log`, `rank`, `try` (`mpc-autotune-plan.md`). Phases 1 and 2 built 2026-12-29 (PC only; GATE 1 passed). Next: the Phase 2 review, then CHECK-LINK.
+- `feat/server-packs`: change the bundled servers (Kalico, Moonraker) on the phone without rebuilding the app. Findings only, 2026-12-30 (`server-packs-findings.md`): no plan or code yet. Next: Ken picks an option, then the planning questions.
 
 **Archived plans.** Finished plans live in tags, not on `aquila`: `git show archive/aquila-plan:docs/dev/aquila-plan.md`, `git show archive/feat/dwin-control:docs/dev/dwin-ui-plan.md` and `git show archive/feat/dwin-redesign:docs/dev/dwin-redesign-plan.md` (its log is `dwin-redesign-log.md`). The WebRTC camera's is `git show archive/feat/webrtc-camera:docs/dev/webrtc-camera-plan.md` (its log is `webrtc-camera-log.md`). MPC dead time and side mass is `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (its log is `mpc-lag-log.md`). The DWIN screen's move to its own repo is `git show archive/feat/dwin-split:docs/dev/dwin-split-plan.md`; the screen's issues are now on <https://github.com/kagebarton/klipper-dwin-display/issues>. Code comments and entries that cite these plans mean those.
 
