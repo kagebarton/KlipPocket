@@ -75,7 +75,8 @@ The DWIN screen's are on its repo: <https://github.com/kagebarton/klipper-dwin-d
 ## Print macros for the Orca presets: drafted, not installed
 
 - **Where:** the draft is `docs/dev/print-macros/macros.cfg`, for `firmware/printer-configs/voxelab-aquila-kalico.cfg`; the
-  presets are in `~/.config/OrcaSlicer/user/default/machine/` on Ken's Linux PC.
+  presets are in the private repo `kagebarton/aquila-orca-presets`, which also has the slicer setup notes and the script
+  that copies presets to and from Orca.
 - **What:** `PRINT_START`, `PRIME`, `FILAMENT_SWAP` and `PRINT_END` replace the inline machine G-code. New `PAUSE`, `RESUME`
   and `CANCEL_PRINT` fix two faults in today's: a pause leaves the hot nozzle on the part and the 10 min idle timeout then
   drops heat and position; a cancel leaves the nozzle on the part. `PRIME` purges 15 mm if the filament is the one last
@@ -97,6 +98,7 @@ The DWIN screen's are on its repo: <https://github.com/kagebarton/klipper-dwin-d
      - Check in a test slice that `filament_preset` fills in.
      - End: `PRINT_END`
   4. On the printer: a cancel, a pause and resume, then one small print with the swap.
+  5. Save the changed presets to their repo (`./sync.sh save`, then commit).
 - **Traps:** lines after `PAUSE` in a macro run at once, so the purge has to be in `RESUME`. The presets inherit "manual
   filament change" from Creality's profile; without it Orca also runs the swap before the first layer. The wipe after a swap
   is skipped once the print is about 5 mm tall, because it is done at Z1. `PRIME` compares preset names: two colours of one
