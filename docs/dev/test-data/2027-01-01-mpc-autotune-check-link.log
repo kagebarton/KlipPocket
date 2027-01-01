@@ -1,0 +1,32 @@
+# CHECK-LINK, 2027-01-01, heat.py link at 7dbeecb
+
+## Run 1: left to finish
+     0.0 s  link, room 35.0 C, log .local/mpc/logs/link-20270101-165603.csv
+     0.0 s  extruder sensor_type=Marlin beta 3950, control=mpc, heater_power=53.0, block_heat_capacity=17.0, sensor_responsiveness=0.2673, ambient_transfer=0.0654, dead_time=6.0, side_heat_capacity=1.0, side_transfer=0.03
+     0.3 s  to cut the link: kill -9 179244
+     0.3 s  send M109 S50
+    24.3 s  done M109 S50
+    24.3 s  hold: 180 s
+   204.5 s  the heater stayed on: CHECK-LINK's first half passed
+   204.8 s  heaters off, confirmed
+   205.0 s  part fan off
+   205.3 s  idle timeout back to 600 s
+
+## Run 2: killed in the hold
+     0.0 s  link, room 49.0 C, log .local/mpc/logs/link-20270101-165946.csv
+     0.0 s  extruder sensor_type=Marlin beta 3950, control=mpc, heater_power=53.0, block_heat_capacity=17.0, sensor_responsiveness=0.2673, ambient_transfer=0.0654, dead_time=6.0, side_heat_capacity=1.0, side_transfer=0.03
+     0.3 s  to cut the link: kill -9 180411
+     0.3 s  send M109 S50
+     0.5 s  done M109 S50
+     0.5 s  hold: 180 s
+
+## Moonraker, polled every 2 s (trimmed)
+17:00:17 before kill: temp 50.1 target 50 power 0.033 idle Ready timeout 60
+killed pid 180411 (kill -9)
+17:00:19 +2 s: temp 50.1 target 50 power 0.028 idle Ready timeout 60
+17:00:33 +16 s: temp 49.7 target 50 power 0.051 idle Ready timeout 60
+17:00:49 +31 s: temp 50.0 target 50 power 0.045 idle Ready timeout 60
+17:01:04 +47 s: temp 50.0 target 50 power 0.033 idle Ready timeout 60
+17:01:07 +49 s: temp 49.9 target 0 power 0.000 idle Idle timeout 60
+heater off 50 s after the kill
+after RESTART: ready, extruder target 0, bed target 0, idle timeout 600, no save pending

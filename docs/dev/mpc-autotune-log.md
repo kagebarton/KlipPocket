@@ -210,3 +210,13 @@ printer.
 **Guessed:** the warning replaces the two "live until Klipper restarts" lines. `log` also gives it, and refuses, when a
 calibration is already pending: it used to say "save or restart first". "Newest run" is the last folder name under
 `--root`. With no picks, the widening is two steps each way, as past an edge.
+
+## CHECK-LINK (2027-01-01, Claude Sonnet 5.6)
+
+**Pass.** Run from the PC at Ken's request, hotend cool and filament out, on `7dbeecb`. Data:
+`test-data/2027-01-01-mpc-autotune-check-link.log`.
+
+- Left to finish: the heater stayed at 50 C through the 180 s hold, three times the 60 s idle timeout. The script then
+  turned it off and put the timeout back to 600 s.
+- Killed (`kill -9`) 30 s into the hold: Klipper's idle timeout turned the heater off 50 s later (limit about 70 s).
+- Klipper restarted afterwards: timeout 600 s, no target, no save pending.
