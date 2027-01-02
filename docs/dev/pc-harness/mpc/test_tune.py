@@ -235,7 +235,8 @@ PICKS = {
 
 
 class TryTest(test_heat.FakeMoonraker):
-    """Each pick behaves as set in `waits` (s at the wiper) and `peaks` (C); pick 1 is the fastest."""
+    """Each pick behaves as set in `waits` (s at the wiper) and `peaks` (C); pick 1 is the fastest. The limit on
+    M104 to release is patched down to suit."""
 
     printer_class = TunePrinter
 
@@ -249,7 +250,7 @@ class TryTest(test_heat.FakeMoonraker):
         self.tried: list[float] = []  # the C of each PETG start
         self.pick = 0.0
         self.printer.on_command = self.behave
-        patch = mock.patch.object(heat, "WAIT_LIMIT_S", 0.6)
+        patch = mock.patch.object(heat, "TOTAL_LIMIT_S", 0.6)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -307,14 +308,15 @@ class TryTest(test_heat.FakeMoonraker):
         self.assertIn("pick 2. Paste", output)
         self.assertIn("peak +3.0 K", output)
 
-    def test_a_quick_pick_goes_before_a_faster_total_that_misses_27_s(self) -> None:
+    def test_a_pick_always_within_72_s_goes_before_a_faster_mean_that_missed_once(self) -> None:
         trials = [
-            {"pick": 1, "repeat": False, "wait": 0.7, "total": 50.0, "peak": 0.0},
-            {"pick": 2, "repeat": False, "wait": 0.5, "total": 60.0, "peak": 0.0},
+            {"pick": 1, "repeat": False, "wait": 0.0, "total": 0.1, "peak": 0.0},
+            {"pick": 1, "repeat": True, "wait": 0.5, "total": 0.7, "peak": 0.0},  # only the total is over
+            {"pick": 2, "repeat": False, "wait": 0.4, "total": 0.5, "peak": 0.0},
         ]
         self.assertEqual(tune.winner(trials), 2)
 
-    def test_the_fastest_within_2_k_is_offered_as_missing_27_s(self) -> None:
+    def test_the_fastest_within_2_k_is_offered_as_missing_72_s(self) -> None:
         self.waits = {20.5: 0.7, 21.5: 0.85, 22.5: 1.0}
         code, output = self.attempt()
         self.assertEqual(code, 0, output)

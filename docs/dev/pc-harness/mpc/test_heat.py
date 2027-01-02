@@ -259,6 +259,12 @@ class HeatTest(FakeMoonraker):
         self.assertLess(sent.index("M400"), sent.index("M109 S240"))
         self.assert_off()
 
+    def test_g2_fails_a_start_over_the_limit_from_m104(self) -> None:
+        with mock.patch.object(heat, "TOTAL_LIMIT_S", 0.01):
+            code, output = self.run_heat("g2")
+        self.assertEqual(code, 0, output)
+        self.assertIn("FAIL", output)
+
     def test_g3b_holds_three_fan_levels_low_over_the_bed_centre(self) -> None:
         code, output = self.run_heat("g3b", "--room", "20")
         self.assertEqual(code, 0, output)

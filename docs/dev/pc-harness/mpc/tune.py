@@ -226,7 +226,7 @@ def try_preflight(moonraker: heat.Moonraker, picks: dict) -> None:
 
 
 def winner(trials: list[dict]) -> int | None:
-    """Ruling 6: of the picks within 2 K in every start, the fastest; one that also made 27 s every time goes
+    """Ruling 6: of the picks within 2 K in every start, the fastest; one that also made 72 s every time goes
     before one that didn't."""
     starts: dict[int, list[dict]] = {}
     for trial_ in trials:
@@ -236,7 +236,7 @@ def winner(trials: list[dict]) -> int | None:
         if all("failed" not in t and t["peak"] <= heat.OVER_LIMIT_K for t in tried)
     }
     quick = {
-        number: tried for number, tried in within.items() if all(t["wait"] <= heat.WAIT_LIMIT_S for t in tried)
+        number: tried for number, tried in within.items() if all(t["total"] <= heat.TOTAL_LIMIT_S for t in tried)
     }
     best = quick or within
     return min(best, key=lambda n: (statistics.fmean(t["total"] for t in best[n]), n), default=None)
@@ -304,9 +304,9 @@ def report(picks: dict, trials: list[dict], finished: bool) -> None:
     if best is None:
         print(f"no pick stayed within {heat.OVER_LIMIT_K:g} K: nothing to offer")
         return
-    wait = max(t["wait"] for t in trials if t["pick"] == best)
-    missed = "" if wait <= heat.WAIT_LIMIT_S else (
-        f", which MISSES the {heat.WAIT_LIMIT_S:g} s at the wiper (up to {wait:.1f} s)")
+    total = max(t["total"] for t in trials if t["pick"] == best)
+    missed = "" if total <= heat.TOTAL_LIMIT_S else (
+        f", which MISSES the {heat.TOTAL_LIMIT_S:g} s from M104 to release (up to {total:.1f} s)")
     values = pick_values(picks, best)
     print(f"pick {best}{missed}. Paste into printer.cfg:\n")
     print("[extruder]\ncontrol: mpc")
