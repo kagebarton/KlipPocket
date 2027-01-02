@@ -17,7 +17,7 @@ import replay_check
 import robust
 
 DELAYS = (3.0, 2.0)  # s, the two plants' heater delays, as p7's
-REPLAY_LIMIT_K = 0.6  # rms
+REPLAY_LIMIT_K = 0.5  # rms
 PICKS = 3
 MAX_WIDENINGS = 2
 M_STEP, K_STEP = 1, 0.03  # the near grid's last steps, to widen by
@@ -41,16 +41,24 @@ def fit_plants(folder: Path, log: dict, pool) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def replay_run(rows: np.ndarray, plant: str, run: dict, power: float) -> tuple[np.ndarray, np.ndarray]:
+    """(times, simulation minus log) of one of the folder's runs, as loaded by replay_check.load_run."""
+    # Klipper takes a new target a moment after it is sent, and at full power that moment is most of a kelvin.
+    schedule = [(float(rows[(rows[:, 0] >= sent) & (rows[:, 1] == target), 0][0]), target)
+                for sent, target in run["schedule"]]
+    return replay_check.replay(
+        rows, plant, run["setting"], schedule, run["t_end"], room=run["room"], power=power,
+        surroundings=float(rows[0, 2]),  # as refit.start_temps fitted a cold run
+        noise=0.0,  # made-up noise would count against the plant; ranking keeps it
+    )
+
+
 def check_replay(folder: Path, log: dict, plants: tuple[str, ...]) -> None:
     """Each plant, driven as the run was, has to give the run's temperatures."""
     for run in log["runs"]:
         rows = replay_check.load_run(str(folder / run["file"]))
         for plant in plants:
-            _, err = replay_check.replay(
-                rows, plant, run["setting"], run["schedule"], run["t_end"], room=run["room"],
-                power=log["heater_power"],
-                surroundings=float(rows[0, 2]),  # as refit.start_temps fitted a cold run
-            )
+            _, err = replay_run(rows, plant, run, log["heater_power"])
             rms = float(np.sqrt(np.mean(err**2)))
             text = f"{Path(plant).name} replays {Path(run['file']).name} within {rms:.2f} K rms"
             print(text)

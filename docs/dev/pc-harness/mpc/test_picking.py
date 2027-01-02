@@ -22,6 +22,7 @@ if not os.path.isdir(kl.KIT):
 import picking  # noqa: E402
 import rank  # noqa: E402
 import refit  # noqa: E402
+import replay_check  # noqa: E402
 import robust  # noqa: E402
 from test_kalico_loop import GATE1_RUNS  # noqa: E402
 
@@ -99,7 +100,30 @@ def test_a_run_that_started_over_room_replays_from_its_surroundings(tmp_path):
     log = {"heater_power": 53.0, "runs": [
         {"file": "g3b.csv", "room": room, "t_end": 390.0, "schedule": [], "setting": SEED}
     ]}
-    picking.check_replay(tmp_path, log, (plant,))  # raises over 0.6 K rms
+    picking.check_replay(tmp_path, log, (plant,))  # raises over 0.5 K rms
+
+
+def test_a_replay_takes_the_target_when_the_log_does_and_adds_no_noise(tmp_path):
+    """The run's target went out 1 s before Klipper took it. Driven from the log's time, the plant that made the
+    log gives it back exactly; the same log read 0.55 K higher is over the limit."""
+    room = 12.3
+    plant = str(HERE / "fits" / "p7_L3.0.npy")
+    made = kl.simulate(kl.load_fit(plant), SEED, [(10.2, 240.0)], 120.0, noise=0.0, room=room)
+    run = {"file": "g3b.csv", "room": room, "t_end": 119.0, "schedule": [[9.2, 240.0]], "setting": SEED}
+    log = {"heater_power": 53.0, "runs": [run]}
+
+    def record(offset: float) -> None:
+        rows = [f"{t:.2f},heat,{temp + (offset if t else 0.0):.4f},{target:g},0.0000"
+                for t, temp, target in zip(made["t_tick"], made["smoothed"], made["target"])]
+        (tmp_path / "g3b.csv").write_text("\n".join(["t_s,phase,hotend_c,hotend_target,hotend_duty", *rows]))
+
+    record(0.0)
+    _, err = picking.replay_run(replay_check.load_run(str(tmp_path / "g3b.csv")), plant, run, 53.0)
+    assert np.abs(err).max() < 0.01
+
+    record(0.55)
+    with pytest.raises(picking.PickError, match="over 0.5"):
+        picking.check_replay(tmp_path, log, (plant,))
 
 
 def test_rank_removes_the_old_picks_before_it_can_fail(tmp_path, monkeypatch):

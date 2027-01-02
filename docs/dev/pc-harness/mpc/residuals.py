@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-import refit  # noqa: F401  (first: it limits BLAS threads before numpy loads)
+import picking  # first: it limits BLAS threads before numpy loads
 import numpy as np
 import replay_check
 
@@ -22,9 +22,7 @@ def main() -> None:
     for run in log["runs"]:
         rows = replay_check.load_run(str(folder / run["file"]))
         for plant in sorted((folder / "fit").glob("*.npy")):
-            t, err = replay_check.replay(
-                rows, str(plant), run["setting"], run["schedule"], run["t_end"], room=run["room"],
-                power=log["heater_power"], surroundings=float(rows[0, 2]))
+            t, err = picking.replay_run(rows, str(plant), run, log["heater_power"])
             worst = np.abs(err).argmax()
             print(f"{run['file']} {plant.name}: rms {np.sqrt(np.mean(err**2)):.2f} K,"
                   f" worst {err[worst]:+.2f} K at {t[worst]:.0f} s")
