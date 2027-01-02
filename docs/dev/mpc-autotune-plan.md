@@ -2,8 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2027-01-02): GATE 2 read: the recording is good, `rank`'s replay check is at fault; `try` not run.** Next step: Ken rules
-on §6, then Sonnet fixes the check and runs `rank` and `try` on the same recording. Log: "GATE 2 read".
+**Status (2027-01-02): Ken ruled on the GATE 2 read (rulings 10 and 11) and the code matches.** Next step: `rank`
+on GATE 2's recording, then `try` with Ken in the garage. The log's last entry has where that stands.
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.
@@ -14,11 +14,11 @@ alone, and proves them on the printer with a PETG start. Large: it heats and mov
 Background, only if needed: `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan.md` (§1 the model, §2 decisions, §7 the brief) and
 `mpc-lag-log.md` beside it ("G2 read", "T1 refit", "T1 read").
 
-## 1. Rulings (Ken, 2026-12-29)
+## 1. Rulings (Ken, 2026-12-29 unless dated)
 
 1. **27 s is judged with the printer's own approach time.** The pass limits on the printer stay: at most 27.0 s from arriving at the
-   wiper to `M109` returning, and at most 2 K over 240. The simulator takes the approach time (`M104` to the wiper) from the tune's own
-   PETG start and ranks by the total, `M104` to release. Why: see §2.
+   wiper to `M109` returning (replaced by ruling 11), and at most 2 K over 240. The simulator takes the approach time (`M104` to the
+   wiper) from the tune's own PETG start and ranks by the total, `M104` to release. Why: see §2.
 2. **Three commands, not one:** `log` heats and records, `rank` fits and picks on the PC, `try` tests the picks on the printer. Ken
    sees the picks before anything heats again, and a failed step is repeated alone.
 3. **It is for a whole new hotend:** block, heater, thermistor and nozzle height may all differ. Nothing may rest on today's values.
@@ -26,14 +26,18 @@ Background, only if needed: `git show archive/feat/mpc-lag:docs/dev/mpc-lag-plan
    it puts the old value back. No `printer.cfg` change. A command already running (`M109`, `M190`, `MPC_CALIBRATE`) finishes first.
 5. **First heat-up:** `MPC_CALIBRATE` at 200 C under the script's own ceiling, then the recorded runs on its values with a slowed
    controller. Klipper is restarted in between, so the unsaved calibration can't be saved by accident later.
-6. **No pass: 2 K is firm, 27 s is soft.** If no pick meets both, offer the fastest one tried that stays within 2 K, clearly marked as
-   missing 27 s. If none stays within 2 K, offer nothing. Every trial is reported either way.
+6. **No pass: 2 K is firm, the time is soft.** If no pick meets both, offer the fastest one tried that stays within 2 K, clearly marked as
+   missing the 72 s of ruling 11. If none stays within 2 K, offer nothing. Every trial is reported either way.
 7. **The script prints `[extruder]` lines; Ken pastes them** into the phone's `printer.cfg`, and the same lines go into `aquila`'s copy.
    The script never edits the config.
 8. **GATE 1:** the three best picks from the two-run fit are all within the overshoot margins on p7, and the best of them is at most
    5 s slower there than p7's own best. If not, find which extra run fixes it; if none does, stop. Passed, Ken confirmed 2026-12-29.
 9. **`rank` widens its grid** (at GATE 1) when a pick lands on the edge of a range it tried: the largest M or K, or either end of D. Those
    ranges are today's hotend's, and ruling 3 applies to them too.
+10. **2027-01-02, fix the replay check and keep GATE 2's recording.** Each target is set at the first sample that logs it, no sensor
+   noise, and the limit is 0.5 K, down from 0.6. Ranking keeps its noise. Why: log, "GATE 2 read".
+11. **2027-01-02, a start is judged by its total: `M104` to release, at most 72 s** (§2's 27 + 45). 2 K stays firm. The wait at the
+   wiper is reported, not judged: it grows when homing is quicker although the print starts no later.
 
 Carried over from `mpc-lag-plan.md`: the simulator's margins (decision 13: cold start 1.5 K, steps and PETG start 1.0 K, dip 1.0 K)
 and the abort at target + 5 K. Its decision 5 is replaced by ruling 6.
@@ -60,9 +64,10 @@ after `M104`, as on Marlin. In G2 it took 45.4 s, because Kalico's docking `G28`
 | simulated, 45.4 s approach | 15-19 s | 60-64 s |
 | measured, G2 | 16.0 s | 61.4 s |
 
-So the total doesn't depend on the approach, and it is the number to rank by. The consequence: with 45 s of free heating, 27 s at the
-wiper allows a total of about 72 s, some 11 s slower than today's seed. The limit is therefore easy, and the ranking, not the limit, is
-what keeps the tune fast. (Today's rank.py scenario reads the seed as 29-31 s, a fail, though it passed on the printer.)
+So the total doesn't depend on the approach. It is the number to rank by, and since ruling 11 the one judged: 27 s at the wiper
+after 45 s of free heating makes its limit 72 s, some 11 s slower than today's seed. The limit is therefore easy, and the ranking,
+not the limit, is what keeps the tune fast. (Today's rank.py scenario reads the seed as 29-31 s at the wiper, over the old 27 s
+limit, though it passed on the printer.)
 
 ## 3. Design
 
@@ -94,9 +99,9 @@ Slowed values, simulated on calibrate-like numbers: up to 2.2 K over with today'
 case tried. At full R it is 3-6 K, which can trip the abort. That is why R is slowed. An abort also ends a running `MPC_CALIBRATE`:
 `HEATER_INTERRUPT` stops its waits (`printer.py`, `wait_while`).
 
-**`tune.py rank`**, PC only: fit two plants on the recorded runs, and check that each run replays within 0.6 K (else stop and say
-which). Then rank with the measured A and approach time, drop picks whose neighbours fail (`robust.py`, noise seeds 1-5), and print the best
-three with their predicted totals and peaks. The old `picks.json` is removed first. The grid is centred on the calibration's C and R. On today's hotend that is a lower R than the
+**`tune.py rank`**, PC only: fit two plants on the recorded runs, and check that each run replays within 0.5 K (ruling 10; else
+stop and say which). Then rank with the measured A and approach time, drop picks whose neighbours fail (`robust.py`, noise seeds
+1-5), and print the best three with their predicted totals and peaks. The old `picks.json` is removed first. The grid is centred on the calibration's C and R. On today's hotend that is a lower R than the
 seed's, so the grid doesn't hold the seed, and needn't (log, "GATE 1 read"). When a pick is on an edge (ruling 9), add two steps past that
 edge and pick again, at most twice; if a pick is still on an edge, print that beside it. If a pass finds none, widen D both ways and M and K up, within the
 same two, and keep the last picks found. `robust.py`'s K steps must follow the grid's.
@@ -138,13 +143,14 @@ takes about 40 s; run it beside the others, not after them.
 - **B3. `Fit and pick settings from a tune's runs`**: `tune.py rank`. Test: on the G1 repeat and G2, centred at C 19.5, R 0.16, its
   first pass gives the GATE 1 read's picks, which are on the M edge, and it then widens.
 - **B4. `Try the picks and print the config lines`**: `tune.py try`. Test: the fake Moonraker with a pass, a pick over 2 K, one that
-  misses 27 s, one that aborts, and none within 2 K.
+  misses 72 s, one that aborts, and none within 2 K.
 - **Review:** `/code-review high` on B1-B4 (Opus, fresh session), before anything runs on the printer.
 - **CHECK-LINK** (Ken at the printer, indoors is fine, 50 C, nothing moves): hold at 50 C for 3 min with the script running, and the
   heater must stay on. Then `kill -9` the script: the heater must be off within about 70 s. The script is `heat.py link`; it prints its
   PID. Restart Klipper after the kill, which puts the idle timeout back.
 - **GATE 2** (Ken, garage, today's hotend): `log`, `rank`, `try` from scratch. The script may show today's values but must not use them.
-  Pass: a winner within 27.0 s and 2 K in both of its PETG starts. For information: its total against the seed's 61.4 s.
+  Pass: a winner within 72 s from `M104` to release and 2 K in both of its PETG starts (ruling 11). For information: its total against
+  the seed's 61.4 s.
   Afterwards restart Klipper, which brings back today's values. Pasting the new ones is Ken's choice.
 
 ### Landing
@@ -163,10 +169,4 @@ saving `MPC_CALIBRATE`, and names the script.
 
 ## 6. Open questions
 
-Both from the log's "GATE 2 read", for Ken:
-
-1. **Fix the replay check, keep the recording?** Recommended. In `picking.check_replay`: set each target at the first sample that logs it, no
-   sensor noise, and lower the limit from 0.6 to 0.5 K. Ranking keeps its noise.
-2. **What does 27 s mean when homing is quicker?** The approach took 32.4 s, not 45.4, so the same heat-up waits 13 s longer at the wiper: the
-   picks are predicted at 27-28 s, and today's values at about 32. Recommended: judge the total, `M104` to release, at most 72 s (§2's
-   27 + 45). 2 K stays firm.
+None. The two from the log's "GATE 2 read" are rulings 10 and 11.
