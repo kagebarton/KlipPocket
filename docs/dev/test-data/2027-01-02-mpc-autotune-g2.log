@@ -1,6 +1,6 @@
 # GATE 2, `tune.py log --room 11`, 2027-01-02, run 20270102-110336, on ee260b2, today's hotend, garage.
 # The PETG start (the second fitted run). The front panel was off from the cool-down before it; Ken put it
-# back shortly after heating started (time not noted). Script notes, then the fitted samples, then log.json,
+# back about 40-70 s into the run (hotend about 100 C, bed 38 C, as Ken recalls). Script notes, then the fitted samples, then log.json,
 # rank's output and residuals.py's.
 # 0.00 send M107
 # 0.24 done M107

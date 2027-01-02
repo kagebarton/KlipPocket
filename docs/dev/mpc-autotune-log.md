@@ -244,8 +244,9 @@ The limit is 0.6. About half of the PETG start's squared error is from `M104 S24
 
 **Off the plan:**
 - The front panel came off during the cool-down before the PETG start, on Claude's advice: the bed sensor read 19.4 C after the
-  holds (10.7 C before the run), and the hotend looked likely to stall above the 16 C it had to reach. Ken put it back shortly
-  after heating started, so by that account well before the 240 step at 338 s. No thermometer reading was noted.
+  holds (10.7 C before the run), and the hotend looked likely to stall above the 16 C it had to reach. Ken put it back at about
+  100 C hotend and 38 C bed (as Ken recalls), which is about 40-70 s into the run; the 240 step is at 338 s. No
+  thermometer reading was noted.
 - Klipper's restart after the run was sent from the PC once the hotend was below 50 C.
 
 `residuals.py` is new: the replay error by time window.
