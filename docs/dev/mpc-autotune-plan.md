@@ -2,8 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2027-01-01): GATE 1 and CHECK-LINK passed; Phase 2 (B1-B4) built and its review findings fixed.** Next step: GATE 2.
-Log: "CHECK-LINK".
+**Status (2027-01-02): GATE 2 started: `log` done, `rank` stopped at its replay check (PETG start 0.67 K rms, limit
+0.6); `try` not run.** Next step: Opus reads it. Log: "GATE 2: `log` done".
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.

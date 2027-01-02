@@ -220,3 +220,32 @@ calibration is already pending: it used to say "save or restart first". "Newest 
   turned it off and put the timeout back to 600 s.
 - Killed (`kill -9`) 30 s into the hold: Klipper's idle timeout turned the heater off 50 s later (limit about 70 s).
 - Klipper restarted afterwards: timeout 600 s, no target, no save pending.
+
+## GATE 2: `log` done, `rank` stopped at its replay check (2027-01-02, Claude Sonnet 5.6)
+
+Ken at the printer in the garage, today's hotend, the script at `ee260b2`. Run `.local/mpc/tune/20270102-110336/` on this PC.
+Data: `test-data/2027-01-02-mpc-autotune-g3b.log` and `-g2.log`. `try` was not run. The gate is not read.
+
+**`log`: finished cleanly.** `--room 11`.
+- `MPC_CALIBRATE` took 550 s and peaked at 218.6 C. C 19.22, R 0.1181, A 0.0638, fan 0.0638 / 0.0946 / 0.1026.
+- Fan holds: 0.0629 / 0.0885 / 0.0975 W/K off / half / full.
+- PETG start on the slowed values: waited 74.1 s, peak +0.6 K (not judged). Approach 32.4 s (G2: 45.4 s).
+- Heaters confirmed off, idle timeout back to 600 s.
+
+**`rank`: no picks.**
+
+| fit | fan holds, K rms | PETG start, K rms |
+|---|---|---|
+| L3.0 | 0.47 | 0.67 |
+| L2.0 | 0.43 | not checked by `rank` (0.71 from `residuals.py`) |
+
+The limit is 0.6. About half of the PETG start's squared error is from `M104 S240` to release (338-445 s); the worst point is
+369 s, with the simulation 2.1-2.4 K above the reading as the head reaches the wiper. The first 105 s hold about a fifth.
+
+**Off the plan:**
+- The front panel came off during the cool-down before the PETG start, on Claude's advice: the bed sensor read 19.4 C after the
+  holds (10.7 C before the run), and the hotend looked likely to stall above the 16 C it had to reach. Ken put it back shortly
+  after heating started, so by that account well before the 240 step at 338 s. No thermometer reading was noted.
+- Klipper's restart after the run was sent from the PC once the hotend was below 50 C.
+
+`residuals.py` is new: the replay error by time window.
