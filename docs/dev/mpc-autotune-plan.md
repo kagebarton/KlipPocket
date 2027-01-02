@@ -2,8 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2027-01-02): Ken ruled on the GATE 2 read (rulings 10 and 11) and the code matches.** Next step: `rank`
-on GATE 2's recording, then `try` with Ken in the garage. The log's last entry has where that stands.
+**Status (2027-01-02): `rank` passed on GATE 2's recording, three picks; `try` not run.** Next step: `try` on that folder, with Ken
+in the garage; Opus then reads GATE 2. The log's last entry has the picks.
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.

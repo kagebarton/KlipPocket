@@ -295,3 +295,29 @@ pick 2 26.7 / 13.7, pick 3 28.1 / 15.1, the seed 32.4 / 19.4.
 **Not explained:** at full power the hotend heated 2-5% slower than in December (150-190 C: cold start 2.36-2.46 K/s against 2.46-2.51,
 PETG start 2.56-2.67 against 2.62-2.78). Both January runs agree with each other, so the fit is consistent. The front panel can't be
 ruled out as a small effect, but one plant gives both runs, panel on and off.
+
+## Rulings 10 and 11 in the code, and `rank` on GATE 2's recording (2027-01-02, Claude Sonnet 5.6)
+
+PC only. Code at `bc78b5d`; harness tests 126 passed. Run `.local/mpc/tune/20270102-110336/`, the same recording. Data:
+`test-data/2027-01-02-mpc-autotune-rank.log`.
+
+- **Replay:** each target at the first sample that logs it, no sensor noise, limit 0.5 K. `residuals.py` uses the same replay.
+- **Limit:** 72 s from `M104` to release, in `heat.py g2`'s verdict and in `try`'s winner and report.
+
+| plant | fan holds, K rms | PETG start, K rms |
+|---|---|---|
+| L3.0 | 0.32 | 0.32 |
+| L2.0 | 0.38 | 0.36 |
+
+**`rank`: three picks, none on an edge** (pass 2, 2 min 30 s). A 0.0629, fan 0.0629 / 0.0885 / 0.0975.
+
+| pick | C M K D R | `M104` to release, s | longest wait, s | peaks K: PETG / cold / 220 to 240 / dip |
+|---|---|---|---|---|
+| 1 | 20.2 3 0.1 4 0.1546 | 60.0 | 28 | 0.65 / 0.38 / 0.63 / 0.18 |
+| 2 | 21.2 3 0.13 4.5 0.1546 | 59.6 | 28 | 0.38 / 0.51 / 0.53 / 0.15 |
+| 3 | 20.2 4 0.05 3.5 0.1546 | 61.2 | 30 | 0.90 / 0.93 / 0.52 / 0.59 |
+
+The same picks as the GATE 2 read's trial with the check skipped. `try` has not been run.
+
+**Guessed:** "the first sample that logs it" is the first at or after the time the target was sent; `heat.py g2` takes the
+72 s limit too and reports the wait; a pick is marked as missing it by its longest start; `rank` doesn't drop picks by time.

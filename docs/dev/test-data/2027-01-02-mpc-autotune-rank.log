@@ -1,0 +1,20 @@
+# tune.py rank on GATE 2's recording (run 20270102-110336), at bc78b5d
+fit_L3.0.npy replays g3b.csv within 0.32 K rms
+fit_L2.0.npy replays g3b.csv within 0.38 K rms
+fit_L3.0.npy replays g2.csv within 0.32 K rms
+fit_L2.0.npy replays g2.csv within 0.36 K rms
+pass 1: C 19.2, R 0.1181, D 4-6.5, M up to 3, K up to 0.1; 757 of 780 within the caps
+  pick 1: C20.2 M3 K0.1 D4 R0.1546  M104 to release 60.0 s, wait up to 28.0 s; peaks K: PETG +0.65, cold +0.38, 220 to 240 +0.63, dip 0.18  [on the grid's edge: M3, K0.1, D4]
+  pick 2: C19.2 M3 K0.1 D4 R0.1546  M104 to release 61.4 s, wait up to 31.0 s; peaks K: PETG +0.54, cold +0.50, 220 to 240 +0.52, dip 0.30  [on the grid's edge: M3, K0.1, D4]
+  pick 3: C21.2 M3 K0.1 D4.5 R0.1546  M104 to release 61.0 s, wait up to 30.0 s; peaks K: PETG +0.64, cold +0.40, 220 to 240 +0.49, dip 0.25  [on the grid's edge: M3, K0.1]
+pass 2: C 19.2, R 0.1181, D 3-6.5, M up to 5, K up to 0.16; 1812 of 2480 within the caps
+  pick 1: C20.2 M3 K0.1 D4 R0.1546  M104 to release 60.0 s, wait up to 28.0 s; peaks K: PETG +0.65, cold +0.38, 220 to 240 +0.63, dip 0.18
+  pick 2: C21.2 M3 K0.13 D4.5 R0.1546  M104 to release 59.6 s, wait up to 28.0 s; peaks K: PETG +0.38, cold +0.51, 220 to 240 +0.53, dip 0.15
+  pick 3: C20.2 M4 K0.05 D3.5 R0.1546  M104 to release 61.2 s, wait up to 30.0 s; peaks K: PETG +0.90, cold +0.93, 220 to 240 +0.52, dip 0.59
+next: tune.py try .local/mpc/tune/20270102-110336 --room C
+
+# residuals.py, whole-run lines
+g3b.csv fit_L2.0.npy: rms 0.38 K, worst +1.38 K at 99 s
+g3b.csv fit_L3.0.npy: rms 0.32 K, worst +1.21 K at 99 s
+g2.csv fit_L2.0.npy: rms 0.36 K, worst -1.44 K at 393 s
+g2.csv fit_L3.0.npy: rms 0.32 K, worst -0.99 K at 396 s
