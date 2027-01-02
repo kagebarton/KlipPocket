@@ -250,3 +250,48 @@ The limit is 0.6. About half of the PETG start's squared error is from `M104 S24
 - Klipper's restart after the run was sent from the PC once the hotend was below 50 C.
 
 `residuals.py` is new: the replay error by time window.
+
+## GATE 2 read (2027-01-02, Claude Opus 5.6)
+
+PC only, on the same run folder; nothing in it was changed. Scripts: `.local/mpc/gate2-read/` on this PC. Ken's rulings are not in yet.
+
+**The plant against the replay.** Driven open loop by the logged power, rank's own L3.0 fit gives the PETG start within 0.23 K rms and
+the fan holds within 0.37; L2.0 0.67 and 0.64. A plant fitted to the PETG start alone: 0.14 K (L3.0) open loop, still 0.77 K in
+`rank`'s closed-loop replay.
+
+**What the closed-loop replay adds:**
+- Start time. It sets the target when `M104` was sent. The log shows the new target 0.24 s later and full power by 0.50 s, and the fit uses
+  the logged power. At 2.7 K/s, 0.3 s is 0.8 K. G2 (December) has the same error on p7: +1.15 K at 365-380 s, +0.37 with 0.3 s added.
+- Noise. It adds 0.2 K of raw sensor noise. At 120 C the recorded jitter matches about 0.03 K, at 240 about 0.13 K. At 0.2 K the soak
+  reads 0.4 K high, and the PETG start's rms on L3.0 is 0.50-0.79 K over eight seeds (`rank` uses seed 1: 0.67).
+
+**Corrected replay**: the target set at the first sample that logs it, and no noise. Rms K, old -> corrected:
+
+| plant | fan holds | PETG start |
+|---|---|---|
+| rank's L3.0 | 0.47 -> 0.32 | 0.67 -> 0.32 |
+| rank's L2.0 | 0.43 -> 0.38 | 0.71 -> 0.36 |
+| the same two, side mass (Cm) +/-15% | 2.64-4.47 -> 2.51-4.56 | 1.06-2.03 -> 1.00-1.69 |
+| A +10% | 1.10, 1.11 -> 0.87, 0.89 | 0.70, 0.72 -> 0.49, 0.55 |
+| delay +0.5 s | 0.67, 0.62 -> 0.54, 0.56 | 0.50, 0.54 -> 0.46, 0.44 |
+| delay -0.5 s | 0.70 -> 0.65, 0.69 | 1.09, 1.08 -> 0.65, 0.70 |
+| p7 (December's) | 1.64, 1.60 -> 1.65, 1.67 | 1.32, 1.27 -> 0.99, 0.93 |
+
+On December's G1 repeat and G2, p7 goes from 0.46-0.55 to 0.33-0.43, and the two-run fits from 0.45-0.52 to 0.27-0.36.
+
+**`rank`'s picking with the check skipped**, on its own fits; two passes, 2 min 30 s. Pass 2's picks, none on an edge:
+
+| C M K D R | total mean s | worst wait s | peaks K: PETG / cold / 220 to 240 / dip | on p7: PETG / 220 to 240 |
+|---|---|---|---|---|
+| 20.2 3 0.1 4 0.1546 | 60.0 | 28.0 | 0.65 / 0.38 / 0.63 / 0.18 | 0.64 / 1.39 |
+| 21.2 3 0.13 4.5 0.1546 | 59.6 | 28.0 | 0.38 / 0.51 / 0.53 / 0.15 | 0.68 / 1.47 |
+| 20.2 4 0.05 3.5 0.1546 | 61.2 | 30.0 | 0.90 / 0.93 / 0.52 / 0.59 | 0.63 / 1.53 |
+
+On p7 each breaks the 1.0 K step cap on all five seeds.
+
+**The approach.** `G28` took 25.4 s here and 37.4 s in G2. Mean wait on this run's plants at a 32.4 / 45.4 s approach: pick 1 27.0 / 14.0 s,
+pick 2 26.7 / 13.7, pick 3 28.1 / 15.1, the seed 32.4 / 19.4.
+
+**Not explained:** at full power the hotend heated 2-5% slower than in December (150-190 C: cold start 2.36-2.46 K/s against 2.46-2.51,
+PETG start 2.56-2.67 against 2.62-2.78). Both January runs agree with each other, so the fit is consistent. The front panel can't be
+ruled out as a small effect, but one plant gives both runs, panel on and off.

@@ -2,8 +2,8 @@
 
 Model: Claude Sonnet 5.6 (build). Claude Opus 5.6 (spec, gates, reviews).
 
-**Status (2027-01-02): GATE 2 started: `log` done, `rank` stopped at its replay check (PETG start 0.67 K rms, limit
-0.6); `try` not run.** Next step: Opus reads it. Log: "GATE 2: `log` done".
+**Status (2027-01-02): GATE 2 read: the recording is good, `rank`'s replay check is at fault; `try` not run.** Next step: Ken rules
+on §6, then Sonnet fixes the check and runs `rank` and `try` on the same recording. Log: "GATE 2 read".
 
 Branch: `feat/mpc-autotune`, cut from `aquila` at `8a90022`. Results go in `mpc-autotune-log.md`, one entry per step, each phase's
 last entry ending with a **Guessed** line.
@@ -163,4 +163,10 @@ saving `MPC_CALIBRATE`, and names the script.
 
 ## 6. Open questions
 
-None before GATE 2.
+Both from the log's "GATE 2 read", for Ken:
+
+1. **Fix the replay check, keep the recording?** Recommended. In `picking.check_replay`: set each target at the first sample that logs it, no
+   sensor noise, and lower the limit from 0.6 to 0.5 K. Ranking keeps its noise.
+2. **What does 27 s mean when homing is quicker?** The approach took 32.4 s, not 45.4, so the same heat-up waits 13 s longer at the wiper: the
+   picks are predicted at 27-28 s, and today's values at about 32. Recommended: judge the total, `M104` to release, at most 72 s (§2's
+   27 + 45). 2 K stays firm.
